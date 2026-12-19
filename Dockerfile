@@ -2,35 +2,33 @@
 # Builds the two images that run on the server (see deploy/README.md):
 #   web     nginx, with the browser version of the game, for playing alone
 #   server  the game server, without a window
+# and runs the tests:
+#   tests   not an image to keep. If it builds, they passed.
 
 FROM rust:1.100.1-slim-trixie AS rust
 WORKDIR /game
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
-# An empty program, to build all the libraries first. Docker keeps the result until
-# any of these change, so most builds only compile the game itself.
-RUN mkdir src && echo 'fn main() {}' > src/main.rs
+COPY core/Cargo.toml core/
+COPY server/Cargo.toml server/
+COPY client/Cargo.toml client/
+# Empty programs, to build all the libraries first. Docker keeps the result until any of
+# these change, so most builds only compile the game itself.
+RUN mkdir core/src server/src client/src && touch core/src/lib.rs \
+  && echo 'fn main() {}' | tee server/src/main.rs > client/src/main.rs
 
 # ---- The game server ----
 
 FROM rust AS server-build
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends g++ make pkg-config libudev-dev libwayland-dev \
-  && rm -rf /var/lib/apt/lists/*
-RUN cargo test --release --locked && cargo build --release --locked
-COPY . .
-# The network tests need a machine to themselves, so they only run while developing.
-RUN touch src/main.rs \
-  && cargo test --release --locked -- --skip net_tests \
-  && cargo build --release --locked \
-  && strip -o /orbifrag target/release/orbifrag
+RUN cargo build --release --locked -p orbifrag-server
+COPY core core
+COPY server server
+RUN touch core/src/lib.rs server/src/main.rs \
+  && cargo build --release --locked -p orbifrag-server \
+  && strip -o /orbifrag-server target/release/orbifrag-server
 
 FROM debian:trixie-slim AS server
-# The windowless server never uses these two, but doesn't start without them either.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends libudev1 libwayland-client0 \
-  && rm -rf /var/lib/apt/lists/*
-COPY --from=server-build /orbifrag /usr/local/bin/
+COPY --from=server-build /orbifrag-server /usr/local/bin/
 RUN useradd --create-home player
 USER player
 WORKDIR /home/player
@@ -41,21 +39,35 @@ EXPOSE 5888/udp
 ENV RUST_LOG=lightyear_debug::input=off
 # The game saves nothing, and stops on the same signal as Ctrl+C.
 STOPSIGNAL SIGINT
-CMD ["orbifrag", "server"]
+CMD ["orbifrag-server"]
 
 # ---- The browser version ----
 
 FROM rust AS web-build
 RUN rustup target add wasm32-unknown-unknown
-# Has to match Cargo.lock. web/build.sh checks that.
+# Has to match Cargo.lock. client/web/build.sh checks that.
 RUN cargo install wasm-bindgen-cli --version 0.2.129 --locked
-RUN cargo build --profile web --target wasm32-unknown-unknown --locked
-COPY . .
+RUN cargo build --profile web --target wasm32-unknown-unknown --locked -p orbifrag
+COPY core core
+COPY client client
 # nginx sends the .gz files as they are, so they can be compressed as far as possible.
-RUN touch src/main.rs && web/build.sh && rm web/build.sh \
-  && find web -type f -exec gzip -9 -k {} +
+RUN touch core/src/lib.rs client/src/main.rs && client/web/build.sh && rm client/web/build.sh \
+  && find client/web -type f -exec gzip -9 -k {} +
 
 FROM nginx:alpine AS web
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=web-build /game/web /usr/share/nginx/html
+COPY --from=web-build /game/client/web /usr/share/nginx/html
 EXPOSE 80
+
+# ---- The tests ----
+
+FROM rust AS tests
+# The client needs these even if it never opens a window.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends g++ make pkg-config libudev-dev libwayland-dev \
+  && rm -rf /var/lib/apt/lists/*
+RUN cargo test --release --locked --workspace
+COPY . .
+# The network tests need a machine to themselves, so they only run while developing.
+RUN touch core/src/lib.rs server/src/main.rs client/src/main.rs \
+  && cargo test --release --locked --workspace -- --skip net_tests

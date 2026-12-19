@@ -6,20 +6,21 @@ use avian3d::prelude::*;
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
-    CurrentTick, TICK_RATE,
     arena::{ASTEROIDS, Attraction},
-    combat::{Dead, FULL_HEALTH, Health},
-    input::PlayerInput,
+    combat::{Dead, FULL_HEALTH, Health, Referee},
+    controls::PlayerInput,
     movement,
     player::{self, Grounded, LocalPlayer, RADIUS},
+    simulation::{CurrentTick, TICK_RATE},
     tuning::Tuning,
     weapons::{Rockets, Weapon},
 };
 
 /// The simulation without a window, where every update is exactly one tick.
-pub fn windowless(extra: impl Plugin) -> App {
+fn windowless() -> App {
     let mut app = App::new();
-    app.add_plugins((crate::windowless, crate::simulation, extra))
+    app.add_plugins((crate::windowless::plugin, crate::simulation::plugin))
+        .init_resource::<Referee>()
         // Networking does this in the real game.
         .add_systems(FixedFirst, |mut tick: ResMut<CurrentTick>| tick.0 += 1)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
@@ -38,7 +39,7 @@ struct Game {
 
 impl Game {
     fn new(position: Vec3, velocity: Vec3) -> Self {
-        let mut app = windowless(|_: &mut App| {});
+        let mut app = windowless();
         let player = app
             .world_mut()
             .spawn((LocalPlayer, player::body(player::spawn_point(0))))

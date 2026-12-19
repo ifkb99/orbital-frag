@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bevy::{platform::time::Instant, prelude::*};
 
-use crate::{perf, tuning::LocalSettings};
+use crate::{perf, settings::LocalSettings};
 
 pub fn plugin(app: &mut App) {
     // At the very end of the frame, so the next one starts with fresh input.

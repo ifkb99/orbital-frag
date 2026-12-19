@@ -44,7 +44,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 
 **Done when:** the game runs without errors and you can look around the arena with a free camera.
 
-**To run it:** `cargo run --features dev` on the desktop. For the browser, `web/build.sh`, then `python3 -m http.server --directory web 8000` and open http://localhost:8000.
+**To run it:** `cargo run --features dev` on the desktop. For the browser, `client/web/build.sh`, then `python3 -m http.server --directory client/web 8000` and open http://localhost:8000.
 
 ## Phase 1: Movement (single player) (built)
 
@@ -139,9 +139,9 @@ Starting numbers, measured by the automated tests' simulation at the default set
 |---|---|---|
 | Play, and let others join | `cargo run --features dev -- host` | `orbifrag host` |
 | Join | `cargo run --features dev -- join 192.168.1.20` | `orbifrag join 192.168.1.20` |
-| Host without a window | `cargo run --features dev -- server` | `orbifrag server` |
+| Host without a window | `cargo run -p orbifrag-server` | `orbifrag-server` |
 
-The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbifrag` (and `server.toml` for whoever hosts). The development build only runs where it was built.
+The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbifrag` (and `server.toml` for whoever hosts). For hosting without a window, `cargo build --release -p orbifrag-server` makes `target/release/orbifrag-server`. The development build only runs where it was built.
 
 `--port` picks another port (UDP 5888 unless you say otherwise; a firewall on the host has to let it in). `--ping 60 --loss 3` pretends that the connection is bad. Without anything, you play alone with the dummies, which aren't in multiplayer.
 
@@ -153,7 +153,7 @@ How it works:
 - Only the host decides damage and deaths. It also reports every shot and explosion, for when the message that someone fired got lost.
 - The host's `server.toml` and sliders count for everyone. Others see the sliders but can't move them.
 - Playing alone is hosting without opening a port, so there is only one version of the game to get right.
-- lightyear 0.31 moves players twice in some replays, which showed when the host also plays. `net.rs` works around it; check whether it's still needed when updating lightyear.
+- lightyear 0.31 moves players twice in some replays, which showed when the host also plays. `join.rs` works around it; check whether it's still needed when updating lightyear.
 
 Measured by the automated tests, with 60 ms of ping and 3% of messages lost:
 
@@ -171,7 +171,7 @@ Known and left for later:
 
 **Done when:** two machines on your LAN can fight for 10 minutes with no visible rubber-banding, wrong hits or disconnects.
 
-## Phase 3.5: Public server (built, needs its one-time setup on the VPS)
+## Phase 3.5: Public server (built)
 
 A server on the VPS that's always on, so that players don't have to be on the same network. `deploy/README.md` has the setup.
 
@@ -191,9 +191,9 @@ A server on the VPS that's always on, so that players don't have to be on the sa
 
 **Done when:** you and a friend on another network play each other on it.
 
-## Phase 3.6: Separate client and server
+## Phase 3.6: Separate client and server (built)
 
-The server and the client become separate programs that share a core. Today they are one program, and the server carries all of the graphics code without using it.
+The server and the client are separate programs that share a core. Each has its own folder.
 
 | Part | What's in it | Depends on |
 |---|---|---|
@@ -203,7 +203,9 @@ The server and the client become separate programs that share a core. Today they
 
 - Neither the client nor the server may use the other. The compiler enforces it, because they are separate packages.
 - Playing alone and hosting from your own window stay part of the client. Both need someone to decide hits and deaths, which is why the rules for hosting belong in `core` and not in `server`.
-- The server gets smaller and builds faster, because it no longer includes the engine's graphics.
+- The server has none of the engine's graphics. `cargo tree -p orbifrag-server` lists everything that's in it.
+- The physics and networking options are only set in `core/Cargo.toml`. With different ones, the client and the server could simulate differently.
+- The tests that join several machines together are in `client`, because it's the only part that can join. The server in them is the same one that `orbifrag-server` starts.
 
 **Done when:** everything works as before, with the same tests passing, and the server builds without any graphics code.
 

@@ -3,7 +3,7 @@
 Runs on the same VPS as duke.nyaaa.fun, in two containers:
 
 ```
-desktop game ── UDP 5888 ──────────────────────→ server (orbifrag server)
+desktop game ── UDP 5888 ──────────────────────→ server (orbifrag-server)
 browser → Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): the page, for playing alone
 ```
 
@@ -13,7 +13,7 @@ The game's messages go straight to the VPS. Neither nginx's web proxy nor the Cl
 so `orbifrag join orbifrag.nyaaa.fun` can't work: that name leads to Cloudflare.
 
 Every push to `main` (except for `.md` files) runs `.github/workflows/deploy.yml`: it runs the tests, builds
-both images, pushes them to ghcr.io, and has the VPS run them with `deploy.sh`. If the new version doesn't
+both images, pushes them to ghcr.io, and if all of that worked, has the VPS run them with `deploy.sh`. If the new version doesn't
 answer, `deploy.sh` puts the previous one back.
 
 **A deploy ends the match that's being played.** Everyone has to start the game again to rejoin.

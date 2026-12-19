@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use crate::{
     arena::{AsteroidField, Attraction},
     combat::Dead,
-    input::PlayerInput,
+    controls::PlayerInput,
     player::{self, Grounded, Player},
     tuning::Tuning,
 };

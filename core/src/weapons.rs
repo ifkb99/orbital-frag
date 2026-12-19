@@ -10,10 +10,10 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CurrentTick,
     combat::{Dead, Health, Hit, Hits},
-    input::PlayerInput,
+    controls::PlayerInput,
     player::{self, EYE_OFFSET, Player},
+    simulation::CurrentTick,
     tuning::Tuning,
 };
 

@@ -6,8 +6,7 @@ use bevy::{
     prelude::*,
     transform::TransformSystems,
 };
-
-use crate::arena::{self, Asteroid};
+use orbifrag_core::arena::{self, Asteroid};
 
 pub fn plugin(app: &mut App) {
     app.insert_resource(ClearColor(Color::srgb(0.004, 0.005, 0.012)))

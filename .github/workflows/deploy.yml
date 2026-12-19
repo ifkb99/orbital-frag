@@ -18,12 +18,12 @@ env:
   SITE: https://orbifrag.nyaaa.fun
 
 jobs:
-  # Each image on its own machine, because building the engine takes a while. The server's
-  # build also runs the tests.
+  # Each on its own machine, because building the engine takes a while. "tests" isn't an
+  # image to keep, but a build that only works if the tests pass.
   image:
     strategy:
       matrix:
-        target: [web, server]
+        target: [web, server, tests]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -41,7 +41,7 @@ jobs:
           context: .
           target: ${{ matrix.target }}
           platforms: linux/amd64
-          push: true
+          push: ${{ matrix.target != 'tests' }}
           tags: ${{ env.IMAGE }}:${{ matrix.target }}-${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.target }}
