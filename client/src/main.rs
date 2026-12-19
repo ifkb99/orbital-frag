@@ -16,6 +16,8 @@ mod play;
 mod scenery;
 mod settings;
 mod view;
+#[cfg(target_family = "wasm")]
+mod web_page;
 
 use bevy::{prelude::*, window::PresentMode};
 use orbifrag_core::logging;
@@ -30,10 +32,10 @@ fn main() -> AppExit {
     };
     #[cfg(target_family = "wasm")]
     let play = play::Play {
-        mode: Mode::Solo,
+        mode: web_page::mode(),
         trouble: default(),
     };
-    let mode = play.mode;
+    let mode = play.mode.clone();
 
     let mut app = App::new();
     app.add_plugins((window, logging::plugin, perf::plugin, play));

@@ -75,12 +75,16 @@ jobs:
             exit 1
           fi
           cat ssh.err
-      # deploy.sh has checked that the game server runs. From here, only the page can be
+      # deploy.sh has checked that the game server runs. From here, only the website can be
       # checked, because nothing on this machine speaks the game's language.
       - name: Check that the site can be reached
         run: |
           for _ in $(seq 1 12); do
-            curl -fsS -o /dev/null "$SITE/" && exit 0
+            if curl -fsS -o /dev/null "$SITE/"; then
+              curl -fsS "$SITE/browsers/server.json" ||
+                echo "::warning::Browsers can't join. Is deploy/compose.yml on the server up to date?"
+              exit 0
+            fi
             sleep 5
           done
           echo "::error::$SITE did not answer after the deploy"; exit 1

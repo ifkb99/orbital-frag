@@ -17,26 +17,26 @@ use orbifrag_core::{
     simulation::TICK_RATE,
 };
 
-use crate::join::Join;
+use crate::join::{Join, Way};
 
-// Browsers can only play alone until Phase 3.7.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     /// Alone, with dummies.
     Solo,
-    /// Plays, and lets others join.
+    /// Plays, and lets others join. Browsers can't.
+    #[cfg(not(target_family = "wasm"))]
     Host {
         port: u16,
     },
     Join {
         host: SocketAddr,
+        way: Way,
     },
 }
 
 impl Mode {
     /// Whether this machine decides what really happens.
-    pub fn decides(self) -> bool {
+    pub fn decides(&self) -> bool {
         !matches!(self, Mode::Join { .. })
     }
 }
@@ -51,6 +51,7 @@ impl Plugin for Play {
     fn build(&self, app: &mut App) {
         let trouble = self.trouble;
         let port = match self.mode {
+            #[cfg(not(target_family = "wasm"))]
             Mode::Host { port } => Some(port),
             _ => None,
         };
@@ -66,11 +67,11 @@ impl Plugin for Play {
         app.add_plugins(ClientPlugins {
             tick_duration: Duration::from_secs_f64(1.0 / TICK_RATE),
         });
-        if let Mode::Join { host } = self.mode {
-            app.add_plugins(Join { host, trouble });
+        if let Mode::Join { host, way } = self.mode.clone() {
+            app.add_plugins(Join { host, way, trouble });
         }
         app.add_plugins(orbifrag_core::game)
-            .insert_resource(self.mode)
+            .insert_resource(self.mode.clone())
             .init_resource::<Controls>()
             .add_systems(
                 FixedPreUpdate,

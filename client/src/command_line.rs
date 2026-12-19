@@ -5,7 +5,10 @@ use std::net::{SocketAddr, ToSocketAddrs};
 use bevy::app::AppExit;
 use orbifrag_core::command_line::{self, OPTIONS, Options, check_port};
 
-use crate::play::{Mode, Play};
+use crate::{
+    join::Way,
+    play::{Mode, Play},
+};
 
 const MODES: &str = "\
 Usage: orbifrag [MODE] [OPTIONS]
@@ -35,6 +38,7 @@ fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
         ["host"] => Ok(Mode::Host { port }),
         ["join", address] => Ok(Mode::Join {
             host: find(address, port)?,
+            way: Way::Udp,
         }),
         ["join"] => Err("join needs the address of the machine that hosts".into()),
         ["server"] => Err("the server is a program of its own: orbifrag-server".into()),
@@ -73,7 +77,13 @@ mod tests {
             ("--port 7000 join 10.0.0.2", "10.0.0.2:7000"),
         ] {
             let host = host.parse().unwrap();
-            assert_eq!(read(line), Ok(Mode::Join { host }));
+            assert_eq!(
+                read(line),
+                Ok(Mode::Join {
+                    host,
+                    way: Way::Udp
+                })
+            );
         }
         for mistake in ["join", "hots", "server", "host --port"] {
             assert!(read(mistake).is_err(), "{mistake}");

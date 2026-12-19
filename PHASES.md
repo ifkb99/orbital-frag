@@ -30,7 +30,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 - Players are physics bodies with rotation locked. Jumps, recoil and explosions all just change velocity.
 - Every tuning number lives in one place and can be changed while the game runs.
 - Match settings (gravity falloff, round time, lives) belong to the server and are sent to players when they join. Personal settings (mouse speed, field of view) stay local.
-- The browser build keeps compiling from Phase 0 on, even though it only plays alone for now. So the simulation can't rely on threads, files or the system clock, and no important action goes on Ctrl (Ctrl+W closes the tab).
+- The browser build keeps compiling from Phase 0 on, because that's what friends play. So the simulation can't rely on threads, files or the system clock, and no important action goes on Ctrl (Ctrl+W closes the tab).
 
 ## Phase 0: Foundation (built)
 
@@ -176,7 +176,7 @@ Known and left for later:
 A server on the VPS that's always on, so that players don't have to be on the same network. `deploy/README.md` has the setup.
 
 - Desktop players join with `orbifrag join 72.62.114.183`, over plain UDP, exactly as on a LAN
-- The browser version is at https://orbifrag.nyaaa.fun, for playing alone
+- The browser version is at https://orbifrag.nyaaa.fun
 - Two containers: the windowless game server, and nginx with the compressed page
 - Up to 8 players. Whoever comes next is told that the match is full.
 - Every push to `main` tests, builds and deploys, as for duke.nyaaa.fun
@@ -209,15 +209,18 @@ The server and the client are separate programs that share a core. Each has its 
 
 **Done when:** everything works as before, with the same tests passing, and the server builds without any graphics code.
 
-## Phase 3.7: Browsers join the match
+## Phase 3.7: Browsers join the match (built, needs a deploy)
 
-So that friends can playtest by opening a link.
+So that friends can playtest by opening a link: https://orbifrag.nyaaa.fun, then **Play online**.
 
 - Browsers can't use plain UDP. They use WebTransport, which runs over UDP and also skips lost messages. Desktop players keep using plain UDP, in the same match.
-- It needs a second UDP port on the VPS (5889), and a certificate that browsers accept, renewed without anyone's help
-- Already tried without a real browser: one player of each kind, who saw exactly the same match
+- It needs a second UDP port on the VPS (5889), and a certificate, which the server makes and renews by itself. `core/src/browsers.rs` explains how.
+- Only `orbifrag-server` lets browsers in, because they also need a website that tells them how to join. `orbifrag host` is for desktop players.
+- Tried with Chrome and Firefox
 
-**Done when:** a friend opens https://orbifrag.nyaaa.fun and plays against someone on the desktop version.
+**Known and left for later (Phase 6):** browsers stop the game in a hidden tab, so whoever looks away for more than a few seconds is out of the match and has to reload the page.
+
+**Done when:** a friend opens the link and plays against someone on the desktop version.
 
 ## Phase 4: Match rules
 

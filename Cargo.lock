@@ -6407,6 +6407,7 @@ dependencies = [
  "avian3d",
  "bevy",
  "bevy_egui",
+ "getrandom 0.4.4",
  "lightyear",
  "orbifrag-core",
  "web-sys",
@@ -6420,6 +6421,7 @@ dependencies = [
  "bevy",
  "lightyear",
  "serde",
+ "time",
  "toml",
 ]
 

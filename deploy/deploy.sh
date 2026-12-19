@@ -29,7 +29,8 @@ TAG=$tag docker compose pull --quiet
 previous=
 [ ! -f .env ] || previous=$(sed -n 's/^TAG=//p' .env)
 
-# The page answers, and the game server listens on its UDP port (1700 is 5888 in hex)
+# The page answers, and the game server listens on its UDP port (1700 is 5888 in hex).
+# Whether browsers can join isn't a reason to go back, so that only gives a warning below.
 healthy() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 1
@@ -52,6 +53,9 @@ if run "$tag"; then
   # Drop older versions
   docker images "$REPO" --format '{{.Repository}}:{{.Tag}}' \
     | grep -v -e "-$tag\$" | xargs -r docker rmi >/dev/null 2>&1 || true
+  if ! docker compose exec -T web curl -fsS -m 2 -o /dev/null http://127.0.0.1/browsers/server.json; then
+    echo "Browsers can't join. Is compose.yml here the same as in the repository?" >&2
+  fi
   echo "orbifrag deployed: $tag"
   exit 0
 fi
