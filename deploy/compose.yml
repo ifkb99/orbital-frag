@@ -8,6 +8,9 @@ services:
     # cloudflared runs on the same machine, so nothing else needs to reach this port.
     ports:
       - "127.0.0.1:3003:80"
+    volumes:
+      - browsers:/usr/share/nginx/html/browsers:ro
+    depends_on: [server]
     restart: unless-stopped
     logging: &logging
       driver: json-file
@@ -16,7 +19,15 @@ services:
   # Players reach it directly, because neither nginx nor the Cloudflare Tunnel passes on UDP.
   server:
     image: ghcr.io/ifkb99/orbifrag:server-${TAG}
+    # Where browsers can reach this machine. Not the website's name, which leads to Cloudflare.
+    command: ["orbifrag-server", "browsers", "72.62.114.183"]
     ports:
       - "5888:5888/udp"
+      - "5889:5889/udp" # browsers
+    volumes:
+      - browsers:/home/player/browsers
     restart: unless-stopped
     logging: *logging
+
+volumes:
+  browsers:

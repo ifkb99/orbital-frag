@@ -30,7 +30,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 - Players are physics bodies with rotation locked. Jumps, recoil and explosions all just change velocity.
 - Every tuning number lives in one place and can be changed while the game runs.
 - Match settings (gravity falloff, round time, lives) belong to the server and are sent to players when they join. Personal settings (mouse speed, field of view) stay local.
-- The browser build keeps compiling from Phase 0 on, even though it only plays alone for now. So the simulation can't rely on threads, files or the system clock, and no important action goes on Ctrl (Ctrl+W closes the tab).
+- The browser build keeps compiling from Phase 0 on, because that's what friends play. So the simulation can't rely on threads, files or the system clock, and no important action goes on Ctrl (Ctrl+W closes the tab).
 
 ## Phase 0: Foundation (built)
 
@@ -44,7 +44,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 
 **Done when:** the game runs without errors and you can look around the arena with a free camera.
 
-**To run it:** `cargo run --features dev` on the desktop. For the browser, `web/build.sh`, then `python3 -m http.server --directory web 8000` and open http://localhost:8000.
+**To run it:** `cargo run --features dev` on the desktop. For the browser, `client/web/build.sh`, then `python3 -m http.server --directory client/web 8000` and open http://localhost:8000.
 
 ## Phase 1: Movement (single player) (built)
 
@@ -139,9 +139,9 @@ Starting numbers, measured by the automated tests' simulation at the default set
 |---|---|---|
 | Play, and let others join | `cargo run --features dev -- host` | `orbifrag host` |
 | Join | `cargo run --features dev -- join 192.168.1.20` | `orbifrag join 192.168.1.20` |
-| Host without a window | `cargo run --features dev -- server` | `orbifrag server` |
+| Host without a window | `cargo run -p orbifrag-server` | `orbifrag-server` |
 
-The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbifrag` (and `server.toml` for whoever hosts). The development build only runs where it was built.
+The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbifrag` (and `server.toml` for whoever hosts). For hosting without a window, `cargo build --release -p orbifrag-server` makes `target/release/orbifrag-server`. The development build only runs where it was built.
 
 `--port` picks another port (UDP 5888 unless you say otherwise; a firewall on the host has to let it in). `--ping 60 --loss 3` pretends that the connection is bad. Without anything, you play alone with the dummies, which aren't in multiplayer.
 
@@ -153,7 +153,7 @@ How it works:
 - Only the host decides damage and deaths. It also reports every shot and explosion, for when the message that someone fired got lost.
 - The host's `server.toml` and sliders count for everyone. Others see the sliders but can't move them.
 - Playing alone is hosting without opening a port, so there is only one version of the game to get right.
-- lightyear 0.31 moves players twice in some replays, which showed when the host also plays. `net.rs` works around it; check whether it's still needed when updating lightyear.
+- lightyear 0.31 moves players twice in some replays, which showed when the host also plays. `join.rs` works around it; check whether it's still needed when updating lightyear.
 
 Measured by the automated tests, with 60 ms of ping and 3% of messages lost:
 
@@ -171,12 +171,12 @@ Known and left for later:
 
 **Done when:** two machines on your LAN can fight for 10 minutes with no visible rubber-banding, wrong hits or disconnects.
 
-## Phase 3.5: Public server (built, needs its one-time setup on the VPS)
+## Phase 3.5: Public server (built)
 
 A server on the VPS that's always on, so that players don't have to be on the same network. `deploy/README.md` has the setup.
 
 - Desktop players join with `orbifrag join 72.62.114.183`, over plain UDP, exactly as on a LAN
-- The browser version is at https://orbifrag.nyaaa.fun, for playing alone
+- The browser version is at https://orbifrag.nyaaa.fun
 - Two containers: the windowless game server, and nginx with the compressed page
 - Up to 8 players. Whoever comes next is told that the match is full.
 - Every push to `main` tests, builds and deploys, as for duke.nyaaa.fun
@@ -191,9 +191,9 @@ A server on the VPS that's always on, so that players don't have to be on the sa
 
 **Done when:** you and a friend on another network play each other on it.
 
-## Phase 3.6: Separate client and server
+## Phase 3.6: Separate client and server (built)
 
-The server and the client become separate programs that share a core. Today they are one program, and the server carries all of the graphics code without using it.
+The server and the client are separate programs that share a core. Each has its own folder.
 
 | Part | What's in it | Depends on |
 |---|---|---|
@@ -203,19 +203,24 @@ The server and the client become separate programs that share a core. Today they
 
 - Neither the client nor the server may use the other. The compiler enforces it, because they are separate packages.
 - Playing alone and hosting from your own window stay part of the client. Both need someone to decide hits and deaths, which is why the rules for hosting belong in `core` and not in `server`.
-- The server gets smaller and builds faster, because it no longer includes the engine's graphics.
+- The server has none of the engine's graphics. `cargo tree -p orbifrag-server` lists everything that's in it.
+- The physics and networking options are only set in `core/Cargo.toml`. With different ones, the client and the server could simulate differently.
+- The tests that join several machines together are in `client`, because it's the only part that can join. The server in them is the same one that `orbifrag-server` starts.
 
 **Done when:** everything works as before, with the same tests passing, and the server builds without any graphics code.
 
-## Phase 3.7: Browsers join the match
+## Phase 3.7: Browsers join the match (built, needs a deploy)
 
-So that friends can playtest by opening a link.
+So that friends can playtest by opening a link: https://orbifrag.nyaaa.fun, then **Play online**.
 
 - Browsers can't use plain UDP. They use WebTransport, which runs over UDP and also skips lost messages. Desktop players keep using plain UDP, in the same match.
-- It needs a second UDP port on the VPS (5889), and a certificate that browsers accept, renewed without anyone's help
-- Already tried without a real browser: one player of each kind, who saw exactly the same match
+- It needs a second UDP port on the VPS (5889), and a certificate, which the server makes and renews by itself. `core/src/browsers.rs` explains how.
+- Only `orbifrag-server` lets browsers in, because they also need a website that tells them how to join. `orbifrag host` is for desktop players.
+- Tried with Chrome and Firefox
 
-**Done when:** a friend opens https://orbifrag.nyaaa.fun and plays against someone on the desktop version.
+**Known and left for later (Phase 6):** browsers stop the game in a hidden tab, so whoever looks away for more than a few seconds is out of the match and has to reload the page.
+
+**Done when:** a friend opens the link and plays against someone on the desktop version.
 
 ## Phase 4: Match rules
 

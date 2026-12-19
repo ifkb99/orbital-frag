@@ -1,0 +1,172 @@
+//! What machines tell each other, with lightyear.
+//!
+//! Every machine runs the whole simulation for every player, from inputs the host passes
+//! around. The host's result is the real one. When a player who joined learns that their
+//! own result was wrong, lightyear rewinds them to the last tick the host confirmed and
+//! replays from there with the right inputs.
+//!
+//! That only works if everything the simulation remembers about a player is registered in
+//! [`protocol`]. Playing alone is the same as hosting, without opening a port.
+
+use std::time::Duration;
+
+use bevy::{ecs::entity::MapEntities, prelude::*};
+use lightyear::{
+    avian3d::plugin::LightyearAvianPlugin,
+    input::config::InputConfig,
+    prelude::{
+        input::native::{ActionState, InputPlugin},
+        *,
+    },
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    combat::{Dead, Health, Hurt},
+    controls::PlayerInput,
+    player::{Player, SpawnPoint},
+    simulation::{CurrentTick, Simulation},
+    tuning::Tuning,
+    weapons::{Exploded, Gun, Rockets, Shot},
+};
+
+pub const DEFAULT_PORT: u16 = 5888;
+
+/// Machines with different numbers here can't connect to each other. Change it whenever
+/// anything in [`protocol`] changes.
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0002;
+
+/// A pretend bad connection, for testing.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Trouble {
+    /// Added to the time a message takes there and back, in milliseconds.
+    pub ping_ms: u64,
+    /// The part of all messages that get lost, from 0 to 1.
+    pub loss: f32,
+}
+
+impl Trouble {
+    /// Each side only delays what it receives, so each adds half the ping.
+    pub fn conditioner(self) -> Option<RecvLinkConditioner> {
+        if self == Self::default() {
+            return None;
+        }
+        let one_way = Duration::from_millis(self.ping_ms / 2);
+        Some(RecvLinkConditioner::new(LinkConditionerConfig {
+            incoming_latency: one_way,
+            // In whole milliseconds, because anything between 0 and 1 crashes lightyear.
+            incoming_jitter: Duration::from_millis(self.ping_ms / 20),
+            good_loss: self.loss,
+            bad_loss: self.loss,
+            good_to_bad: 0.0,
+            bad_to_good: 1.0,
+        }))
+    }
+}
+
+/// How the connection is doing, for the player to read. Empty if there's nothing to say.
+#[derive(Resource, Default, Debug, PartialEq)]
+pub struct ConnectionStatus(pub String);
+
+/// Has to be added after lightyear's own plugins, and before the simulation.
+pub fn plugin(app: &mut App) {
+    app.add_plugins((protocol, LightyearAvianPlugin::default()))
+        .init_resource::<ConnectionStatus>()
+        .add_systems(
+            FixedUpdate,
+            (follow_tick, apply_inputs).chain().before(Simulation),
+        );
+}
+
+// ---- What machines tell each other ----
+
+/// The host's settings, on an entity of their own so that new players get them too.
+#[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SharedTuning(pub Tuning);
+
+/// What happened, from the host to everyone else, for showing it on screen.
+///
+/// Shots and explosions are mostly shown before this arrives, because everyone simulates
+/// them. But if the message with someone's shot gets lost, the host's next word is that
+/// they have already fired, and then nobody else simulates them firing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum News {
+    Hurt(Hurt),
+    Shot(Shot),
+    Exploded(Exploded),
+}
+
+pub struct NewsChannel;
+
+impl MapEntities for News {
+    fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
+        match self {
+            News::Hurt(hurt) => {
+                hurt.victim = mapper.get_mapped(hurt.victim);
+                hurt.attacker = hurt.attacker.map(|attacker| mapper.get_mapped(attacker));
+            }
+            News::Shot(shot) => shot.shooter = mapper.get_mapped(shot.shooter),
+            News::Exploded(explosion) => {
+                explosion.shooter = mapper.get_mapped(explosion.shooter);
+            }
+        }
+    }
+}
+
+impl MapEntities for PlayerInput {
+    fn map_entities<M: EntityMapper>(&mut self, _: &mut M) {}
+}
+
+fn protocol(app: &mut App) {
+    app.add_plugins(InputPlugin::<PlayerInput> {
+        config: InputConfig {
+            // Everyone simulates everyone.
+            rebroadcast_inputs: true,
+            ..default()
+        },
+    });
+
+    // Facts that the simulation never changes, or that only the host decides.
+    app.component::<Name>().replicate();
+    app.component::<Player>().replicate();
+    app.component::<SpawnPoint>().replicate();
+    app.component::<SharedTuning>().replicate();
+    app.component::<Health>().replicate();
+
+    // What has to be rewound. LightyearAvianPlugin adds position, rotation and velocity.
+    app.component::<Gun>().replicate().predict();
+    app.component::<Dead>().replicate().predict();
+    app.component::<Rockets>()
+        .replicate()
+        .predict()
+        .with_rollback_condition(rockets_differ);
+
+    app.add_channel::<NewsChannel>(ChannelSettings {
+        mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
+        ..default()
+    })
+    .add_direction(NetworkDirection::ServerToClient);
+    app.register_message::<News>()
+        .add_map_entities()
+        .add_direction(NetworkDirection::ServerToClient);
+}
+
+/// Players' places are allowed to differ a little, so where they shoot from is too. The
+/// rest comes from their inputs, which are exact.
+pub fn rockets_differ(confirmed: &Rockets, predicted: &Rockets) -> bool {
+    confirmed.0.len() != predicted.0.len()
+        || confirmed.0.iter().zip(&predicted.0).any(|(a, b)| {
+            a.fired_at != b.fired_at || a.start.distance(b.start) > 0.02 || a.aim != b.aim
+        })
+}
+
+fn follow_tick(timeline: Res<LocalTimeline>, mut tick: ResMut<CurrentTick>) {
+    tick.0 = timeline.tick().0;
+}
+
+/// In a replay, lightyear puts the inputs of that old tick in [`ActionState`] first.
+fn apply_inputs(mut players: Query<(&ActionState<PlayerInput>, &mut PlayerInput)>) {
+    for (state, mut input) in &mut players {
+        input.set_if_neq(state.0.clone());
+    }
+}

@@ -3,17 +3,22 @@
 Runs on the same VPS as duke.nyaaa.fun, in two containers:
 
 ```
-desktop game ── UDP 5888 ──────────────────────→ server (orbifrag server)
-browser → Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): the page, for playing alone
+desktop game ── UDP 5888 ──────────────────────→ server (orbifrag-server)
+browser ─┬ WebTransport, UDP 5889 ─────────────→ the same server, the same match
+         └ Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): only the page
 ```
 
-To join: `orbifrag join 72.62.114.183`
+To join, open https://orbifrag.nyaaa.fun, or run `orbifrag join 72.62.114.183`.
 
 The game's messages go straight to the VPS. Neither nginx's web proxy nor the Cloudflare Tunnel passes on UDP,
 so `orbifrag join orbifrag.nyaaa.fun` can't work: that name leads to Cloudflare.
 
+WebTransport is encrypted, so the server needs a certificate. It makes its own, and a new one every day if no
+browser is connected. Browsers accept it because the page tells them its fingerprint: the server writes that to
+`browsers/server.json`, in a volume that nginx can read. The VPS's address comes from `compose.yml`.
+
 Every push to `main` (except for `.md` files) runs `.github/workflows/deploy.yml`: it runs the tests, builds
-both images, pushes them to ghcr.io, and has the VPS run them with `deploy.sh`. If the new version doesn't
+both images, pushes them to ghcr.io, and if all of that worked, has the VPS run them with `deploy.sh`. If the new version doesn't
 answer, `deploy.sh` puts the previous one back.
 
 **A deploy ends the match that's being played.** Everyone has to start the game again to rejoin.
@@ -76,7 +81,7 @@ sudo systemctl restart cloudflared    # the other sites on the tunnel blink for 
 
 ### 4. The game's ports
 
-UDP 5888 has to be open to everyone, and UDP 5889 once browsers can join (Phase 3.7). Docker opens them on the
+UDP 5888 and 5889 have to be open to everyone. The second one is for browsers. Docker opens them on the
 VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in its control panel, allow both there.
 
 Optional: a name instead of the number. In Cloudflare's DNS settings, add an A record, such as `play`, for
@@ -88,7 +93,8 @@ Optional: a name instead of the number. In Cloudflare's DNS settings, add an A r
 2. Make the images public, so that the VPS can fetch them without logging in: github.com/ifkb99 → Packages →
    orbifrag → Package settings → Change visibility → Public.
 3. Re-run the **deploy** job.
-4. Join from a computer at home: `orbifrag join 72.62.114.183`. GitHub can't check this part.
+4. Join from a computer at home, once with `orbifrag join 72.62.114.183` and once in a browser. GitHub can't check
+   this part.
 
 ## Day to day
 

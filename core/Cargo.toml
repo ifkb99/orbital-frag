@@ -1,0 +1,23 @@
+[package]
+name = "orbifrag-core"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+# Features of the physics and networking belong here and nowhere else. If the client had
+# others than the server, the two could simulate differently.
+[dependencies]
+bevy = { workspace = true, features = ["std", "async_executor", "multi_threaded", "bevy_log", "bevy_state"] }
+avian3d = { workspace = true, features = ["3d", "parry-f32", "parallel", "serialize"] }
+# With both "client" and "server", because playing alone is hosting a game nobody can join.
+lightyear = { workspace = true, features = [
+    "std", "client", "server", "replication", "prediction", "interpolation", "frame_interpolation", "input_native", "netcode", "avian3d", "webtransport",
+] }
+serde.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+toml = "1.2"
+lightyear = { workspace = true, features = ["udp", "webtransport_self_signed"] }
+time = "0.3"

@@ -6407,10 +6407,30 @@ dependencies = [
  "avian3d",
  "bevy",
  "bevy_egui",
+ "getrandom 0.4.4",
+ "lightyear",
+ "orbifrag-core",
+ "web-sys",
+]
+
+[[package]]
+name = "orbifrag-core"
+version = "0.1.0"
+dependencies = [
+ "avian3d",
+ "bevy",
  "lightyear",
  "serde",
+ "time",
  "toml",
- "web-sys",
+]
+
+[[package]]
+name = "orbifrag-server"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "orbifrag-core",
 ]
 
 [[package]]

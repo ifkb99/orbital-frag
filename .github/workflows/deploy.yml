@@ -18,12 +18,12 @@ env:
   SITE: https://orbifrag.nyaaa.fun
 
 jobs:
-  # Each image on its own machine, because building the engine takes a while. The server's
-  # build also runs the tests.
+  # Each on its own machine, because building the engine takes a while. "tests" isn't an
+  # image to keep, but a build that only works if the tests pass.
   image:
     strategy:
       matrix:
-        target: [web, server]
+        target: [web, server, tests]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -41,7 +41,7 @@ jobs:
           context: .
           target: ${{ matrix.target }}
           platforms: linux/amd64
-          push: true
+          push: ${{ matrix.target != 'tests' }}
           tags: ${{ env.IMAGE }}:${{ matrix.target }}-${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.target }}
@@ -75,12 +75,16 @@ jobs:
             exit 1
           fi
           cat ssh.err
-      # deploy.sh has checked that the game server runs. From here, only the page can be
+      # deploy.sh has checked that the game server runs. From here, only the website can be
       # checked, because nothing on this machine speaks the game's language.
       - name: Check that the site can be reached
         run: |
           for _ in $(seq 1 12); do
-            curl -fsS -o /dev/null "$SITE/" && exit 0
+            if curl -fsS -o /dev/null "$SITE/"; then
+              curl -fsS "$SITE/browsers/server.json" ||
+                echo "::warning::Browsers can't join. Is deploy/compose.yml on the server up to date?"
+              exit 0
+            fi
             sleep 5
           done
           echo "::error::$SITE did not answer after the deploy"; exit 1

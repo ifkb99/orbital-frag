@@ -1,0 +1,276 @@
+//! Everything that's only there to be seen: asteroid surfaces, sunlight, stars and dust.
+
+use bevy::{
+    asset::RenderAssetUsages,
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    prelude::*,
+    transform::TransformSystems,
+};
+use orbifrag_core::arena::{self, Asteroid};
+
+pub fn plugin(app: &mut App) {
+    app.insert_resource(ClearColor(Color::srgb(0.004, 0.005, 0.012)))
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.6, 0.7, 1.0),
+            brightness: 120.0,
+            ..default()
+        })
+        .add_systems(Startup, (spawn_sun, spawn_stars, spawn_dust))
+        .add_systems(Update, dress_asteroids)
+        .add_systems(
+            PostUpdate,
+            keep_stars_around_camera.before(TransformSystems::Propagate),
+        );
+}
+
+/// Distinct colours, so you can tell at a glance which one you're heading for.
+const COLORS: [LinearRgba; 3] = [
+    LinearRgba::rgb(0.55, 0.27, 0.15),
+    LinearRgba::rgb(0.22, 0.33, 0.52),
+    LinearRgba::rgb(0.30, 0.45, 0.24),
+];
+
+/// Gives every asteroid the simulation adds something to look at.
+fn dress_asteroids(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    new: Query<(Entity, &Asteroid, &Transform), Added<Asteroid>>,
+) {
+    for (i, (entity, asteroid, transform)) in new.iter().enumerate() {
+        let color = COLORS[i % COLORS.len()];
+        let surface = asteroid_mesh(asteroid.radius, transform.translation, color);
+        let material = materials.add(StandardMaterial {
+            perceptual_roughness: 0.95,
+            ..default()
+        });
+        commands.entity(entity).insert((
+            Mesh3d(meshes.add(surface)),
+            MeshMaterial3d(material.clone()),
+            children![(
+                Name::new("Pebbles"),
+                Mesh3d(meshes.add(pebble_mesh(asteroid.radius, color))),
+                MeshMaterial3d(material),
+            )],
+        ));
+    }
+}
+
+/// A true sphere, so what you see matches the collider, with mottled colour so you
+/// can see the ground moving under you.
+fn asteroid_mesh(radius: f32, center: Vec3, color: LinearRgba) -> Mesh {
+    // Roughly one vertex per half metre. Icospheres top out just below 80.
+    let detail = (radius * 2.0).clamp(20.0, 70.0) as u32;
+    let mut mesh = Sphere::new(radius)
+        .mesh()
+        .ico(detail)
+        .expect("detail is within the icosphere limit");
+
+    if let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    {
+        let colors: Vec<[f32; 4]> = positions
+            .iter()
+            .map(|&position| {
+                // Offset by position in the arena so no two look alike.
+                let p = Vec3::from(position) + center;
+                let mottle = 0.55 * noise(p / 7.0) + 0.45 * noise(p / 1.8);
+                // Noise bunches up around 0.5, so stretch it for contrast.
+                let shade = 0.25 + 1.5 * ((mottle - 0.5) * 2.2 + 0.5).clamp(0.0, 1.0);
+                (color * shade).with_alpha(1.0).to_f32_array()
+            })
+            .collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    }
+    mesh
+}
+
+/// Small flat marks all over the surface. The mottling is too soft to see up close, and
+/// these are what make running speed readable.
+fn pebble_mesh(radius: f32, color: LinearRgba) -> Mesh {
+    const PER_SQUARE_METER: f32 = 0.7;
+    let area = 2.0 * std::f32::consts::TAU * radius * radius;
+    let mut random = Random(radius.to_bits().into());
+    let specks = (0..(area * PER_SQUARE_METER) as usize).map(|_| {
+        let out = random.direction();
+        // Darker and lighter than the ground around them.
+        let shade = if random.unit() < 0.6 { 0.2 } else { 1.9 };
+        Speck {
+            // Just high enough not to flicker against the ground.
+            position: out * (radius + 0.015),
+            facing: out,
+            size: 0.06 + 0.2 * random.unit().powi(2),
+            color: color * shade,
+        }
+    });
+    speck_mesh(specks)
+}
+
+fn spawn_sun(mut commands: Commands) {
+    commands.spawn((
+        Name::new("Sun"),
+        DirectionalLight {
+            illuminance: 4_000.0,
+            color: Color::srgb(1.0, 0.96, 0.88),
+            ..default()
+        },
+        Transform::from_xyz(0.6, 0.8, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+/// Stars are so far away that they never get closer.
+#[derive(Component)]
+struct Stars;
+
+fn spawn_stars(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    const DISTANCE: f32 = 1000.0;
+    let mut random = Random(1);
+    let specks = (0..1800).map(|_| {
+        let direction = random.direction();
+        // Mostly faint, with a few bright ones.
+        let brightness = 0.15 + 1.2 * random.unit().powi(4);
+        let warmth = random.unit();
+        Speck {
+            position: direction * DISTANCE,
+            facing: -direction,
+            size: 1.2 + 1.4 * brightness,
+            color: LinearRgba::rgb(0.75 + 0.25 * warmth, 0.85, 1.0 - 0.25 * warmth) * brightness,
+        }
+    });
+    commands.spawn((
+        Name::new("Stars"),
+        Stars,
+        Mesh3d(meshes.add(speck_mesh(specks))),
+        MeshMaterial3d(materials.add(glowing())),
+    ));
+}
+
+fn keep_stars_around_camera(
+    camera: Single<&Transform, (With<Camera3d>, Without<Stars>)>,
+    mut stars: Single<&mut Transform, With<Stars>>,
+) {
+    stars.translation = camera.translation;
+}
+
+/// Specks floating between the asteroids. Stars only show turning; these drift past
+/// as you move, which is what makes speed readable in empty space.
+fn spawn_dust(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    const RADIUS: f32 = 190.0;
+    let mut random = Random(2);
+    let specks = (0..2500).map(|_| Speck {
+        // The cube root spreads them evenly through the volume.
+        position: arena::CENTER + random.direction() * RADIUS * random.unit().cbrt(),
+        facing: random.direction(),
+        size: 0.08 + 0.17 * random.unit(),
+        color: LinearRgba::rgb(0.35, 0.38, 0.45),
+    });
+    commands.spawn((
+        Name::new("Dust"),
+        Mesh3d(meshes.add(speck_mesh(specks))),
+        MeshMaterial3d(materials.add(glowing())),
+    ));
+}
+
+fn glowing() -> StandardMaterial {
+    StandardMaterial {
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    }
+}
+
+struct Speck {
+    position: Vec3,
+    facing: Vec3,
+    size: f32,
+    color: LinearRgba,
+}
+
+/// All specks in one mesh, so thousands of them are a single draw.
+fn speck_mesh(specks: impl Iterator<Item = Speck>) -> Mesh {
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut colors = Vec::new();
+    let mut indices = Vec::new();
+    for speck in specks {
+        let (right, up) = speck.facing.any_orthonormal_pair();
+        let first = positions.len() as u32;
+        for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+            positions.push(speck.position + (right * x + up * y) * speck.size);
+            normals.push(speck.facing);
+            colors.push(speck.color.with_alpha(1.0).to_f32_array());
+        }
+        indices.extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// Tiny seeded generator, so every player sees the same arena.
+struct Random(u64);
+
+impl Random {
+    /// From 0 up to 1.
+    fn unit(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        (scramble(self.0) >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// Evenly spread over the sphere.
+    fn direction(&mut self) -> Vec3 {
+        let z = self.unit() * 2.0 - 1.0;
+        let angle = self.unit() * std::f32::consts::TAU;
+        let ring = (1.0 - z * z).sqrt();
+        Vec3::new(ring * angle.cos(), ring * angle.sin(), z)
+    }
+}
+
+/// The SplitMix64 mixing step.
+fn scramble(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// Smooth random blobs, about one unit across, from 0 to 1.
+fn noise(p: Vec3) -> f32 {
+    let cell = p.floor().as_ivec3();
+    let t = p - p.floor();
+    let t = t * t * (3.0 - 2.0 * t);
+    let corner = |x, y, z| {
+        let c = cell + IVec3::new(x, y, z);
+        let key = (c.x as u64 & 0xFFFF) | (c.y as u64 & 0xFFFF) << 16 | (c.z as u64 & 0xFFFF) << 32;
+        Random(key).unit()
+    };
+    let edge = |y, z| corner(0, y, z).lerp(corner(1, y, z), t.x);
+    let face = |z| edge(0, z).lerp(edge(1, z), t.y);
+    face(0).lerp(face(1), t.z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_stays_in_range() {
+        let mut random = Random(7);
+        for _ in 0..10_000 {
+            assert!((0.0..1.0).contains(&random.unit()));
+            assert!((random.direction().length() - 1.0).abs() < 1e-4);
+        }
+    }
+}

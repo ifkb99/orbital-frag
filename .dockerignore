@@ -2,8 +2,9 @@
 .github
 target
 logs
-web/pkg
+client/web/pkg
 deploy/*
 !deploy/nginx.conf
 *.md
 compose.yml
+browsers

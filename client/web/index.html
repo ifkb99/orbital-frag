@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orbifrag</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #010103; overflow: hidden; }
+      #game { display: block; outline: none; }
+      #start, #status {
+        position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
+        color: #cdd3e0; font: 18px system-ui, sans-serif; text-align: center;
+      }
+      #status { pointer-events: none; }
+      [hidden] { display: none !important; }
+      h1 { margin: 0 0 10px; font-size: 40px; font-weight: 600; }
+      p { margin: 0; min-height: 1.4em; color: #e0b080; font-size: 15px; }
+      button {
+        width: 240px; padding: 12px; border: 1px solid #56607a; border-radius: 6px;
+        background: #141a28; color: inherit; font: inherit; cursor: pointer;
+      }
+      button:hover, button:focus-visible { background: #24304a; }
+      button:disabled { opacity: 0.5; cursor: default; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="start">
+      <h1>Orbifrag</h1>
+      <button id="online" disabled>Play online</button>
+      <button id="alone" disabled>Practice alone</button>
+      <p id="problem"></p>
+    </div>
+    <div id="status" hidden>Loading…</div>
+    <script type="module">
+      import init from "./pkg/orbifrag.js";
+      const [game, start, problem, status, online, alone] = ["game", "start", "problem", "status", "online", "alone"]
+        .map((id) => document.getElementById(id));
+      // Download it while the player is still choosing.
+      const download = fetch("./pkg/orbifrag_bg.wasm");
+      download.catch(() => {}); // Noticed below.
+
+      async function play() {
+        start.remove();
+        status.hidden = false;
+        try {
+          await init({ module_or_path: download });
+          status.remove();
+        } catch (error) {
+          // Bevy leaves its startup function by throwing this on purpose.
+          if (String(error).includes("Using exceptions for control flow")) {
+            status.remove();
+          } else {
+            status.textContent = "The game failed to start. The browser console has details.";
+            throw error;
+          }
+        }
+      }
+
+      alone.onclick = play;
+      online.onclick = async () => {
+        online.disabled = true;
+        problem.textContent = "";
+        try {
+          // The game server writes this file. The fingerprint changes, so it has to be new.
+          const answer = await fetch("./browsers/server.json", { cache: "no-store" });
+          if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
+          const server = await answer.json();
+          // src/web_page.rs reads these.
+          game.dataset.address = server.address;
+          game.dataset.fingerprint = server.fingerprint;
+        } catch (error) {
+          console.error("Can't find the server:", error);
+          problem.textContent = "The server isn't running right now. Try again in a minute.";
+          online.disabled = false;
+          return;
+        }
+        play();
+      };
+      // Until here, pressing them would have done nothing.
+      alone.disabled = false;
+      if ("WebTransport" in window) online.disabled = false;
+      else problem.textContent = "This browser is too old to play online.";
+    </script>
+  </body>
+</html>

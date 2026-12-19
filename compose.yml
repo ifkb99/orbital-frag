@@ -9,9 +9,19 @@ services:
       target: web
     ports:
       - "127.0.0.1:3003:80"
+    volumes:
+      - browsers:/usr/share/nginx/html/browsers:ro
+    depends_on: [server]
   server:
     build:
       context: .
       target: server
+    command: ["orbifrag-server", "browsers", "127.0.0.1"]
     ports:
       - "127.0.0.1:5888:5888/udp"
+      - "127.0.0.1:5889:5889/udp"
+    volumes:
+      - browsers:/home/player/browsers
+
+volumes:
+  browsers:
