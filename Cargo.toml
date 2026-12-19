@@ -13,10 +13,7 @@ avian3d = { version = "0.8.0", features = ["serialize"] }
 # "server" is in every build, because playing alone is hosting a game nobody can join.
 lightyear = { version = "0.31.0", default-features = false, features = [
     "std", "client", "server", "replication", "prediction", "interpolation", "frame_interpolation", "input_native", "netcode", "avian3d",
-    # For browsers, and for the server they join.
-    "websocket",
 ] }
-getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 bevy_egui = { version = "0.43.2", default-features = false, features = ["default_fonts", "render"] }
 
@@ -26,11 +23,6 @@ lightyear = { version = "0.31.0", default-features = false, features = ["udp"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 web-sys = { version = "0.3", features = ["Document", "Element", "Window"] }
-
-# A copy of 0.22.0 that sends messages right away (see set_nodelay in src/server/backend.rs).
-# Remove it once aeronet does that by itself.
-[patch.crates-io]
-aeronet_websocket = { path = "vendor/aeronet_websocket" }
 
 # Both of these object to ordinary Bevy systems.
 [lints.clippy]

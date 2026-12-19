@@ -1,5 +1,5 @@
-//! Joins several copies of the game over real connections on this machine, and checks that
-//! they all see the same match. These run in real time.
+//! Joins several copies of the game over real UDP connections on this machine, and checks
+//! that they all see the same match. These run in real time.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -16,9 +16,7 @@ use crate::{
     CurrentTick, TICK_RATE,
     combat::{Dead, FULL_HEALTH, Health, Hurt},
     input::{Controls, PlayerInput},
-    net::{
-        Address, ConnectionStatus, MOST_PLAYERS, Mode, NetPlugin, Session, Trouble, rockets_differ,
-    },
+    net::{ConnectionStatus, MOST_PLAYERS, Mode, NetPlugin, Session, Trouble, rockets_differ},
     player::{LocalPlayer, Player, SpawnPoint},
     tuning::Tuning,
     weapons::{Exploded, Rocket, Rockets, Shot, Weapon},
@@ -108,43 +106,25 @@ fn machine(mode: Mode, trouble: Trouble) -> App {
     app
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Host {
-    /// Someone who plays too.
-    Player,
-    Windowless,
-    /// Windowless, over WebSocket.
-    Web,
-}
-
 struct Match {
     /// The host is first.
     machines: Vec<App>,
 }
 
 impl Match {
-    fn new(host: Host, guests: usize, trouble: Trouble) -> Self {
+    fn new(dedicated: bool, guests: usize, trouble: Trouble) -> Self {
         let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = free.local_addr().unwrap();
         drop(free);
         let port = address.port();
-        let mode = match host {
-            Host::Player => Mode::Host { port },
-            Host::Windowless => Mode::Server { port, web: false },
-            Host::Web => Mode::Server { port, web: true },
+        let host = if dedicated {
+            Mode::Server { port }
+        } else {
+            Mode::Host { port }
         };
-        let join = Mode::Join {
-            host: match host {
-                Host::Web => Address::Web(format!("ws://{address}/ws")),
-                _ => Address::Udp(address),
-            },
-        };
-        let dedicated = host != Host::Player;
-        let mut machines = vec![machine(mode, trouble)];
+        let mut machines = vec![machine(host, trouble)];
         machines[0].update();
-        // A WebSocket opens in the background, and nobody tries to join twice.
-        sleep(Duration::from_millis(50));
-        machines.extend((0..guests).map(|_| machine(join.clone(), trouble)));
+        machines.extend((0..guests).map(|_| machine(Mode::Join { host: address }, trouble)));
         let mut game = Self { machines };
         let players = guests + usize::from(!dedicated);
         game.run_until("everyone to join", |game| {
@@ -295,8 +275,8 @@ const BAD_WIFI: Trouble = Trouble {
 };
 
 /// Three players run, turn, jump, and switch their boots.
-fn move_about(host: Host, trouble: Trouble) {
-    let mut game = Match::new(host, 2, trouble);
+fn move_about(dedicated: bool, trouble: Trouble) {
+    let mut game = Match::new(dedicated, 2, trouble);
     let since = game.tick(0);
     for step in 0..12_u32 {
         for machine in 0..game.machines.len() {
@@ -321,7 +301,7 @@ fn move_about(host: Host, trouble: Trouble) {
     let (own, others) = game.mistakes(since);
     let at = |sorted: &[f32], part: f32| sorted[((sorted.len() - 1) as f32 * part) as usize];
     println!(
-        "{trouble:?}, {host:?}: m off about yourself {:.3} at worst; about others \
+        "{trouble:?}, dedicated {dedicated}: m off about yourself {:.3} at worst; about others \
          {:.3} typically, {:.3} in the worst 1%, {:.3} at worst. {} ticks, replays and replayed \
          ticks {:?}",
         at(&own, 1.0),
@@ -351,64 +331,51 @@ fn move_about(host: Host, trouble: Trouble) {
 
 #[test]
 fn everyone_sees_the_same_match() {
-    move_about(Host::Player, Trouble::default());
+    move_about(false, Trouble::default());
 }
 
 #[test]
 fn everyone_sees_the_same_match_on_a_bad_connection() {
-    move_about(Host::Player, BAD_WIFI);
+    move_about(false, BAD_WIFI);
 }
 
 #[test]
 fn any_ping_can_be_pretended() {
     for ping_ms in [1, 10, 19, 20] {
-        Match::new(Host::Player, 1, Trouble { ping_ms, loss: 0.0 });
+        Match::new(false, 1, Trouble { ping_ms, loss: 0.0 });
+    }
+}
+
+#[test]
+fn a_full_match_says_so() {
+    for dedicated in [true, false] {
+        let guests = MOST_PLAYERS - usize::from(!dedicated);
+        let mut game = Match::new(dedicated, guests, Trouble::default());
+        let places: HashSet<_> = (1..=MOST_PLAYERS)
+            .map(|n| game.get::<SpawnPoint>(0, &format!("Player {n}")).unwrap())
+            .map(|place| place.0.to_array().map(f32::to_bits))
+            .collect();
+        assert_eq!(places.len(), MOST_PLAYERS);
+
+        let join = game.machines[1].world().resource::<Session>().mode;
+        game.machines.push(machine(join, Trouble::default()));
+        let last = game.machines.len() - 1;
+        game.run_until("the last one to be refused", |game| {
+            let status = game.machines[last].world().resource::<ConnectionStatus>();
+            status.0.contains("is full")
+        });
+        assert_eq!(game.count::<With<Player>>(0), MOST_PLAYERS);
     }
 }
 
 #[test]
 fn everyone_sees_the_same_match_on_a_server_without_a_window() {
-    move_about(Host::Windowless, Trouble::default());
-}
-
-#[test]
-fn everyone_sees_the_same_match_over_websocket() {
-    move_about(Host::Web, Trouble::default());
-}
-
-/// Nothing gets lost in a WebSocket, but a long way is still a long way.
-#[test]
-fn everyone_sees_the_same_match_over_websocket_from_far_away() {
-    move_about(
-        Host::Web,
-        Trouble {
-            ping_ms: 80,
-            loss: 0.0,
-        },
-    );
-}
-
-#[test]
-fn a_full_match_says_so() {
-    let mut game = Match::new(Host::Web, MOST_PLAYERS, Trouble::default());
-    let places: HashSet<_> = (1..=MOST_PLAYERS)
-        .map(|n| game.get::<SpawnPoint>(0, &format!("Player {n}")).unwrap())
-        .map(|place| place.0.to_array().map(f32::to_bits))
-        .collect();
-    assert_eq!(places.len(), MOST_PLAYERS);
-
-    let join = game.machines[1].world().resource::<Session>().mode.clone();
-    game.machines.push(machine(join, Trouble::default()));
-    game.run_until("the last one to be refused", |game| {
-        let status = game.machines[MOST_PLAYERS + 1].world();
-        status.resource::<ConnectionStatus>().0.contains("is full")
-    });
-    assert_eq!(game.count::<With<Player>>(0), MOST_PLAYERS);
+    move_about(true, Trouble::default());
 }
 
 /// Player 2, who joined, kills the host with rockets.
 fn shoot_the_host(trouble: Trouble) {
-    let mut game = Match::new(Host::Player, 1, trouble);
+    let mut game = Match::new(false, 1, trouble);
     let (host, guest) = ("Player 1", "Player 2");
     let floor = crate::player::spawn_point(0);
     game.place(guest, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
@@ -464,7 +431,7 @@ fn a_hit_happens_once_on_every_machine_on_a_bad_connection() {
 
 #[test]
 fn the_host_sees_the_shots_of_others_and_they_see_the_hosts() {
-    let mut game = Match::new(Host::Player, 1, BAD_WIFI);
+    let mut game = Match::new(false, 1, BAD_WIFI);
     for shooter in 0..2 {
         let before = [game.shown(0).shots, game.shown(1).shots];
         game.control(shooter, |controls| {
@@ -483,7 +450,7 @@ fn the_host_sees_the_shots_of_others_and_they_see_the_hosts() {
 /// You hit what you see, even if it's fast and the connection is bad: everyone is shown
 /// where they are now, not where they were when their last message left.
 fn shoot_someone_flying_past(shooter: usize) {
-    let mut game = Match::new(Host::Player, 1, BAD_WIFI);
+    let mut game = Match::new(false, 1, BAD_WIFI);
     let names = ["Player 1", "Player 2"];
     let (me, target) = (names[shooter], names[1 - shooter]);
     let floor = crate::player::spawn_point(0);
@@ -549,7 +516,7 @@ fn identical_rockets_never_cause_a_replay() {
 
 #[test]
 fn the_hosts_settings_count_for_everyone() {
-    let mut game = Match::new(Host::Player, 1, Trouble::default());
+    let mut game = Match::new(false, 1, Trouble::default());
     let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
     tuning.jump_speed = 12.5;
     game.run(0.5);
@@ -561,7 +528,7 @@ fn the_hosts_settings_count_for_everyone() {
 
 #[test]
 fn players_disappear_when_they_leave() {
-    let mut game = Match::new(Host::Player, 2, Trouble::default());
+    let mut game = Match::new(false, 2, Trouble::default());
     game.machines.pop();
     game.run_until("the others to notice", |game| {
         game.count::<With<Player>>(0) == 2 && game.count::<With<Player>>(1) == 2
@@ -574,20 +541,36 @@ fn players_disappear_when_they_leave() {
     });
 }
 
+/// The other tests all join through 127.0.0.1, which lightyear treats differently.
+#[test]
+fn others_can_join_through_the_address_they_are_told() {
+    let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let Some(address) = crate::net::own_address() else {
+        println!("Not on a network, so there is nothing to test");
+        return;
+    };
+    assert!(!address.is_loopback());
+    let host = (address, port).into();
+    let mut machines = vec![machine(Mode::Server { port }, Trouble::default())];
+    machines[0].update();
+    machines.push(machine(Mode::Join { host }, Trouble::default()));
+    Match { machines }.run_until("the guest to join", |game| {
+        game.count::<With<LocalPlayer>>(1) == 1
+    });
+}
+
 #[test]
 fn joining_nobody_says_so() {
-    for host in [
-        Address::Udp((Ipv4Addr::LOCALHOST, 9).into()),
-        Address::Web("ws://127.0.0.1:9/ws".into()),
-    ] {
-        let mut game = Match {
-            machines: vec![machine(Mode::Join { host }, Trouble::default())],
-        };
-        game.run_until("the guest to give up", |game| {
-            let status = game.machines[0].world().resource::<ConnectionStatus>();
-            status.0.starts_with("Can't join")
-        });
-    }
+    let host = (Ipv4Addr::LOCALHOST, 9).into();
+    let mut game = Match {
+        machines: vec![machine(Mode::Join { host }, Trouble::default())],
+    };
+    game.run_until("the guest to give up", |game| {
+        let status = game.machines[0].world().resource::<ConnectionStatus>();
+        status.0.starts_with("Can't join")
+    });
 }
 
 /// Three players fight without a break on a bad connection. Takes 45 seconds, so it only
@@ -596,7 +579,7 @@ fn joining_nobody_says_so() {
 #[ignore = "takes 45 seconds"]
 fn a_long_fight_stays_fair_and_fast() {
     const ROUNDS: usize = 150;
-    let mut game = Match::new(Host::Player, 2, BAD_WIFI);
+    let mut game = Match::new(false, 2, BAD_WIFI);
     let names = ["Player 1", "Player 2", "Player 3"];
     let since = game.tick(0);
     let mut costs = Vec::new();

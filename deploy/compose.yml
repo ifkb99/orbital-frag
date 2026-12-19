@@ -13,8 +13,10 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: "3" }
 
-  # Only `web` can reach it.
+  # Players reach it directly, because neither nginx nor the Cloudflare Tunnel passes on UDP.
   server:
     image: ghcr.io/ifkb99/orbital-frag:server-${TAG}
+    ports:
+      - "5888:5888/udp"
     restart: unless-stopped
     logging: *logging

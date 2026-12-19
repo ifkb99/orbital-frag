@@ -25,8 +25,6 @@ mod simulation_tests;
 mod tuning;
 mod view;
 mod weapons;
-#[cfg(target_family = "wasm")]
-mod web_page;
 
 use std::time::Duration;
 
@@ -57,26 +55,22 @@ fn main() -> AppExit {
                 return AppExit::error();
             }
         };
-        if let Err(problem) = command_line::check(&mode) {
+        if let Err(problem) = command_line::check(mode) {
             eprintln!("{problem}");
             return AppExit::error();
         }
         (mode, trouble)
     };
     #[cfg(target_family = "wasm")]
-    let (mode, trouble) = (web_page::mode(), net::Trouble::default());
+    let (mode, trouble) = (Mode::Solo, net::Trouble::default());
 
     let mut app = App::new();
-    if let Mode::Server { web, .. } = mode {
-        app.add_plugins((logging::log_plugin(web), logging::plugin, windowless));
+    if let Mode::Server { .. } = mode {
+        app.add_plugins((logging::log_plugin(), logging::plugin, windowless));
     } else {
         app.add_plugins((window, logging::plugin, perf::plugin));
     }
-    let net = NetPlugin {
-        mode: mode.clone(),
-        trouble,
-    };
-    app.add_plugins((net, simulation));
+    app.add_plugins((NetPlugin { mode, trouble }, simulation));
     if mode == Mode::Solo {
         app.add_plugins(dummies::plugin);
     }
@@ -91,22 +85,18 @@ fn main() -> AppExit {
 }
 
 fn window(app: &mut App) {
-    app.add_plugins(
-        DefaultPlugins
-            .set(logging::log_plugin(false))
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "Orbital Frag".into(),
-                    // Smoother than vsync when the system is busy. See pacing.rs.
-                    present_mode: PresentMode::Mailbox,
-                    // Browser only: draw into the page's canvas and fill the tab.
-                    canvas: Some("#game".into()),
-                    fit_canvas_to_parent: true,
-                    ..default()
-                }),
-                ..default()
-            }),
-    );
+    app.add_plugins(DefaultPlugins.set(logging::log_plugin()).set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Orbital Frag".into(),
+            // Smoother than vsync when the system is busy. See pacing.rs.
+            present_mode: PresentMode::Mailbox,
+            // Browser only: draw into the page's canvas and fill the tab.
+            canvas: Some("#game".into()),
+            fit_canvas_to_parent: true,
+            ..default()
+        }),
+        ..default()
+    }));
 }
 
 /// The parts of Bevy that the simulation and networking need, and no others.

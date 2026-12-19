@@ -160,6 +160,8 @@ dependencies = [
 [[package]]
 name = "aeronet_websocket"
 version = "0.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dba3d9a119d50ae6666b0524327940b979ae51e3c5f24c3cd782e6667b44c7cb"
 dependencies = [
  "aeronet_io",
  "aeronet_tokio_runtime",
@@ -6405,7 +6407,6 @@ dependencies = [
  "avian3d",
  "bevy",
  "bevy_egui",
- "getrandom 0.4.4",
  "lightyear",
  "serde",
  "toml",

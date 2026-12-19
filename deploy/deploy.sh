@@ -29,19 +29,16 @@ TAG=$tag docker compose pull --quiet
 previous=
 [ ! -f .env ] || previous=$(sed -n 's/^TAG=//p' .env)
 
-# Both the page and the game server, through nginx. 101 is the answer to a WebSocket.
-answer() {
-  docker compose exec -T web curl -s -o /dev/null -m 2 -w '%{http_code}' "$@" 2>/dev/null || true
-}
+# The page answers, and the game server listens on its UDP port (1700 is 5888 in hex)
 healthy() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    page=$(answer http://127.0.0.1/)
-    game=$(answer -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-      -H 'Sec-WebSocket-Key: b3JiaWZyYWctY2hlY2shIQ==' http://127.0.0.1/ws)
-    [ "$page $game" != "200 101" ] || return 0
     sleep 1
+    page=$(docker compose exec -T web curl -s -o /dev/null -m 2 -w '%{http_code}' http://127.0.0.1/ 2>/dev/null || true)
+    game=no
+    if docker compose exec -T server grep -q ':1700 ' /proc/net/udp 2>/dev/null; then game=yes; fi
+    [ "$page $game" != "200 yes" ] || return 0
   done
-  echo "the page answers '$page' instead of 200, the game server '$game' instead of 101" >&2
+  echo "the page answers '$page' instead of 200; the game server listens: $game" >&2
   return 1
 }
 

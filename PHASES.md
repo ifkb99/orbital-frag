@@ -30,7 +30,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 - Players are physics bodies with rotation locked. Jumps, recoil and explosions all just change velocity.
 - Every tuning number lives in one place and can be changed while the game runs.
 - Match settings (gravity falloff, round time, lives) belong to the server and are sent to players when they join. Personal settings (mouse speed, field of view) stay local.
-- The browser build keeps compiling from Phase 0 on, because that's what friends play. So the simulation can't rely on threads, files or the system clock, and no important action goes on Ctrl (Ctrl+W closes the tab).
+- The browser build keeps compiling from Phase 0 on, even though it only plays alone for now. So the simulation can't rely on threads, files or the system clock, and no important action goes on Ctrl (Ctrl+W closes the tab).
 
 ## Phase 0: Foundation (built)
 
@@ -173,31 +173,23 @@ Known and left for later:
 
 ## Phase 3.5: Public server (built, needs its one-time setup on the VPS)
 
-Play from a browser at https://orbifrag.nyaaa.fun, with nothing to install. `deploy/README.md` has the setup.
+A server on the VPS that's always on, so that players don't have to be on the same network. `deploy/README.md` has the setup.
 
-- The page offers "Play online" and "Practice alone"
-- Two containers: nginx with the compressed page, and the windowless game server behind it
-- Browsers talk to the server over WebSocket, through nginx and the Cloudflare Tunnel that the other sites use
-- Desktop players can join the same match: `orbital-frag join https://orbifrag.nyaaa.fun`
+- Desktop players join with `orbital-frag join 72.62.114.183`, over plain UDP, exactly as on a LAN
+- The browser version is at https://orbifrag.nyaaa.fun, for playing alone
+- Two containers: the windowless game server, and nginx with the compressed page
 - Up to 8 players. Whoever comes next is told that the match is full.
 - Every push to `main` tests, builds and deploys, as for duke.nyaaa.fun
 
-**Is nginx right for a game server?** For the page, yes. For the game, it's a trade. The usual choice is UDP or WebTransport, where a lost message is simply skipped. nginx and the tunnel can't pass those on, but they do pass on WebSocket, which waits for a lost message to be sent again and holds up everything behind it. So expect short stutters on a bad connection, where LAN play (still UDP) wouldn't have them. Phase 6 is the place to change that, if playtests show that it matters.
-
-Measured with the real containers on a development machine, so without Cloudflare in between:
-
-- Two players with 60 ms of ping and 1% of their messages lost on the way to nginx: both were shown the same hits and the same kill, and were never more than 2 cm apart about where the attacker was.
-- The server library held back a tenth of all messages for 40 ms. `vendor/aeronet_websocket` is a copy of it with that fixed, in one line.
-- The game server uses about 14% of a processor core when empty and 25% with two players, and 20 MB of memory.
-- The page is a 14 MB download the first time, and nothing after that until the next deploy.
+**Why the game doesn't go through nginx:** nginx's web proxy and the Cloudflare Tunnel only pass on web traffic, such as WebSocket. That resends every lost message in order, so everything behind it waits. With UDP, what got lost is skipped or already repeated in the next message, and the rollback from Phase 3 corrects the rest.
 
 **Known and left for later:**
 
-- Anyone with the link can join. There are no accounts, names or passwords.
+- Anyone who knows the address can join. There are no accounts, names or passwords.
 - There is one match, which never ends (Phase 4) and starts over with every deploy.
-- A browser tab in the background stops playing, and is disconnected after a few seconds. Reload the page to come back.
+- Everyone needs the same version of the game as the server.
 
-**Done when:** you and a friend on another network play each other by opening the link.
+**Done when:** you and a friend on another network play each other on it.
 
 ## Phase 3.6: Separate client and server
 
@@ -214,6 +206,16 @@ The server and the client become separate programs that share a core. Today they
 - The server gets smaller and builds faster, because it no longer includes the engine's graphics.
 
 **Done when:** everything works as before, with the same tests passing, and the server builds without any graphics code.
+
+## Phase 3.7: Browsers join the match
+
+So that friends can playtest by opening a link.
+
+- Browsers can't use plain UDP. They use WebTransport, which runs over UDP and also skips lost messages. Desktop players keep using plain UDP, in the same match.
+- It needs a second UDP port on the VPS (5889), and a certificate that browsers accept, renewed without anyone's help
+- Already tried without a real browser: one player of each kind, who saw exactly the same match
+
+**Done when:** a friend opens https://orbifrag.nyaaa.fun and plays against someone on the desktop version.
 
 ## Phase 4: Match rules
 
@@ -236,12 +238,11 @@ The server and the client become separate programs that share a core. Today they
 
 ## Phase 6: Better online play (after the MVP)
 
-Phase 3.5 made it possible to play in a browser. This makes it good. Nothing here blocks the MVP.
+Phase 3.7 made it possible to play in a browser. This makes it good. Nothing here blocks the MVP.
 
 - Browser basics: sensible behaviour when the tab loses focus, rejoining without reloading, a smaller download
 - Performance pass, since a browser runs the physics on a single thread
 - Check which browsers work
-- WebTransport instead of WebSocket, if lost messages turn out to hurt. It needs a UDP port on the VPS that's open to everyone and a certificate of its own, because it can't go through nginx or the tunnel.
 
 **Done when:** a friend on another network opens a link and finishes a match against someone on the desktop version.
 

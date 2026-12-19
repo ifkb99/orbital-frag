@@ -1,52 +1,66 @@
 # The public server
 
-https://orbifrag.nyaaa.fun runs on the same VPS as duke.nyaaa.fun, in two containers:
+Runs on the same VPS as duke.nyaaa.fun, in two containers:
 
 ```
-browser → Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx) ─┬─ the page and the game, compressed
-                                                              └─ /ws → server (orbital-frag server --web)
+desktop game ── UDP 5888 ──────────────────────→ server (orbital-frag server)
+browser → Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): the page, for playing alone
 ```
 
-Only `web` has a port, and only on the VPS itself. `server` can't be reached from anywhere else.
+To join: `orbital-frag join 72.62.114.183`
+
+The game's messages go straight to the VPS. Neither nginx's web proxy nor the Cloudflare Tunnel passes on UDP,
+so `orbital-frag join orbifrag.nyaaa.fun` can't work: that name leads to Cloudflare.
 
 Every push to `main` (except for `.md` files) runs `.github/workflows/deploy.yml`: it runs the tests, builds
 both images, pushes them to ghcr.io, and has the VPS run them with `deploy.sh`. If the new version doesn't
 answer, `deploy.sh` puts the previous one back.
 
-**A deploy ends the match that's being played.** Everyone has to reload the page.
+**A deploy ends the match that's being played.** Everyone has to start the game again to rejoin.
 
 ## One-time setup
 
 Until this is done, the images still build, but the deploy job fails.
 
-### 1. Deploy files, on the VPS
+### 1. Deploy files
+
+From this repository's main folder, on your own computer:
 
 ```sh
-mkdir -p ~/orbifrag-deploy && cd ~/orbifrag-deploy
-curl -fsSLO https://raw.githubusercontent.com/ifkb99/orbital-frag/main/deploy/compose.yml
-curl -fsSLO https://raw.githubusercontent.com/ifkb99/orbital-frag/main/deploy/deploy.sh
-chmod +x deploy.sh
-ss -ltn | grep 3003      # should print nothing: the port has to be free
+ssh djneko@72.62.114.183 'mkdir -p ~/orbifrag-deploy'
+scp deploy/compose.yml deploy/deploy.sh djneko@72.62.114.183:orbifrag-deploy/
+```
+
+Then on the VPS:
+
+```sh
+chmod +x ~/orbifrag-deploy/deploy.sh
+ss -ltun | grep -E ':(3003|5888|5889) '    # should print nothing: the ports have to be free
 ```
 
 If 3003 is taken, pick another port in `compose.yml` and in step 3.
 
-### 2. The Actions key, on the VPS
+### 2. The Actions key
 
-A new key, because duke's can only run duke's script.
+A new key, because duke's can only run duke's script. On the VPS:
 
 ```sh
 ssh-keygen -t ed25519 -N '' -C github-actions-orbifrag -f ~/.ssh/orbifrag_actions
 echo "command=\"$HOME/orbifrag-deploy/deploy.sh\",restrict $(cat ~/.ssh/orbifrag_actions.pub)" >> ~/.ssh/authorized_keys
-cat ~/.ssh/orbifrag_actions    # all of it goes into the secret DEPLOY_SSH_KEY of this repository
-rm ~/.ssh/orbifrag_actions     # once the secret is saved
 ```
 
-The secret: github.com/ifkb99/orbital-frag → Settings → Secrets and variables → Actions.
+On your own computer, save the private half as a secret of this repository:
+
+```sh
+ssh djneko@72.62.114.183 cat .ssh/orbifrag_actions | gh secret set DEPLOY_SSH_KEY -R ifkb99/orbital-frag
+```
+
+Then on the VPS, `rm ~/.ssh/orbifrag_actions`.
 
 ### 3. The address, on the VPS
 
-Add this to `/etc/cloudflared/config.yml`, above the last `- service:` line:
+Add this to `/etc/cloudflared/config.yml`, above the last `- service:` line. (If duke.nyaaa.fun isn't in that
+file, the tunnel is managed in Cloudflare's dashboard: add the hostname there instead, and skip the commands below.)
 
 ```yaml
   - hostname: orbifrag.nyaaa.fun
@@ -60,12 +74,21 @@ cloudflared tunnel route dns <TUNNEL_NAME> orbifrag.nyaaa.fun
 sudo systemctl restart cloudflared    # the other sites on the tunnel blink for a moment
 ```
 
-### 4. First deploy
+### 4. The game's ports
+
+UDP 5888 has to be open to everyone, and UDP 5889 once browsers can join (Phase 3.7). Docker opens them on the
+VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in its control panel, allow both there.
+
+Optional: a name instead of the number. In Cloudflare's DNS settings, add an A record, such as `play`, for
+`72.62.114.183`, with the proxy **off** (grey cloud). Then `orbital-frag join play.nyaaa.fun` works.
+
+### 5. First deploy
 
 1. Actions → Deploy → Run workflow (or push to main). Wait for both **image** jobs to finish.
 2. Make the images public, so that the VPS can fetch them without logging in: github.com/ifkb99 → Packages →
    orbital-frag → Package settings → Change visibility → Public.
 3. Re-run the **deploy** job.
+4. Join from a computer at home: `orbital-frag join 72.62.114.183`. GitHub can't check this part.
 
 ## Day to day
 
@@ -73,9 +96,9 @@ sudo systemctl restart cloudflared    # the other sites on the tunnel blink for 
 - **Look at the logs**: `cd ~/orbifrag-deploy && docker compose logs -f server`
 - **Roll back**: Actions → the Deploy run of the commit you want → re-run the **deploy** job. Or on the VPS:
   `~/orbifrag-deploy/deploy.sh <commit sha>`, with all 64 characters (`git rev-parse HEAD`).
-- **After `deploy.sh` or `compose.yml` change here**: fetch them again as in step 1. The Actions key can run
+- **After `deploy.sh` or `compose.yml` change here**: copy them again as in step 1. The Actions key can run
   the script but not replace it.
 
 ## Trying it without the VPS
 
-`docker compose up --build` in the repository's main folder, then open http://localhost:3003.
+`docker compose up --build` in the repository's main folder, then open http://localhost:3003, or join with `orbital-frag join localhost`.

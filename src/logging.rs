@@ -6,18 +6,10 @@
 
 use bevy::{log::LogPlugin, prelude::*};
 
-pub fn log_plugin(web: bool) -> LogPlugin {
+pub fn log_plugin() -> LogPlugin {
     LogPlugin {
         #[cfg(not(target_family = "wasm"))]
         custom_layer: file::layer,
-        // lightyear reports every input that reaches the host late as an error, in ten long
-        // lines. On a local network that's worth knowing. Over the internet it's normal, and
-        // the game corrects it.
-        filter: if web {
-            format!("{},lightyear_debug::input=off", bevy::log::DEFAULT_FILTER)
-        } else {
-            bevy::log::DEFAULT_FILTER.into()
-        },
         ..default()
     }
 }

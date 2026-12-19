@@ -1,13 +1,12 @@
 # syntax=docker/dockerfile:1
 # Builds the two images that run on the server (see deploy/README.md):
-#   web     nginx, with the browser version of the game
+#   web     nginx, with the browser version of the game, for playing alone
 #   server  the game server, without a window
 
 FROM rust:1.100.1-slim-trixie AS rust
 WORKDIR /game
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
-COPY vendor vendor
 # An empty program, to build all the libraries first. Docker keeps the result until
 # any of these change, so most builds only compile the game itself.
 RUN mkdir src && echo 'fn main() {}' > src/main.rs
@@ -36,10 +35,13 @@ RUN useradd --create-home player
 USER player
 WORKDIR /home/player
 COPY server.toml .
-EXPOSE 5888
+EXPOSE 5888/udp
+# lightyear reports every input that reaches the server late as an error, in ten long
+# lines. Over the internet that's normal, and the game corrects it.
+ENV RUST_LOG=lightyear_debug::input=off
 # The game saves nothing, and stops on the same signal as Ctrl+C.
 STOPSIGNAL SIGINT
-CMD ["orbital-frag", "server", "--web"]
+CMD ["orbital-frag", "server"]
 
 # ---- The browser version ----
 
