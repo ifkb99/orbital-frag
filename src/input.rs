@@ -1,0 +1,187 @@
+//! Turns keyboard and mouse into [`PlayerInput`]. Nothing else in the game reads
+//! the devices, so a networked player's input can be filled in the same way.
+
+use bevy::{
+    input::mouse::AccumulatedMouseMotion,
+    prelude::*,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
+};
+use bevy_egui::input::egui_wants_any_pointer_input;
+
+use crate::{
+    arena::AsteroidField,
+    look,
+    player::{LocalPlayer, RADIUS},
+    tuning::LocalSettings,
+};
+
+/// The local player's devices. The simulation doesn't need this plugin.
+pub fn plugin(app: &mut App) {
+    // Before Update and the fixed ticks, so both see this frame's input.
+    app.init_resource::<LocalSettings>().add_systems(
+        PreUpdate,
+        (
+            #[cfg(target_family = "wasm")]
+            notice_browser_release,
+            release_mouse,
+            capture_mouse.run_if(not(egui_wants_any_pointer_input)),
+            read_keys,
+            look_around,
+        )
+            .chain()
+            .after(bevy::input::InputSystems),
+    );
+}
+
+/// What a player wants to do. Everything here is a state rather than an event, so a
+/// lost or repeated network packet does no harm, and quick key presses between
+/// simulation ticks aren't missed.
+#[derive(Component, Debug, Clone)]
+pub struct PlayerInput {
+    /// Where the player is looking, in world space.
+    pub look: Quat,
+    /// Right and forward, each from -1 to 1, relative to `look`.
+    pub movement: Vec2,
+    /// Held down: jumps again on every landing.
+    pub jump: bool,
+    /// Whether the mag boots are on.
+    pub boots: bool,
+}
+
+impl Default for PlayerInput {
+    fn default() -> Self {
+        Self {
+            look: Quat::IDENTITY,
+            movement: Vec2::ZERO,
+            jump: false,
+            boots: true,
+        }
+    }
+}
+
+fn set_captured(cursor: &mut CursorOptions, captured: bool) {
+    cursor.visible = !captured;
+    cursor.grab_mode = if captured {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
+}
+
+pub fn is_captured(cursor: &CursorOptions) -> bool {
+    cursor.grab_mode != CursorGrabMode::None
+}
+
+fn release_mouse(
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mut focus_changes: MessageReader<WindowFocused>,
+    keys: Res<ButtonInput<KeyCode>>,
+) {
+    let lost_focus = focus_changes.read().any(|change| !change.focused);
+    if is_captured(&cursor) && (keys.just_pressed(KeyCode::Escape) || lost_focus) {
+        set_captured(&mut cursor, false);
+    }
+}
+
+fn capture_mouse(
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+) {
+    if !is_captured(&cursor) && mouse.just_pressed(MouseButton::Left) {
+        set_captured(&mut cursor, true);
+    }
+}
+
+/// Browsers release the mouse on Esc by themselves, without telling the game. They
+/// can also refuse to capture it, as Chrome does for a moment after Esc. Either way,
+/// admit we don't have it, so that the next click tries again.
+#[cfg(target_family = "wasm")]
+fn notice_browser_release(
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mut was_locked: Local<bool>,
+    mut waited: Local<f32>,
+    time: Res<Time<Real>>,
+) {
+    /// Seconds a browser gets to grant a capture before we call it refused.
+    const PATIENCE: f32 = 0.5;
+
+    let locked = web_sys::window()
+        .and_then(|window| window.document())
+        .is_some_and(|document| document.pointer_lock_element().is_some());
+    if locked || !is_captured(&cursor) {
+        *waited = 0.0;
+    } else {
+        *waited += time.delta_secs();
+        if *was_locked || *waited > PATIENCE {
+            set_captured(&mut cursor, false);
+        }
+    }
+    *was_locked = locked;
+}
+
+fn axis(keys: &ButtonInput<KeyCode>, negative: KeyCode, positive: KeyCode) -> f32 {
+    f32::from(keys.pressed(positive)) - f32::from(keys.pressed(negative))
+}
+
+fn read_keys(
+    mut input: Single<&mut PlayerInput, With<LocalPlayer>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+) {
+    if !is_captured(&cursor) {
+        input.movement = Vec2::ZERO;
+        input.jump = false;
+        return;
+    }
+    input.movement = Vec2::new(
+        axis(&keys, KeyCode::KeyA, KeyCode::KeyD),
+        axis(&keys, KeyCode::KeyS, KeyCode::KeyW),
+    );
+    // At a low frame rate, a quick tap can start and end within one frame.
+    input.jump = keys.pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Space);
+    if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyF) {
+        input.boots = !input.boots;
+    }
+}
+
+fn look_around(
+    player: Single<(&mut PlayerInput, &Transform), With<LocalPlayer>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    field: AsteroidField,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
+    settings: Res<LocalSettings>,
+    time: Res<Time>,
+    mut last_up: Local<Option<(Entity, Vec3)>>,
+) {
+    let (mut input, body) = player.into_inner();
+    let captured = is_captured(&cursor);
+    let turn = if captured {
+        -mouse_motion.delta * settings.mouse_sensitivity
+    } else {
+        Vec2::ZERO
+    };
+
+    let attraction = field.attraction(body.translation).filter(|_| input.boots);
+    let Some(attraction) = attraction else {
+        *last_up = None;
+        let roll = if captured {
+            axis(&keys, KeyCode::KeyE, KeyCode::KeyQ) * settings.roll_speed * time.delta_secs()
+        } else {
+            0.0
+        };
+        input.look = look::turn_freely(input.look, turn, roll);
+        return;
+    };
+
+    let up = attraction.up;
+    if let Some((asteroid, old_up)) = *last_up
+        && asteroid == attraction.asteroid
+    {
+        input.look = look::carried(input.look, old_up, up, attraction.height - RADIUS);
+    }
+    *last_up = Some((attraction.asteroid, up));
+    input.look = look::turn_upright(input.look, up, turn);
+    input.look = look::leveled(input.look, up, time.delta_secs());
+}

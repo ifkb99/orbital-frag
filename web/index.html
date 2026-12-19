@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orbital Frag</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #010103; overflow: hidden; }
+      #game { display: block; outline: none; }
+      #status {
+        position: fixed; inset: 0; display: grid; place-items: center;
+        color: #cdd3e0; font: 18px system-ui, sans-serif; pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="status">Loading…</div>
+    <script type="module">
+      import init from "./pkg/orbital_frag.js";
+      const status = document.getElementById("status");
+      try {
+        await init();
+        status.remove();
+      } catch (error) {
+        // Bevy leaves its startup function by throwing this on purpose.
+        if (String(error).includes("Using exceptions for control flow")) {
+          status.remove();
+        } else {
+          status.textContent = "The game failed to start. The browser console has details.";
+          throw error;
+        }
+      }
+    </script>
+  </body>
+</html>

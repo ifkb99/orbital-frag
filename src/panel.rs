@@ -1,0 +1,67 @@
+//! Sliders for [`Tuning`], shown whenever the mouse is free.
+
+use bevy::{
+    prelude::*,
+    window::{CursorOptions, PrimaryWindow},
+};
+use bevy_egui::{
+    EguiContexts, EguiPlugin, EguiPrimaryContextPass,
+    egui::{self, Slider, SliderClamping},
+};
+
+use crate::{input::is_captured, tuning::Tuning};
+
+pub fn plugin(app: &mut App) {
+    app.add_plugins(EguiPlugin::default())
+        .add_systems(EguiPrimaryContextPass, show);
+}
+
+fn show(
+    mut contexts: EguiContexts,
+    mut tuning: ResMut<Tuning>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    mut message: Local<String>,
+) -> Result {
+    if is_captured(&cursor) {
+        message.clear();
+        return Ok(());
+    }
+    // Only a real change should mark the settings as changed.
+    let mut edited = tuning.clone();
+    egui::Window::new("Tuning")
+        .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
+        .resizable(false)
+        .show(contexts.ctx_mut()?, |ui| {
+            for setting in edited.settings() {
+                ui.add(
+                    Slider::new(setting.value, setting.range)
+                        .text(setting.name)
+                        .clamping(SliderClamping::Never),
+                )
+                .on_hover_text(setting.help);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Defaults").clicked() {
+                    edited = Tuning::default();
+                    *message = "Back to the defaults".into();
+                }
+                #[cfg(not(target_family = "wasm"))]
+                if ui.button("Save").clicked() {
+                    *message = match crate::config::save(&edited) {
+                        Ok(()) => format!("Saved to {}", crate::config::FILE),
+                        Err(error) => {
+                            error!("Can't save {}: {error}", crate::config::FILE);
+                            format!("Couldn't save: {error}")
+                        }
+                    };
+                }
+                ui.label(message.as_str());
+            });
+        });
+    // Sliders stop at 0, but typed numbers might not.
+    for setting in edited.settings() {
+        *setting.value = setting.value.max(0.0);
+    }
+    tuning.set_if_neq(edited);
+    Ok(())
+}
