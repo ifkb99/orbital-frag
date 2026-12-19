@@ -14,7 +14,7 @@ use lightyear::{
 };
 
 #[cfg(not(target_family = "wasm"))]
-use crate::net::ConnectionStatus;
+use crate::{browsers::Browsers, net::ConnectionStatus};
 use crate::{
     combat::{Hurt, Referee},
     controls::PlayerInput,
@@ -29,11 +29,15 @@ use crate::{
 pub const MOST_PLAYERS: usize = 8;
 
 /// A match that others can join, on a machine where nobody plays.
+#[cfg(not(target_family = "wasm"))]
 pub struct DedicatedServer {
     pub port: u16,
+    /// Lets browsers join too.
+    pub browsers: Option<Browsers>,
     pub trouble: Trouble,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Plugin for DedicatedServer {
     fn build(&self, app: &mut App) {
         let host = Host {
@@ -42,6 +46,9 @@ impl Plugin for DedicatedServer {
             trouble: self.trouble,
         };
         app.add_plugins((crate::windowless::plugin, host, crate::game));
+        if let Some(browsers) = self.browsers.clone() {
+            app.add_plugins(browsers);
+        }
     }
 }
 
@@ -161,7 +168,7 @@ fn share_news(
     mut shots: MessageReader<Shot>,
     mut explosions: MessageReader<Exploded>,
     mut sender: ServerMultiMessageSender,
-    server: Single<&Endpoint>,
+    server: Single<&Endpoint, With<NetcodeServer>>,
 ) {
     let news = (shots.read().cloned().map(News::Shot))
         .chain(explosions.read().cloned().map(News::Exploded))

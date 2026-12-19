@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Builds the two images that run on the server (see deploy/README.md):
-#   web     nginx, with the browser version of the game, for playing alone
+#   web     nginx, with the browser version of the game
 #   server  the game server, without a window
 # and runs the tests:
 #   tests   not an image to keep. If it builds, they passed.
@@ -33,7 +33,11 @@ RUN useradd --create-home player
 USER player
 WORKDIR /home/player
 COPY server.toml .
-EXPOSE 5888/udp
+# The server writes here how browsers can join, and the website shows it to them.
+RUN mkdir browsers
+VOLUME /home/player/browsers
+# The second one is for browsers.
+EXPOSE 5888/udp 5889/udp
 # lightyear reports every input that reaches the server late as an error, in ten long
 # lines. Over the internet that's normal, and the game corrects it.
 ENV RUST_LOG=lightyear_debug::input=off

@@ -7,3 +7,4 @@ deploy/*
 !deploy/nginx.conf
 *.md
 compose.yml
+browsers

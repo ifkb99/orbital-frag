@@ -3,7 +3,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    net::{Ipv4Addr, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, UdpSocket},
+    path::Path,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -12,6 +13,7 @@ use avian3d::prelude::*;
 use bevy::{app::Plugins, prelude::*};
 use lightyear::prediction::diagnostics::PredictionMetrics;
 use orbifrag_core::{
+    browsers::Browsers,
     combat::{Dead, FULL_HEALTH, Health, Hurt},
     controls::{Controls, PlayerInput},
     host::{DedicatedServer, MOST_PLAYERS, own_address},
@@ -23,7 +25,10 @@ use orbifrag_core::{
     windowless,
 };
 
-use crate::play::{Mode, Play};
+use crate::{
+    join::Way,
+    play::{Mode, Play},
+};
 
 /// Where everyone was on every tick. A replay replaces what it corrects.
 #[derive(Resource, Default)]
@@ -95,9 +100,31 @@ fn player(mode: Mode, trouble: Trouble) -> App {
     machine((windowless::plugin, Play { mode, trouble }))
 }
 
+fn join(host: SocketAddr) -> Mode {
+    Mode::Join {
+        host,
+        way: Way::Udp,
+    }
+}
+
 /// The same server as `orbifrag-server`.
-fn server(port: u16, trouble: Trouble) -> App {
-    machine(DedicatedServer { port, trouble })
+fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
+    machine(DedicatedServer {
+        port,
+        browsers,
+        trouble,
+    })
+}
+
+/// One that nobody uses, and neither the one after it.
+fn free_port() -> u16 {
+    loop {
+        let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = free.local_addr().unwrap().port();
+        if port < u16::MAX && UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port + 1)).is_ok() {
+            return port;
+        }
+    }
 }
 
 fn machine<M>(game: impl Plugins<M>) -> App {
@@ -122,18 +149,16 @@ struct Match {
 
 impl Match {
     fn new(dedicated: bool, guests: usize, trouble: Trouble) -> Self {
-        let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let address = free.local_addr().unwrap();
-        drop(free);
-        let port = address.port();
+        let port = free_port();
+        let address = (Ipv4Addr::LOCALHOST, port).into();
         let host = if dedicated {
-            server(port, trouble)
+            server(port, None, trouble)
         } else {
             player(Mode::Host { port }, trouble)
         };
         let mut machines = vec![host];
         machines[0].update();
-        machines.extend((0..guests).map(|_| player(Mode::Join { host: address }, trouble)));
+        machines.extend((0..guests).map(|_| player(join(address), trouble)));
         let mut game = Self { machines };
         let players = guests + usize::from(!dedicated);
         game.run_until("everyone to join", |game| {
@@ -368,8 +393,8 @@ fn a_full_match_says_so() {
             .collect();
         assert_eq!(places.len(), MOST_PLAYERS);
 
-        let join = *game.machines[1].world().resource::<Mode>();
-        game.machines.push(player(join, Trouble::default()));
+        let same = game.machines[1].world().resource::<Mode>().clone();
+        game.machines.push(player(same, Trouble::default()));
         let last = game.machines.len() - 1;
         game.run_until("the last one to be refused", |game| {
             let status = game.machines[last].world().resource::<ConnectionStatus>();
@@ -555,28 +580,101 @@ fn players_disappear_when_they_leave() {
 /// The other tests all join through 127.0.0.1, which lightyear treats differently.
 #[test]
 fn others_can_join_through_the_address_they_are_told() {
-    let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let port = free.local_addr().unwrap().port();
-    drop(free);
+    let port = free_port();
     let Some(address) = own_address() else {
         println!("Not on a network, so there is nothing to test");
         return;
     };
     assert!(!address.is_loopback());
     let host = (address, port).into();
-    let mut machines = vec![server(port, Trouble::default())];
+    let mut machines = vec![server(port, None, Trouble::default())];
     machines[0].update();
-    machines.push(player(Mode::Join { host }, Trouble::default()));
+    machines.push(player(join(host), Trouble::default()));
     Match { machines }.run_until("the guest to join", |game| {
         game.count::<With<LocalPlayer>>(1) == 1
     });
+}
+
+/// Joins as the browser version does, but without a browser. Also returns the fingerprint.
+fn join_like_a_browser(file: &Path) -> (App, String) {
+    let text = std::fs::read_to_string(file).unwrap();
+    let words: Vec<&str> = text.split('"').collect();
+    let ["address", _, address, _, "fingerprint", _, fingerprint] = words[1..8] else {
+        panic!("the page can't understand {text}");
+    };
+    let mode = Mode::Join {
+        host: address.parse().unwrap(),
+        way: Way::WebTransport {
+            fingerprint: fingerprint.into(),
+        },
+    };
+    (player(mode, Trouble::default()), fingerprint.into())
+}
+
+#[test]
+fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
+    let port = free_port();
+    let folder = std::env::temp_dir().join(format!("orbifrag-test-{port}"));
+    let browsers = Browsers {
+        file: folder.join("server.json"),
+        renew_after: Duration::from_secs(1),
+        ..Browsers::new(Ipv4Addr::LOCALHOST, port)
+    };
+    let file = browsers.file.clone();
+    let mut machines = vec![server(port, Some(browsers), Trouble::default())];
+    machines[0].update();
+    let host = (Ipv4Addr::LOCALHOST, port).into();
+    machines.push(player(join(host), Trouble::default()));
+    let (browser, first_fingerprint) = join_like_a_browser(&file);
+    machines.push(browser);
+    let mut game = Match { machines };
+    let everyone = |game: &mut Match| (0..3).all(|i| game.count::<With<Player>>(i) == 2);
+    game.run_until("both to join", everyone);
+    game.run(1.0);
+
+    let since = game.tick(0);
+    for machine in 1..3 {
+        game.control(machine, |controls| {
+            controls.movement = Vec2::Y;
+            controls.fire = true;
+        });
+    }
+    game.run(2.0);
+    for machine in 1..3 {
+        game.control(machine, |controls| controls.fire = false);
+    }
+    game.run(1.0);
+    let (own, others) = game.mistakes(since);
+    let worst = (*own.last().unwrap(), *others.last().unwrap());
+    println!("at worst, {worst:?} m off about yourself and others");
+    assert!(own.len() > 200 && worst.0 < 0.05 && worst.1 < 1.5);
+    let shots = [0, 1, 2].map(|i| game.shown(i).shots);
+    assert!(shots[0] > 4 && shots == [shots[0]; 3], "{shots:?} shots");
+    // The certificate is old by now, but someone still depends on it.
+    let fingerprint = |file: &Path| join_like_a_browser(file).1;
+    assert_eq!(fingerprint(&file), first_fingerprint);
+
+    // The browser is closed without saying goodbye.
+    game.machines.pop();
+    game.run_until("the one who left to be gone", |game| {
+        (0..2).all(|i| game.count::<With<Player>>(i) == 1)
+    });
+    game.run_until("a new certificate", |_| {
+        fingerprint(&file) != first_fingerprint
+    });
+    let (browser, _) = join_like_a_browser(&file);
+    game.machines.push(browser);
+    game.run_until("the next browser to join", everyone);
+    let status = &game.machines[1].world().resource::<ConnectionStatus>().0;
+    assert_eq!(status, "", "the one who never left");
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn joining_nobody_says_so() {
     let host = (Ipv4Addr::LOCALHOST, 9).into();
     let mut game = Match {
-        machines: vec![player(Mode::Join { host }, Trouble::default())],
+        machines: vec![player(join(host), Trouble::default())],
     };
     game.run_until("the guest to give up", |game| {
         let status = game.machines[0].world().resource::<ConnectionStatus>();

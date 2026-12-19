@@ -1,11 +1,10 @@
 //! Playing in someone else's match.
 
-use std::{
-    hash::{BuildHasher, Hasher, RandomState},
-    net::{Ipv4Addr, SocketAddr},
-};
+use std::net::{Ipv4Addr, SocketAddr};
 
 use bevy::prelude::*;
+#[cfg(any(target_family = "wasm", test))]
+use lightyear::prelude::client::WebTransportClientIo;
 use lightyear::{
     connection::client::DisconnectedReason,
     prediction::plugin::PredictionSystems,
@@ -25,16 +24,36 @@ use orbifrag_core::{
     weapons::{Announced, Exploded, Shot},
 };
 
+const AGAIN: &str = if cfg!(target_family = "wasm") {
+    "Reload the page"
+} else {
+    "Start the game again"
+};
+
+/// How messages travel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Way {
+    #[cfg(not(target_family = "wasm"))]
+    Udp,
+    /// The only way for browsers. See the core's `browsers.rs`.
+    #[cfg(any(target_family = "wasm", test))]
+    WebTransport {
+        /// Of the server's certificate, in hexadecimal.
+        fingerprint: String,
+    },
+}
+
 /// Has to be added after lightyear's own plugins, and before [`orbifrag_core::game`].
-#[derive(Resource, Debug, Clone, Copy)]
+#[derive(Resource, Debug, Clone)]
 pub struct Join {
     pub host: SocketAddr,
+    pub way: Way,
     pub trouble: Trouble,
 }
 
 impl Plugin for Join {
     fn build(&self, app: &mut App) {
-        app.insert_resource(*self)
+        app.insert_resource(self.clone())
             .insert_resource(PredictionManager::default())
             .insert_resource(
                 InputTimelineConfig::default()
@@ -68,8 +87,9 @@ fn join(mut commands: Commands, target: Res<Join>, mut status: ResMut<Connection
     let host = target.host;
     let login = Authentication::Manual {
         server_addr: host,
-        // Only has to differ from everyone else's.
-        client_id: RandomState::new().build_hasher().finish(),
+        // Only has to differ from everyone else's. The standard library's randomness is the
+        // same every time in browsers, so it can't come from there.
+        client_id: getrandom::u64()?,
         private_key: default(),
         protocol_id: PROTOCOL,
     };
@@ -89,9 +109,16 @@ fn join(mut commands: Commands, target: Res<Join>, mut status: ResMut<Connection
             NetcodeClient::new(login, config)?,
         ))
         .id();
-    // Browsers don't have UDP. Until they get another way to connect, they play alone.
-    #[cfg(not(target_family = "wasm"))]
-    commands.entity(client).insert(UdpIo::default());
+    let mut connection = commands.entity(client);
+    match &target.way {
+        #[cfg(not(target_family = "wasm"))]
+        Way::Udp => connection.insert(UdpIo::default()),
+        #[cfg(any(target_family = "wasm", test))]
+        Way::WebTransport { fingerprint } => connection.insert(WebTransportClientIo {
+            certificate_digest: fingerprint.clone(),
+            target: None,
+        }),
+    };
     commands.trigger(Connect { entity: client });
     status.0 = format!("Joining {host}...");
     info!("{}", status.0);
@@ -118,9 +145,9 @@ fn notice_disconnection(
         return;
     }
     status.0 = if status.0.is_empty() {
-        format!("Lost the connection to {host}.\nStart the game again to rejoin.")
+        format!("Lost the connection to {host}.\n{AGAIN} to rejoin.")
     } else if lost.reason == DisconnectedReason::TransportError("ConnectionDenied".into()) {
-        format!("The match at {host} is full.\nStart the game again to try once more.")
+        format!("The match at {host} is full.\n{AGAIN} to try once more.")
     } else {
         format!("Can't join {host}.\nIs someone hosting there,\nwith the same version of the game?")
     };
