@@ -1,0 +1,82 @@
+//! What you can type after the game's name to host or join a match. Desktop only.
+
+use std::net::{SocketAddr, ToSocketAddrs};
+
+use bevy::app::AppExit;
+use orbifrag_core::command_line::{self, OPTIONS, Options, check_port};
+
+use crate::play::{Mode, Play};
+
+const MODES: &str = "\
+Usage: orbifrag [MODE] [OPTIONS]
+
+Modes:
+  (none)               Play alone, with dummies to shoot at
+  host                 Play, and let others on your network join
+  join ADDRESS[:PORT]  Join someone who hosts, such as: join 192.168.1.20
+
+To let others join without playing yourself, use orbifrag-server.";
+
+pub fn read() -> Result<Play, AppExit> {
+    command_line::read(&format!("{MODES}\n\n{OPTIONS}"), |options| {
+        let trouble = options.trouble;
+        let mode = mode(options)?;
+        if let Mode::Host { port } = mode {
+            check_port(port)?;
+        }
+        Ok(Play { mode, trouble })
+    })
+}
+
+fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words[..] {
+        [] => Ok(Mode::Solo),
+        ["host"] => Ok(Mode::Host { port }),
+        ["join", address] => Ok(Mode::Join {
+            host: find(address, port)?,
+        }),
+        ["join"] => Err("join needs the address of the machine that hosts".into()),
+        ["server"] => Err("the server is a program of its own: orbifrag-server".into()),
+        _ => Err(format!("don't know what to do with: {}", words.join(" "))),
+    }
+}
+
+fn find(address: &str, port: u16) -> Result<SocketAddr, String> {
+    let found = address
+        .to_socket_addrs()
+        .or_else(|_| (address, port).to_socket_addrs())
+        .map_err(|error| format!("can't find {address}: {error}"))?;
+    let found: Vec<_> = found.collect();
+    // The host only listens on IPv4.
+    let usable = found.iter().find(|address| address.is_ipv4());
+    usable
+        .copied()
+        .ok_or_else(|| format!("{address} has no IPv4 address"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_line_makes_sense() {
+        let read = |line: &str| {
+            command_line::parse(line.split_whitespace().map(String::from)).and_then(mode)
+        };
+        assert_eq!(read(""), Ok(Mode::Solo));
+        assert_eq!(read("host"), Ok(Mode::Host { port: 5888 }));
+        assert_eq!(read("host --port 7000"), Ok(Mode::Host { port: 7000 }));
+        for (line, host) in [
+            ("join 10.0.0.2", "10.0.0.2:5888"),
+            ("join 10.0.0.2:7000", "10.0.0.2:7000"),
+            ("--port 7000 join 10.0.0.2", "10.0.0.2:7000"),
+        ] {
+            let host = host.parse().unwrap();
+            assert_eq!(read(line), Ok(Mode::Join { host }));
+        }
+        for mistake in ["join", "hots", "server", "host --port"] {
+            assert!(read(mistake).is_err(), "{mistake}");
+        }
+    }
+}

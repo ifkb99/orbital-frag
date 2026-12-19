@@ -6,15 +6,16 @@ use bevy::{
     prelude::*,
     window::{CursorOptions, PrimaryWindow},
 };
-
-use crate::{
+use orbifrag_core::{
     arena::AsteroidField,
     combat::{Dead, Health, Hurt},
-    input::{Controls, is_captured},
-    net::{ConnectionStatus, Session},
+    controls::Controls,
+    net::ConnectionStatus,
     player::{Grounded, LocalPlayer, RADIUS},
     weapons::Weapon,
 };
+
+use crate::{input::is_captured, play::Mode};
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(FrameTimeDiagnosticsPlugin::default())
@@ -148,11 +149,11 @@ fn update_help(
 fn update_connection(
     mut text: Single<&mut Text, With<ConnectionText>>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
-    session: Res<Session>,
+    mode: Res<Mode>,
     status: Res<ConnectionStatus>,
 ) {
     // For the host it says how to join, which would only be in the way of playing.
-    let hide = session.mode.decides() && is_captured(&cursor);
+    let hide = mode.decides() && is_captured(&cursor);
     let status = if hide { "" } else { &status.0 };
     text.set_if_neq(Text::new(status));
 }

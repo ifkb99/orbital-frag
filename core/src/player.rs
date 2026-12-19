@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     arena::ASTEROIDS,
     combat::{FULL_HEALTH, Health},
-    input::PlayerInput,
+    controls::PlayerInput,
     weapons::{Gun, Rockets},
 };
 

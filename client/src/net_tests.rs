@@ -9,18 +9,21 @@ use std::{
 };
 
 use avian3d::prelude::*;
-use bevy::prelude::*;
+use bevy::{app::Plugins, prelude::*};
 use lightyear::prediction::diagnostics::PredictionMetrics;
-
-use crate::{
-    CurrentTick, TICK_RATE,
+use orbifrag_core::{
     combat::{Dead, FULL_HEALTH, Health, Hurt},
-    input::{Controls, PlayerInput},
-    net::{ConnectionStatus, MOST_PLAYERS, Mode, NetPlugin, Session, Trouble, rockets_differ},
-    player::{LocalPlayer, Player, SpawnPoint},
+    controls::{Controls, PlayerInput},
+    host::{DedicatedServer, MOST_PLAYERS, own_address},
+    net::{ConnectionStatus, Trouble, rockets_differ},
+    player::{self, LocalPlayer, Player, SpawnPoint},
+    simulation::{CurrentTick, Simulation, TICK_RATE},
     tuning::Tuning,
     weapons::{Exploded, Rocket, Rockets, Shot, Weapon},
+    windowless,
 };
+
+use crate::play::{Mode, Play};
 
 /// Where everyone was on every tick. A replay replaces what it corrects.
 #[derive(Resource, Default)]
@@ -87,20 +90,26 @@ fn watch(
     }
 }
 
-fn machine(mode: Mode, trouble: Trouble) -> App {
+/// Someone who plays, without a window.
+fn player(mode: Mode, trouble: Trouble) -> App {
+    machine((windowless::plugin, Play { mode, trouble }))
+}
+
+/// The same server as `orbifrag-server`.
+fn server(port: u16, trouble: Trouble) -> App {
+    machine(DedicatedServer { port, trouble })
+}
+
+fn machine<M>(game: impl Plugins<M>) -> App {
     let mut app = App::new();
-    app.add_plugins((
-        crate::windowless,
-        NetPlugin { mode, trouble },
-        crate::simulation,
-    ))
-    .init_resource::<Trace>()
-    .init_resource::<Inputs>()
-    .init_resource::<Shown>()
-    .init_resource::<Moves>()
-    .add_systems(FixedUpdate, make_moves.before(crate::Simulation))
-    .add_systems(FixedLast, record)
-    .add_systems(Update, watch);
+    app.add_plugins(game)
+        .init_resource::<Trace>()
+        .init_resource::<Inputs>()
+        .init_resource::<Shown>()
+        .init_resource::<Moves>()
+        .add_systems(FixedUpdate, make_moves.before(Simulation))
+        .add_systems(FixedLast, record)
+        .add_systems(Update, watch);
     app.finish();
     app.cleanup();
     app
@@ -118,13 +127,13 @@ impl Match {
         drop(free);
         let port = address.port();
         let host = if dedicated {
-            Mode::Server { port }
+            server(port, trouble)
         } else {
-            Mode::Host { port }
+            player(Mode::Host { port }, trouble)
         };
-        let mut machines = vec![machine(host, trouble)];
+        let mut machines = vec![host];
         machines[0].update();
-        machines.extend((0..guests).map(|_| machine(Mode::Join { host: address }, trouble)));
+        machines.extend((0..guests).map(|_| player(Mode::Join { host: address }, trouble)));
         let mut game = Self { machines };
         let players = guests + usize::from(!dedicated);
         game.run_until("everyone to join", |game| {
@@ -278,8 +287,10 @@ const BAD_WIFI: Trouble = Trouble {
 fn move_about(dedicated: bool, trouble: Trouble) {
     let mut game = Match::new(dedicated, 2, trouble);
     let since = game.tick(0);
+    // Nobody plays at a dedicated server.
+    let players = usize::from(dedicated)..game.machines.len();
     for step in 0..12_u32 {
-        for machine in 0..game.machines.len() {
+        for machine in players.clone() {
             let n = step + machine as u32;
             game.control(machine, |controls| {
                 controls.movement = [Vec2::Y, Vec2::ONE, Vec2::NEG_X, Vec2::ZERO][n as usize % 4];
@@ -290,7 +301,7 @@ fn move_about(dedicated: bool, trouble: Trouble) {
         }
         game.run(0.3);
     }
-    for machine in 0..game.machines.len() {
+    for machine in players {
         game.control(machine, |controls| {
             controls.movement = Vec2::ZERO;
             controls.jump = false;
@@ -357,8 +368,8 @@ fn a_full_match_says_so() {
             .collect();
         assert_eq!(places.len(), MOST_PLAYERS);
 
-        let join = game.machines[1].world().resource::<Session>().mode;
-        game.machines.push(machine(join, Trouble::default()));
+        let join = *game.machines[1].world().resource::<Mode>();
+        game.machines.push(player(join, Trouble::default()));
         let last = game.machines.len() - 1;
         game.run_until("the last one to be refused", |game| {
             let status = game.machines[last].world().resource::<ConnectionStatus>();
@@ -377,7 +388,7 @@ fn everyone_sees_the_same_match_on_a_server_without_a_window() {
 fn shoot_the_host(trouble: Trouble) {
     let mut game = Match::new(false, 1, trouble);
     let (host, guest) = ("Player 1", "Player 2");
-    let floor = crate::player::spawn_point(0);
+    let floor = player::spawn_point(0);
     game.place(guest, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
     game.run(0.5);
 
@@ -385,7 +396,7 @@ fn shoot_the_host(trouble: Trouble) {
         let from = game.whereabouts(1, guest);
         let up = game.get::<Rotation>(1, guest).unwrap().0 * Vec3::Y;
         let target = game.whereabouts(1, host);
-        game.aim(1, from + up * crate::player::EYE_OFFSET, target);
+        game.aim(1, from + up * player::EYE_OFFSET, target);
         game.control(1, |controls| controls.fire = true);
         game.run(0.1);
         game.control(1, |controls| controls.fire = false);
@@ -453,7 +464,7 @@ fn shoot_someone_flying_past(shooter: usize) {
     let mut game = Match::new(false, 1, BAD_WIFI);
     let names = ["Player 1", "Player 2"];
     let (me, target) = (names[shooter], names[1 - shooter]);
-    let floor = crate::player::spawn_point(0);
+    let floor = player::spawn_point(0);
     game.control(1 - shooter, |controls| controls.boots = false);
     game.control(shooter, |controls| controls.weapon = Weapon::Shotgun);
     game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
@@ -462,7 +473,7 @@ fn shoot_someone_flying_past(shooter: usize) {
     game.run(0.6);
 
     let up = game.get::<Rotation>(shooter, me).unwrap().0 * Vec3::Y;
-    let eye = game.whereabouts(shooter, me) + up * crate::player::EYE_OFFSET;
+    let eye = game.whereabouts(shooter, me) + up * player::EYE_OFFSET;
     let at = game.whereabouts(shooter, target);
     println!(
         "{me} shoots at {:.1} m, {:.1} m after the start",
@@ -547,15 +558,15 @@ fn others_can_join_through_the_address_they_are_told() {
     let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = free.local_addr().unwrap().port();
     drop(free);
-    let Some(address) = crate::net::own_address() else {
+    let Some(address) = own_address() else {
         println!("Not on a network, so there is nothing to test");
         return;
     };
     assert!(!address.is_loopback());
     let host = (address, port).into();
-    let mut machines = vec![machine(Mode::Server { port }, Trouble::default())];
+    let mut machines = vec![server(port, Trouble::default())];
     machines[0].update();
-    machines.push(machine(Mode::Join { host }, Trouble::default()));
+    machines.push(player(Mode::Join { host }, Trouble::default()));
     Match { machines }.run_until("the guest to join", |game| {
         game.count::<With<LocalPlayer>>(1) == 1
     });
@@ -565,7 +576,7 @@ fn others_can_join_through_the_address_they_are_told() {
 fn joining_nobody_says_so() {
     let host = (Ipv4Addr::LOCALHOST, 9).into();
     let mut game = Match {
-        machines: vec![machine(Mode::Join { host }, Trouble::default())],
+        machines: vec![player(Mode::Join { host }, Trouble::default())],
     };
     game.run_until("the guest to give up", |game| {
         let status = game.machines[0].world().resource::<ConnectionStatus>();

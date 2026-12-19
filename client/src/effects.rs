@@ -2,12 +2,11 @@
 //! Nothing here affects the game.
 
 use bevy::{light::NotShadowCaster, platform::collections::HashSet, prelude::*};
-
-use crate::{
-    CurrentTick,
+use orbifrag_core::{
     combat::Dead,
-    input::{Controls, PlayerInput},
+    controls::{Controls, PlayerInput},
     player::{LocalPlayer, Player, RADIUS},
+    simulation::CurrentTick,
     tuning::Tuning,
     weapons::{Exploded, Rockets, Shot, Weapon},
 };

@@ -9,7 +9,11 @@ use bevy_egui::{
     egui::{self, Slider, SliderClamping},
 };
 
-use crate::{input::is_captured, net::Session, tuning::Tuning};
+#[cfg(not(target_family = "wasm"))]
+use orbifrag_core::config;
+use orbifrag_core::tuning::Tuning;
+
+use crate::{input::is_captured, play::Mode};
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(EguiPlugin::default())
@@ -20,7 +24,7 @@ fn show(
     mut contexts: EguiContexts,
     mut tuning: ResMut<Tuning>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
-    session: Res<Session>,
+    mode: Res<Mode>,
     mut message: Local<String>,
 ) -> Result {
     if is_captured(&cursor) {
@@ -33,7 +37,7 @@ fn show(
         .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
         .resizable(false)
         .show(contexts.ctx_mut()?, |ui| {
-            if !session.mode.decides() {
+            if !mode.decides() {
                 ui.label("The host decides these.");
                 ui.disable();
             }
@@ -61,10 +65,10 @@ fn show(
                 }
                 #[cfg(not(target_family = "wasm"))]
                 if ui.button("Save").clicked() {
-                    *message = match crate::config::save(&edited) {
-                        Ok(()) => format!("Saved to {}", crate::config::FILE),
+                    *message = match config::save(&edited) {
+                        Ok(()) => format!("Saved to {}", config::FILE),
                         Err(error) => {
-                            error!("Can't save {}: {error}", crate::config::FILE);
+                            error!("Can't save {}: {error}", config::FILE);
                             format!("Couldn't save: {error}")
                         }
                     };

@@ -1,0 +1,11 @@
+[package]
+name = "orbifrag-server"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+orbifrag-core.workspace = true
+bevy.workspace = true

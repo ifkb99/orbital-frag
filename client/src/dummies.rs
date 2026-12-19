@@ -2,12 +2,11 @@
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
-
-use crate::{
-    Simulation,
+use orbifrag_core::{
     arena::ASTEROIDS,
-    input::PlayerInput,
+    controls::PlayerInput,
     player::{self, RADIUS},
+    simulation::Simulation,
 };
 
 pub fn plugin(app: &mut App) {
@@ -64,12 +63,29 @@ fn run_laps(mut runners: Query<(&Runner, &Position, &Rotation, &mut PlayerInput)
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::time::TimeUpdateStrategy;
+    use orbifrag_core::{
+        combat::Referee,
+        simulation::{self, CurrentTick, TICK_RATE},
+        windowless,
+    };
+
     use super::*;
-    use crate::{TICK_RATE, simulation_tests::windowless};
 
     #[test]
     fn the_runner_keeps_running_around_its_asteroid() {
-        let mut app = windowless(plugin);
+        let mut app = App::new();
+        app.add_plugins((windowless::plugin, simulation::plugin, plugin))
+            .init_resource::<Referee>()
+            .add_systems(FixedFirst, |mut tick: ResMut<CurrentTick>| tick.0 += 1)
+            // Every update is exactly one tick.
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                1.0 / TICK_RATE,
+            )));
+        app.finish();
+        app.cleanup();
         for _ in 0..(10.0 * TICK_RATE) as usize {
             app.update();
         }

@@ -1,4 +1,4 @@
-//! The asteroids as the simulation sees them. How they look is in `scenery.rs`.
+//! The asteroids as the simulation sees them. How they look is up to the client.
 
 use avian3d::prelude::*;
 use bevy::{ecs::system::SystemParam, prelude::*};

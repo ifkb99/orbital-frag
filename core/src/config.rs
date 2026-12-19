@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn the_projects_own_settings_file_has_no_mistakes() {
-        let problems = read(&mut Tuning::default(), include_str!("../server.toml"));
+        let problems = read(&mut Tuning::default(), include_str!("../../server.toml"));
         assert_eq!(problems, Vec::<String>::new());
     }
 

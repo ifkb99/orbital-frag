@@ -6,16 +6,15 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CurrentTick, arena,
+    arena,
     player::{Player, SpawnPoint},
+    simulation::CurrentTick,
     tuning::Tuning,
     weapons::Gun,
 };
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Hits>()
-        .init_resource::<Referee>()
-        .add_message::<Hurt>();
+    app.init_resource::<Hits>().add_message::<Hurt>();
 }
 
 pub const FULL_HEALTH: f32 = 100.0;

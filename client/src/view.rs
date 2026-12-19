@@ -2,12 +2,13 @@
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
-
-use crate::{
-    input::Controls,
+use orbifrag_core::{
+    arena::CENTER,
+    controls::Controls,
     player::{EYE_OFFSET, LocalPlayer},
-    tuning::LocalSettings,
 };
+
+use crate::settings::LocalSettings;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, spawn_camera)
@@ -25,7 +26,7 @@ fn spawn_camera(mut commands: Commands, settings: Res<LocalSettings>) {
         Name::new("Camera"),
         Camera3d::default(),
         // The view until there's a player to follow.
-        Transform::from_xyz(-60.0, 60.0, 110.0).looking_at(crate::arena::CENTER, Vec3::Y),
+        Transform::from_xyz(-60.0, 60.0, 110.0).looking_at(CENTER, Vec3::Y),
         // The gun hangs off the camera.
         Visibility::default(),
         Projection::from(PerspectiveProjection {

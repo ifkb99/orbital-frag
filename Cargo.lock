@@ -6408,9 +6408,27 @@ dependencies = [
  "bevy",
  "bevy_egui",
  "lightyear",
+ "orbifrag-core",
+ "web-sys",
+]
+
+[[package]]
+name = "orbifrag-core"
+version = "0.1.0"
+dependencies = [
+ "avian3d",
+ "bevy",
+ "lightyear",
  "serde",
  "toml",
- "web-sys",
+]
+
+[[package]]
+name = "orbifrag-server"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "orbifrag-core",
 ]
 
 [[package]]
