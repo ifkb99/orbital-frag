@@ -87,7 +87,7 @@ fn main() -> AppExit {
 fn window(app: &mut App) {
     app.add_plugins(DefaultPlugins.set(logging::log_plugin()).set(WindowPlugin {
         primary_window: Some(Window {
-            title: "Orbital Frag".into(),
+            title: "Orbifrag".into(),
             // Smoother than vsync when the system is busy. See pacing.rs.
             present_mode: PresentMode::Mailbox,
             // Browser only: draw into the page's canvas and fill the tab.

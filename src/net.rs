@@ -570,7 +570,7 @@ mod udp {
             super::DEFAULT_PORT => String::new(),
             port => format!(":{port}"),
         };
-        format!("Others can join with:\norbital-frag join {address}{port}")
+        format!("Others can join with:\norbifrag join {address}{port}")
     }
 
     /// This machine's address on the local network, if it has one.

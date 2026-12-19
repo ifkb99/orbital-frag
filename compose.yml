@@ -1,6 +1,6 @@
 # The website and the game server, built here, to try them out:
 #   docker compose up --build
-# then open http://localhost:3003, or join with `orbital-frag join localhost`. The real
+# then open http://localhost:3003, or join with `orbifrag join localhost`. The real
 # server uses deploy/compose.yml.
 services:
   web:

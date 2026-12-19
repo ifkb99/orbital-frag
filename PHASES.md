@@ -137,11 +137,11 @@ Starting numbers, measured by the automated tests' simulation at the default set
 
 | | While developing | With the standalone build |
 |---|---|---|
-| Play, and let others join | `cargo run --features dev -- host` | `orbital-frag host` |
-| Join | `cargo run --features dev -- join 192.168.1.20` | `orbital-frag join 192.168.1.20` |
-| Host without a window | `cargo run --features dev -- server` | `orbital-frag server` |
+| Play, and let others join | `cargo run --features dev -- host` | `orbifrag host` |
+| Join | `cargo run --features dev -- join 192.168.1.20` | `orbifrag join 192.168.1.20` |
+| Host without a window | `cargo run --features dev -- server` | `orbifrag server` |
 
-The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbital-frag` (and `server.toml` for whoever hosts). The development build only runs where it was built.
+The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbifrag` (and `server.toml` for whoever hosts). The development build only runs where it was built.
 
 `--port` picks another port (UDP 5888 unless you say otherwise; a firewall on the host has to let it in). `--ping 60 --loss 3` pretends that the connection is bad. Without anything, you play alone with the dummies, which aren't in multiplayer.
 
@@ -175,7 +175,7 @@ Known and left for later:
 
 A server on the VPS that's always on, so that players don't have to be on the same network. `deploy/README.md` has the setup.
 
-- Desktop players join with `orbital-frag join 72.62.114.183`, over plain UDP, exactly as on a LAN
+- Desktop players join with `orbifrag join 72.62.114.183`, over plain UDP, exactly as on a LAN
 - The browser version is at https://orbifrag.nyaaa.fun, for playing alone
 - Two containers: the windowless game server, and nginx with the compressed page
 - Up to 8 players. Whoever comes next is told that the match is full.

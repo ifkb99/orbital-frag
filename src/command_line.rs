@@ -21,7 +21,7 @@ pub fn check(mode: Mode) -> Result<(), String> {
 }
 
 pub const USAGE: &str = "\
-Usage: orbital-frag [MODE] [OPTIONS]
+Usage: orbifrag [MODE] [OPTIONS]
 
 Modes:
   (none)               Play alone, with dummies to shoot at

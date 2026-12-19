@@ -6401,7 +6401,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "orbital-frag"
+name = "orbifrag"
 version = "0.1.0"
 dependencies = [
  "avian3d",

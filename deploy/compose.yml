@@ -4,7 +4,7 @@ name: orbifrag
 
 services:
   web:
-    image: ghcr.io/ifkb99/orbital-frag:web-${TAG}
+    image: ghcr.io/ifkb99/orbifrag:web-${TAG}
     # cloudflared runs on the same machine, so nothing else needs to reach this port.
     ports:
       - "127.0.0.1:3003:80"
@@ -15,7 +15,7 @@ services:
 
   # Players reach it directly, because neither nginx nor the Cloudflare Tunnel passes on UDP.
   server:
-    image: ghcr.io/ifkb99/orbital-frag:server-${TAG}
+    image: ghcr.io/ifkb99/orbifrag:server-${TAG}
     ports:
       - "5888:5888/udp"
     restart: unless-stopped

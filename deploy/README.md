@@ -3,14 +3,14 @@
 Runs on the same VPS as duke.nyaaa.fun, in two containers:
 
 ```
-desktop game ── UDP 5888 ──────────────────────→ server (orbital-frag server)
+desktop game ── UDP 5888 ──────────────────────→ server (orbifrag server)
 browser → Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): the page, for playing alone
 ```
 
-To join: `orbital-frag join 72.62.114.183`
+To join: `orbifrag join 72.62.114.183`
 
 The game's messages go straight to the VPS. Neither nginx's web proxy nor the Cloudflare Tunnel passes on UDP,
-so `orbital-frag join orbifrag.nyaaa.fun` can't work: that name leads to Cloudflare.
+so `orbifrag join orbifrag.nyaaa.fun` can't work: that name leads to Cloudflare.
 
 Every push to `main` (except for `.md` files) runs `.github/workflows/deploy.yml`: it runs the tests, builds
 both images, pushes them to ghcr.io, and has the VPS run them with `deploy.sh`. If the new version doesn't
@@ -80,15 +80,15 @@ UDP 5888 has to be open to everyone, and UDP 5889 once browsers can join (Phase 
 VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in its control panel, allow both there.
 
 Optional: a name instead of the number. In Cloudflare's DNS settings, add an A record, such as `play`, for
-`72.62.114.183`, with the proxy **off** (grey cloud). Then `orbital-frag join play.nyaaa.fun` works.
+`72.62.114.183`, with the proxy **off** (grey cloud). Then `orbifrag join play.nyaaa.fun` works.
 
 ### 5. First deploy
 
 1. Actions → Deploy → Run workflow (or push to main). Wait for both **image** jobs to finish.
 2. Make the images public, so that the VPS can fetch them without logging in: github.com/ifkb99 → Packages →
-   orbital-frag → Package settings → Change visibility → Public.
+   orbifrag → Package settings → Change visibility → Public.
 3. Re-run the **deploy** job.
-4. Join from a computer at home: `orbital-frag join 72.62.114.183`. GitHub can't check this part.
+4. Join from a computer at home: `orbifrag join 72.62.114.183`. GitHub can't check this part.
 
 ## Day to day
 
@@ -101,4 +101,4 @@ Optional: a name instead of the number. In Cloudflare's DNS settings, add an A r
 
 ## Trying it without the VPS
 
-`docker compose up --build` in the repository's main folder, then open http://localhost:3003, or join with `orbital-frag join localhost`.
+`docker compose up --build` in the repository's main folder, then open http://localhost:3003, or join with `orbifrag join localhost`.

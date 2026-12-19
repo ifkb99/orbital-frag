@@ -23,14 +23,14 @@ COPY . .
 RUN touch src/main.rs \
   && cargo test --release --locked -- --skip net_tests \
   && cargo build --release --locked \
-  && strip -o /orbital-frag target/release/orbital-frag
+  && strip -o /orbifrag target/release/orbifrag
 
 FROM debian:trixie-slim AS server
 # The windowless server never uses these two, but doesn't start without them either.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libudev1 libwayland-client0 \
   && rm -rf /var/lib/apt/lists/*
-COPY --from=server-build /orbital-frag /usr/local/bin/
+COPY --from=server-build /orbifrag /usr/local/bin/
 RUN useradd --create-home player
 USER player
 WORKDIR /home/player
@@ -41,7 +41,7 @@ EXPOSE 5888/udp
 ENV RUST_LOG=lightyear_debug::input=off
 # The game saves nothing, and stops on the same signal as Ctrl+C.
 STOPSIGNAL SIGINT
-CMD ["orbital-frag", "server"]
+CMD ["orbifrag", "server"]
 
 # ---- The browser version ----
 

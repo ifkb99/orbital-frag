@@ -2,7 +2,7 @@
 //!
 //! Desktop runs print to the terminal and write one file per run in `logs/`.
 //! Browser runs log to the browser console. `RUST_LOG` changes how much is logged,
-//! for example `RUST_LOG=info,orbital_frag=debug`.
+//! for example `RUST_LOG=info,orbifrag=debug`.
 
 use bevy::{log::LogPlugin, prelude::*};
 
@@ -18,7 +18,7 @@ pub fn plugin(_app: &mut App) {
     #[cfg(not(target_family = "wasm"))]
     file::log_panics();
     info!(
-        "Orbital Frag {} ({} build)",
+        "Orbifrag {} ({} build)",
         env!("CARGO_PKG_VERSION"),
         if cfg!(debug_assertions) {
             "dev"
@@ -108,7 +108,7 @@ mod file {
 mod tests {
     #[test]
     fn only_the_newest_logs_are_kept_and_other_files_are_left_alone() {
-        let folder = std::env::temp_dir().join(format!("orbital-frag-test-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("orbifrag-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         for name in ["1.log", "2.log", "3.log", "notes.txt"] {
             std::fs::write(folder.join(name), "").unwrap();

@@ -15,6 +15,6 @@ if [[ "$library" != "$tool" ]]; then
 fi
 
 cargo build --profile web --target wasm32-unknown-unknown
-wasm-bindgen --target web --no-typescript --remove-name-section --out-name orbital_frag --out-dir web/pkg \
-  target/wasm32-unknown-unknown/web/orbital-frag.wasm
+wasm-bindgen --target web --no-typescript --remove-name-section --out-name orbifrag --out-dir web/pkg \
+  target/wasm32-unknown-unknown/web/orbifrag.wasm
 echo "Built web/pkg: $(du -h web/pkg/*.wasm | cut -f1), $(gzip -c web/pkg/*.wasm | wc -c | numfmt --to=iec) to download with compression"

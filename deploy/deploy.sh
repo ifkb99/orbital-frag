@@ -10,7 +10,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-REPO=ghcr.io/ifkb99/orbital-frag
+REPO=ghcr.io/ifkb99/orbifrag
 
 if [ -n "${SSH_ORIGINAL_COMMAND:-}" ]; then
   tag=${SSH_ORIGINAL_COMMAND##* }

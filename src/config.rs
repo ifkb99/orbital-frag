@@ -34,7 +34,7 @@ pub fn save(tuning: &Tuning) -> io::Result<()> {
 }
 
 fn write(tuning: &Tuning) -> String {
-    let mut text = String::from("# Orbital Frag server settings\n");
+    let mut text = String::from("# Orbifrag server settings\n");
     let mut section = "";
     for setting in tuning.clone().settings() {
         if setting.section != section {
