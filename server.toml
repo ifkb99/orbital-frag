@@ -1,0 +1,42 @@
+# Orbital Frag server settings
+
+# How hard the boots pull at ground level, in m/s2.
+gravity = 25.0
+
+# How quickly the pull fades with height. Any number from 0 up.
+# 0.0  constant: the same pull at every height
+# 1.0  gentle: a third of the pull, 60 m above a 30 m asteroid
+# 2.0  realistic: a ninth of the pull, 60 m above a 30 m asteroid
+gravity_falloff = 1.0
+
+# The pull never fades below this, in m/s2, so the boots always bring you back.
+gravity_minimum = 4.0
+
+# Slows sideways drifting high above an asteroid, so you land instead of
+# circling forever. Has almost no effect near the ground. 0 allows orbits.
+orbit_drag = 0.5
+
+# Top speed on the ground without bunny hopping, in m/s.
+run_speed = 9.0
+
+# How quickly you reach run_speed.
+run_acceleration = 10.0
+
+# How quickly you slow down on the ground.
+friction = 5.0
+
+# Below this speed, in m/s, friction stops you briskly instead of gradually.
+stop_speed = 3.0
+
+# How fast you leave the ground when jumping, in m/s.
+jump_speed = 8.0
+
+# How much speed air strafing can add in the direction you steer, in m/s.
+# Small values are what make bunny hopping a skill.
+air_speed = 0.9
+
+# How sharply you can steer in the air. Fades along with the pull.
+air_acceleration = 10.0
+
+# Drift further than this from the middle of the arena, in m, and you respawn.
+arena_radius = 300.0

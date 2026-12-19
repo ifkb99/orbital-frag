@@ -1,5 +1,3 @@
 /target
 /web/pkg
 /logs
-# Saved from the tuning panel. Overrides the defaults in src/tuning.rs.
-/server.toml
