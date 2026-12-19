@@ -1,0 +1,9 @@
+.git
+.github
+target
+logs
+web/pkg
+deploy/*
+!deploy/nginx.conf
+*.md
+compose.yml

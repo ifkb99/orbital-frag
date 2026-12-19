@@ -1,0 +1,88 @@
+# Every push to main: test, build the two Docker images, push them to ghcr.io, then SSH to
+# the server and have it run them. deploy/README.md has the one-time server setup.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+# One deploy at a time, in push order
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  SITE: https://orbifrag.nyaaa.fun
+
+jobs:
+  # Each image on its own machine, because building the engine takes a while. The server's
+  # build also runs the tests.
+  image:
+    strategy:
+      matrix:
+        target: [web, server]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ matrix.target }}-${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,scope=${{ matrix.target }},mode=max
+
+  deploy:
+    needs: image
+    runs-on: ubuntu-latest
+    env:
+      HOST: 72.62.114.183
+      DEPLOY_USER: djneko
+      # The server's host key, the same as in duke-ml
+      HOST_KEY: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK2PUlYDXbW4fq4kvsN7m2Y/B1RoJGeeA6U7XpdrC1FK
+    steps:
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          echo "$HOST $HOST_KEY" > ~/.ssh/known_hosts
+          if ! ssh-keygen -y -P '' -f ~/.ssh/deploy_key > /dev/null 2>&1; then
+            echo "::error::The DEPLOY_SSH_KEY secret is missing, or not a passphrase-free OpenSSH private key"; exit 1
+          fi
+          # Errors go to an annotation too: those are readable without the job log
+          if ! ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                   "$DEPLOY_USER@$HOST" "orbifrag-deploy/deploy.sh ${{ github.sha }}" 2> ssh.err; then
+            cat ssh.err
+            echo "::error::Deploy failed: $(tail -n 3 ssh.err | tr '\n' ' ')"
+            exit 1
+          fi
+          cat ssh.err
+      - name: Check that the site and the game server can be reached
+        run: |
+          answer() { curl -s --http1.1 -o /dev/null -m 5 -w '%{http_code}' "$@" || true; }
+          for _ in $(seq 1 12); do
+            page=$(answer "$SITE/")
+            game=$(answer -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+              -H 'Sec-WebSocket-Key: b3JiaWZyYWctY2hlY2shIQ==' "$SITE/ws")
+            [ "$page $game" != "200 101" ] || exit 0
+            sleep 5
+          done
+          echo "::error::$SITE answers '$page' instead of 200, and the game server '$game' instead of 101"; exit 1

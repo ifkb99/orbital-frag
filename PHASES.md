@@ -30,7 +30,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 - Players are physics bodies with rotation locked. Jumps, recoil and explosions all just change velocity.
 - Every tuning number lives in one place and can be changed while the game runs.
 - Match settings (gravity falloff, round time, lives) belong to the server and are sent to players when they join. Personal settings (mouse speed, field of view) stay local.
-- The browser build keeps compiling from Phase 0 on, even though we don't ship it until Phase 6. So the simulation can't rely on threads, files or the system clock, and no important action goes on Ctrl (Ctrl+W closes the tab).
+- The browser build keeps compiling from Phase 0 on, because that's what friends play. So the simulation can't rely on threads, files or the system clock, and no important action goes on Ctrl (Ctrl+W closes the tab).
 
 ## Phase 0: Foundation (built)
 
@@ -171,6 +171,50 @@ Known and left for later:
 
 **Done when:** two machines on your LAN can fight for 10 minutes with no visible rubber-banding, wrong hits or disconnects.
 
+## Phase 3.5: Public server (built, needs its one-time setup on the VPS)
+
+Play from a browser at https://orbifrag.nyaaa.fun, with nothing to install. `deploy/README.md` has the setup.
+
+- The page offers "Play online" and "Practice alone"
+- Two containers: nginx with the compressed page, and the windowless game server behind it
+- Browsers talk to the server over WebSocket, through nginx and the Cloudflare Tunnel that the other sites use
+- Desktop players can join the same match: `orbital-frag join https://orbifrag.nyaaa.fun`
+- Up to 8 players. Whoever comes next is told that the match is full.
+- Every push to `main` tests, builds and deploys, as for duke.nyaaa.fun
+
+**Is nginx right for a game server?** For the page, yes. For the game, it's a trade. The usual choice is UDP or WebTransport, where a lost message is simply skipped. nginx and the tunnel can't pass those on, but they do pass on WebSocket, which waits for a lost message to be sent again and holds up everything behind it. So expect short stutters on a bad connection, where LAN play (still UDP) wouldn't have them. Phase 6 is the place to change that, if playtests show that it matters.
+
+Measured with the real containers on a development machine, so without Cloudflare in between:
+
+- Two players with 60 ms of ping and 1% of their messages lost on the way to nginx: both were shown the same hits and the same kill, and were never more than 2 cm apart about where the attacker was.
+- The server library held back a tenth of all messages for 40 ms. `vendor/aeronet_websocket` is a copy of it with that fixed, in one line.
+- The game server uses about 14% of a processor core when empty and 25% with two players, and 20 MB of memory.
+- The page is a 14 MB download the first time, and nothing after that until the next deploy.
+
+**Known and left for later:**
+
+- Anyone with the link can join. There are no accounts, names or passwords.
+- There is one match, which never ends (Phase 4) and starts over with every deploy.
+- A browser tab in the background stops playing, and is disconnected after a few seconds. Reload the page to come back.
+
+**Done when:** you and a friend on another network play each other by opening the link.
+
+## Phase 3.6: Separate client and server
+
+The server and the client become separate programs that share a core. Today they are one program, and the server carries all of the graphics code without using it.
+
+| Part | What's in it | Depends on |
+|---|---|---|
+| `core` | The simulation, the settings, what machines tell each other, and the rules for whoever hosts | Nothing that draws, or reads a keyboard |
+| `server` | Starts a match without a window, loads `server.toml`, listens for players | `core` |
+| `client` | Window, graphics, HUD, keyboard and mouse, joining, the browser page | `core` |
+
+- Neither the client nor the server may use the other. The compiler enforces it, because they are separate packages.
+- Playing alone and hosting from your own window stay part of the client. Both need someone to decide hits and deaths, which is why the rules for hosting belong in `core` and not in `server`.
+- The server gets smaller and builds faster, because it no longer includes the engine's graphics.
+
+**Done when:** everything works as before, with the same tests passing, and the server builds without any graphics code.
+
 ## Phase 4: Match rules
 
 - Match flow: waiting, countdown, playing, results, restart
@@ -190,24 +234,18 @@ Known and left for later:
 
 **Done when:** a group finishes a match and wants another.
 
-## Phase 6: Browser build and online play (after the MVP)
+## Phase 6: Better online play (after the MVP)
 
-So friends can playtest by opening a link. Nothing here blocks the MVP.
+Phase 3.5 made it possible to play in a browser. This makes it good. Nothing here blocks the MVP.
 
-**Approach: a server, not p2p.** Browsers can't accept incoming connections, and lightyear's p2p mode isn't available in browser builds. Browser p2p would need WebRTC, which lightyear 0.31 doesn't include, plus a small server to introduce players to each other anyway. With a server, native players connect over UDP and browser players over WebTransport, in the same match.
-
-- Browser players connect to the windowless server from Phase 3
-- Server runs somewhere friends can reach, with a domain and a proper certificate
-- Game page hosted online, with the server address built in
-- Browser basics: click to capture the mouse and start sound, sensible behaviour when the tab loses focus, a reasonable download size
+- Browser basics: sensible behaviour when the tab loses focus, rejoining without reloading, a smaller download
 - Performance pass, since a browser runs the physics on a single thread
-- Check which browsers work, and add WebSocket as a backup if WebTransport doesn't cover them
+- Check which browsers work
+- WebTransport instead of WebSocket, if lost messages turn out to hurt. It needs a UDP port on the VPS that's open to everyone and a certificate of its own, because it can't go through nginx or the tunnel.
 
-**Done when:** a friend on another network opens a link and finishes a match against someone on the native build.
+**Done when:** a friend on another network opens a link and finishes a match against someone on the desktop version.
 
-**Can move earlier.** It only depends on Phase 3. If the Phase 5 playtesters aren't on your LAN, do this before Phase 5.
-
-**p2p later:** revisit it if lightyear gains WebRTC support, or if running a server becomes a burden.
+**p2p later:** browsers can't accept connections, so p2p needs WebRTC, which lightyear 0.31 doesn't include, plus a small server to introduce players to each other. Revisit it if lightyear gains WebRTC, or if running a server becomes a burden.
 
 ## Later features
 
@@ -218,7 +256,7 @@ In suggested order. Each one changes movement, so each gets its own try-it-and-s
 3. Scroll wheel for magnet strength
 4. More maps and weapons, finding LAN games automatically
 
-**Not in the MVP:** internet play and the browser build (Phase 6), bots, accounts, progression, gamepad support, art beyond simple shapes.
+**Not in the MVP:** polish for online play (Phase 6), bots, accounts, progression, gamepad support, art beyond simple shapes.
 
 ## Decided
 

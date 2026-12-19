@@ -7,9 +7,12 @@
 //!
 //! That only works if everything the simulation remembers about a player is registered in
 //! [`protocol`]. Playing alone is the same as hosting, without opening a port.
+//!
+//! Messages travel over UDP between desktops, and over WebSocket to a server that browsers
+//! can reach. WebSocket never loses anything, but one late message holds up all the others.
 
 use std::{
-    hash::{BuildHasher, Hasher, RandomState},
+    fmt,
     net::{Ipv4Addr, SocketAddr},
     time::Duration,
 };
@@ -48,9 +51,12 @@ pub const DEFAULT_PORT: u16 = 5888;
 /// anything in [`protocol`] changes.
 const PROTOCOL: u64 = 0x0b17_a1f2_a600_0001;
 
-// Browsers can only play alone until Phase 6.
+/// There are this many places to start from.
+pub const MOST_PLAYERS: usize = 8;
+
+// Browsers can't host.
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     /// Alone, with dummies.
     Solo,
@@ -59,22 +65,46 @@ pub enum Mode {
         port: u16,
     },
     Join {
-        host: SocketAddr,
+        host: Address,
     },
-    /// Lets others join, without a window or a player of its own.
+    /// Lets others join, without a window or a player of its own. Over WebSocket if `web`,
+    /// otherwise over UDP.
     Server {
         port: u16,
+        web: bool,
     },
+}
+
+/// Where a host can be reached.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Address {
+    Udp(SocketAddr),
+    /// A WebSocket address, starting with `ws://` or `wss://`.
+    Web(String),
+}
+
+impl fmt::Display for Address {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Address::Udp(address) => address.fmt(f),
+            // The rest means nothing to players.
+            Address::Web(url) => {
+                let name = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+                f.write_str(name.split('/').next().unwrap_or(name))
+            }
+        }
+    }
 }
 
 impl Mode {
     /// Whether this machine decides what really happens.
-    pub fn decides(self) -> bool {
+    pub fn decides(&self) -> bool {
         !matches!(self, Mode::Join { .. })
     }
 
     /// Whether someone is playing at this machine.
-    fn plays(self) -> bool {
+    fn plays(&self) -> bool {
         !matches!(self, Mode::Server { .. })
     }
 }
@@ -113,7 +143,7 @@ pub struct NetPlugin {
     pub trouble: Trouble,
 }
 
-#[derive(Resource, Clone, Copy)]
+#[derive(Resource, Clone)]
 pub struct Session {
     pub mode: Mode,
     trouble: Trouble,
@@ -125,7 +155,7 @@ pub struct ConnectionStatus(pub String);
 
 impl Plugin for NetPlugin {
     fn build(&self, app: &mut App) {
-        let mode = self.mode;
+        let mode = &self.mode;
         let tick_duration = Duration::from_secs_f64(1.0 / TICK_RATE);
         if mode.decides() {
             app.add_plugins(ServerPlugins { tick_duration });
@@ -135,7 +165,7 @@ impl Plugin for NetPlugin {
         }
         app.add_plugins((protocol, LightyearAvianPlugin::default()))
             .insert_resource(Session {
-                mode,
+                mode: mode.clone(),
                 trouble: self.trouble,
             })
             .init_resource::<Controls>()
@@ -322,18 +352,29 @@ fn open(
     tuning: Res<Tuning>,
     mut status: ResMut<ConnectionStatus>,
 ) {
+    let web = matches!(session.mode, Mode::Server { web: true, .. });
     let mut server = commands.spawn((
         Name::new("Server"),
         Endpoint::new(session.trouble.conditioner()),
         NetcodeServer::new(lightyear::prelude::server::NetcodeConfig {
             protocol_id: PROTOCOL,
+            max_clients: MOST_PLAYERS,
+            // Behind a web server, nobody knows this machine's own address.
+            server_addr_check: !web,
             ..default()
         }),
     ));
-    if let Mode::Host { port } | Mode::Server { port } = session.mode {
-        udp::listen(&mut server, port);
-        status.0 = udp::invitation(port);
-        info!("{}", status.0);
+    match session.mode {
+        Mode::Server { port, web: true } => {
+            web::listen(&mut server, port);
+            info!("Waiting for players over WebSocket, on port {port}");
+        }
+        Mode::Host { port } | Mode::Server { port, .. } => {
+            udp::listen(&mut server, port);
+            status.0 = udp::invitation(port);
+            info!("{}", status.0);
+        }
+        Mode::Solo | Mode::Join { .. } => {}
     }
     let server = server.id();
     commands.trigger(Start { entity: server });
@@ -365,7 +406,7 @@ fn spawn_player(
     }
     // The first place nobody else has.
     let taken = |place: Vec3| players.iter().any(|spawn| spawn.0.distance(place) < 1.0);
-    let number = (0..32)
+    let number = (0..MOST_PLAYERS)
         .find(|&number| !taken(player::spawn_point(number)))
         .unwrap_or_default();
     info!("Player {} joined", number + 1);
@@ -421,13 +462,19 @@ fn join(
     session: Res<Session>,
     mut status: ResMut<ConnectionStatus>,
 ) -> Result {
-    let Mode::Join { host } = session.mode else {
+    let Mode::Join { host } = &session.mode else {
         return Ok(());
     };
+    let udp_address = match host {
+        Address::Udp(address) => *address,
+        // Has to be something, but isn't used.
+        Address::Web(_) => SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0),
+    };
     let login = Authentication::Manual {
-        server_addr: host,
-        // Only has to differ from everyone else's.
-        client_id: RandomState::new().build_hasher().finish(),
+        server_addr: udp_address,
+        // Only has to differ from everyone else's. The standard library's randomness is the
+        // same every time in browsers, so it can't come from there.
+        client_id: getrandom::u64()?,
         private_key: default(),
         protocol_id: PROTOCOL,
     };
@@ -442,10 +489,13 @@ fn join(
         ReplicationReceiver,
         Link::default().with_conditioner(session.trouble.conditioner()),
         LocalAddr(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0)),
-        PeerAddr(host),
+        PeerAddr(udp_address),
         NetcodeClient::new(login, config)?,
     ));
-    udp::reach_out(&mut client);
+    match host {
+        Address::Udp(_) => udp::reach_out(&mut client),
+        Address::Web(url) => web::reach_out(&mut client, url),
+    }
     let client = client.id();
     commands.trigger(Connect { entity: client });
     status.0 = format!("Joining {host}...");
@@ -464,15 +514,27 @@ fn notice_disconnection(
     session: Res<Session>,
     mut status: ResMut<ConnectionStatus>,
 ) {
-    let (Mode::Join { host }, Ok(lost)) = (session.mode, connections.get(lost.entity)) else {
+    let (Mode::Join { host }, Ok(lost)) = (&session.mode, connections.get(lost.entity)) else {
         return;
     };
     // Every connection starts out like this, before it's first made.
     if matches!(lost.reason, DisconnectedReason::Unknown) {
         return;
     }
+    let again = if cfg!(target_family = "wasm") {
+        "Reload the page"
+    } else {
+        "Start the game again"
+    };
     status.0 = if status.0.is_empty() {
-        format!("Lost the connection to {host}.\nStart the game again to rejoin.")
+        format!("Lost the connection to {host}.\n{again} to rejoin.")
+    } else if matches!(&lost.reason, DisconnectedReason::TransportError(why) if why == "ConnectionDenied")
+    {
+        format!("The match at {host} is full.\n{again} to try once more.")
+    } else if matches!(host, Address::Web(_)) {
+        format!(
+            "Can't join {host}.\nThe server may be down or restarting.\n{again} to try once more."
+        )
     } else {
         format!("Can't join {host}.\nIs someone hosting there,\nwith the same version of the game?")
     };
@@ -570,7 +632,39 @@ mod udp {
     }
 }
 
-/// Browsers don't have UDP. Until they get a way to connect, they only play alone.
+mod web {
+    use bevy::prelude::*;
+    use lightyear::prelude::client::{ClientConfig, WebSocketClientIo};
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn listen(server: &mut EntityCommands, port: u16) {
+        use lightyear::prelude::{
+            LocalAddr,
+            server::{ServerConfig, WebSocketEndpoint},
+        };
+
+        let address = (std::net::Ipv4Addr::UNSPECIFIED, port).into();
+        // The web server in front of it takes care of encryption.
+        let config = ServerConfig::builder()
+            .with_bind_address(address)
+            .with_no_encryption();
+        server.insert((LocalAddr(address), WebSocketEndpoint { config }));
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn listen(_: &mut EntityCommands, _: u16) {}
+
+    pub fn reach_out(client: &mut EntityCommands, url: &str) {
+        #[cfg(not(target_family = "wasm"))]
+        let config = ClientConfig::builder().with_native_certs().disable_nagle();
+        // The browser takes care of it.
+        #[cfg(target_family = "wasm")]
+        let config = ClientConfig;
+        client.insert(WebSocketClientIo::from_url(config, url));
+    }
+}
+
+/// Browsers don't have UDP.
 #[cfg(target_family = "wasm")]
 mod udp {
     use bevy::prelude::*;

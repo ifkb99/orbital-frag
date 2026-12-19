@@ -1,0 +1,14 @@
+# The website and the game server, built here, to try them out:
+#   docker compose up --build
+# then open http://localhost:3003. The real server uses deploy/compose.yml.
+services:
+  web:
+    build:
+      context: .
+      target: web
+    ports:
+      - "127.0.0.1:3003:80"
+  server:
+    build:
+      context: .
+      target: server

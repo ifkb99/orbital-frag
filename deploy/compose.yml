@@ -1,0 +1,20 @@
+# Runs the images that GitHub Actions builds (.github/workflows/deploy.yml). Lives on the
+# server next to deploy.sh, which writes the version to run into .env.
+name: orbifrag
+
+services:
+  web:
+    image: ghcr.io/ifkb99/orbital-frag:web-${TAG}
+    # cloudflared runs on the same machine, so nothing else needs to reach this port.
+    ports:
+      - "127.0.0.1:3003:80"
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  # Only `web` can reach it.
+  server:
+    image: ghcr.io/ifkb99/orbital-frag:server-${TAG}
+    restart: unless-stopped
+    logging: *logging

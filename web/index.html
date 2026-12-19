@@ -7,30 +7,61 @@
     <style>
       html, body { margin: 0; height: 100%; background: #010103; overflow: hidden; }
       #game { display: block; outline: none; }
-      #status {
-        position: fixed; inset: 0; display: grid; place-items: center;
-        color: #cdd3e0; font: 18px system-ui, sans-serif; pointer-events: none;
+      #start, #status {
+        position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
+        color: #cdd3e0; font: 18px system-ui, sans-serif; text-align: center;
       }
+      #status { pointer-events: none; }
+      [hidden] { display: none !important; }
+      h1 { margin: 0 0 10px; font-size: 40px; font-weight: 600; }
+      button {
+        width: 240px; padding: 12px; border: 1px solid #56607a; border-radius: 6px;
+        background: #141a28; color: inherit; font: inherit; cursor: pointer;
+      }
+      button:hover, button:focus-visible { background: #24304a; }
+      button:disabled { opacity: 0.5; cursor: default; }
     </style>
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="status">Loading…</div>
+    <div id="start">
+      <h1>Orbital Frag</h1>
+      <button id="online" disabled>Play online</button>
+      <button id="alone" disabled>Practice alone</button>
+    </div>
+    <div id="status" hidden>Loading…</div>
     <script type="module">
       import init from "./pkg/orbital_frag.js";
-      const status = document.getElementById("status");
-      try {
-        await init();
-        status.remove();
-      } catch (error) {
-        // Bevy leaves its startup function by throwing this on purpose.
-        if (String(error).includes("Using exceptions for control flow")) {
+      const [game, start, status] = ["game", "start", "status"].map((id) => document.getElementById(id));
+      // Download it while the player is still choosing.
+      const download = fetch("./pkg/orbital_frag_bg.wasm");
+      download.catch(() => {}); // Noticed below.
+
+      async function play() {
+        start.remove();
+        status.hidden = false;
+        try {
+          await init({ module_or_path: download });
           status.remove();
-        } else {
-          status.textContent = "The game failed to start. The browser console has details.";
-          throw error;
+        } catch (error) {
+          // Bevy leaves its startup function by throwing this on purpose.
+          if (String(error).includes("Using exceptions for control flow")) {
+            status.remove();
+          } else {
+            status.textContent = "The game failed to start. The browser console has details.";
+            throw error;
+          }
         }
       }
+
+      document.getElementById("alone").onclick = play;
+      document.getElementById("online").onclick = () => {
+        // Where nginx passes messages on to the game server. src/web_page.rs reads this.
+        game.dataset.server = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
+        play();
+      };
+      // Until here, pressing them would have done nothing.
+      for (const button of start.querySelectorAll("button")) button.disabled = false;
     </script>
   </body>
 </html>
