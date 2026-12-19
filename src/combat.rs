@@ -3,26 +3,35 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
-    arena,
+    CurrentTick, arena,
     player::{Player, SpawnPoint},
     tuning::Tuning,
     weapons::Gun,
 };
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Hits>().add_message::<Hurt>();
+    app.init_resource::<Hits>()
+        .init_resource::<Referee>()
+        .add_message::<Hurt>();
 }
 
 pub const FULL_HEALTH: f32 = 100.0;
 
-#[derive(Component, Debug, Clone, Copy, PartialEq)]
+/// Present on the machine that decides who gets hurt: the host. Players who joined
+/// predict movement, shots and knockback, but wait for the host's word on health.
+#[derive(Resource, Default)]
+pub struct Referee;
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Health(pub f32);
 
 /// Waiting to respawn. Until then the player can't move, shoot or be hit.
-#[derive(Component, Debug)]
+#[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dead {
-    ticks_left: u32,
+    until_tick: u32,
 }
 
 /// Everything that hit someone this tick. Weapons add to it and [`apply_hits`] empties
@@ -40,7 +49,8 @@ pub struct Hit {
 }
 
 /// Someone got hurt. For showing it on screen; the simulation doesn't listen.
-#[derive(Message, Debug, Clone)]
+/// Only the host knows this for sure, so only the host writes it.
+#[derive(Message, Debug, Clone, Serialize, Deserialize)]
 pub struct Hurt {
     pub victim: Entity,
     pub attacker: Option<Entity>,
@@ -71,6 +81,8 @@ pub fn apply_hits(
     mut hits: ResMut<Hits>,
     mut players: Query<(&mut Health, &mut LinearVelocity), Without<Dead>>,
     mut hurt: MessageWriter<Hurt>,
+    referee: Option<Res<Referee>>,
+    tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
     time: Res<Time>,
 ) {
@@ -82,16 +94,18 @@ pub fn apply_hits(
             // Already killed by an earlier hit this tick.
             continue;
         }
+        velocity.0 += hit.push;
+        if referee.is_none() {
+            continue;
+        }
         let damage = hit.damage.min(health.0);
         health.0 -= damage;
-        velocity.0 += hit.push;
         let killed = health.0 <= 0.0;
         if killed {
             velocity.0 = Vec3::ZERO;
-            let ticks_left = (tuning.respawn_delay / time.delta_secs()).round() as u32;
-            commands
-                .entity(hit.victim)
-                .insert((Dead { ticks_left }, ColliderDisabled));
+            let wait = (tuning.respawn_delay / time.delta_secs()).round() as u32;
+            let until_tick = tick.0 + wait;
+            commands.entity(hit.victim).insert(Dead { until_tick });
         }
         hurt.write(Hurt {
             victim: hit.victim,
@@ -106,23 +120,37 @@ pub fn respawn(
     mut commands: Commands,
     mut players: Query<(
         Entity,
-        &mut Dead,
+        &Dead,
         &SpawnPoint,
         &mut Position,
         &mut LinearVelocity,
         &mut Health,
         &mut Gun,
     )>,
+    tick: Res<CurrentTick>,
 ) {
-    for (player, mut dead, spawn, mut position, mut velocity, mut health, mut gun) in &mut players {
-        if dead.ticks_left > 0 {
-            dead.ticks_left -= 1;
+    for (player, dead, spawn, mut position, mut velocity, mut health, mut gun) in &mut players {
+        if tick.0 <= dead.until_tick {
             continue;
         }
         position.0 = spawn.0;
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
         *gun = Gun::default();
-        commands.entity(player).remove::<(Dead, ColliderDisabled)>();
+        commands.entity(player).remove::<Dead>();
+    }
+}
+
+/// Worked out from [`Dead`] every tick, because networking only rewinds [`Dead`].
+pub fn disable_dead_bodies(
+    mut commands: Commands,
+    newly_dead: Query<Entity, (With<Dead>, Without<ColliderDisabled>)>,
+    newly_alive: Query<Entity, (With<Player>, With<ColliderDisabled>, Without<Dead>)>,
+) {
+    for player in &newly_dead {
+        commands.entity(player).insert(ColliderDisabled);
+    }
+    for player in &newly_alive {
+        commands.entity(player).remove::<ColliderDisabled>();
     }
 }

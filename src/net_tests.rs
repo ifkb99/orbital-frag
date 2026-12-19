@@ -1,0 +1,647 @@
+//! Joins several copies of the game over real UDP connections on this machine, and checks
+//! that they all see the same match. These run in real time.
+
+use std::{
+    collections::HashMap,
+    net::{Ipv4Addr, UdpSocket},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+use lightyear::prediction::diagnostics::PredictionMetrics;
+
+use crate::{
+    CurrentTick, TICK_RATE,
+    combat::{Dead, FULL_HEALTH, Health, Hurt},
+    input::{Controls, PlayerInput},
+    net::{ConnectionStatus, Mode, NetPlugin, Trouble, rockets_differ},
+    player::{LocalPlayer, Player},
+    tuning::Tuning,
+    weapons::{Exploded, Rocket, Rockets, Shot, Weapon},
+};
+
+/// Where everyone was on every tick. A replay replaces what it corrects.
+#[derive(Resource, Default)]
+struct Trace(HashMap<u32, HashMap<String, Vec3>>);
+
+/// What would have been shown on screen.
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+struct Shown {
+    shots: usize,
+    /// Who fired it, when, and where it went off.
+    explosions: Vec<(String, u32, Vec3)>,
+    hurt: Vec<(String, String, bool)>,
+    /// Where the pellets of the last shot ended up.
+    pellets: Vec<Vec3>,
+}
+
+/// What everyone did on every tick, as this machine simulated it.
+#[derive(Resource, Default)]
+struct Inputs(HashMap<u32, HashMap<String, PlayerInput>>);
+
+/// Has to happen during a tick. Between ticks, positions are only smoothed for show.
+#[derive(Resource, Default)]
+struct Moves(Vec<(Entity, Vec3, Vec3)>);
+
+fn make_moves(mut moves: ResMut<Moves>, mut players: Query<(&mut Position, &mut LinearVelocity)>) {
+    for (player, at, speed) in moves.0.drain(..) {
+        let (mut position, mut velocity) = players.get_mut(player).unwrap();
+        (position.0, velocity.0) = (at, speed);
+    }
+}
+
+fn record(
+    players: Query<(&Name, &Position, &PlayerInput), With<Player>>,
+    tick: Res<CurrentTick>,
+    mut trace: ResMut<Trace>,
+    mut inputs: ResMut<Inputs>,
+) {
+    let places = players.iter().map(|(name, at, _)| (name.to_string(), at.0));
+    trace.0.insert(tick.0, places.collect());
+    let did = (players.iter()).map(|(name, _, input)| (name.to_string(), input.clone()));
+    inputs.0.insert(tick.0, did.collect());
+}
+
+fn watch(
+    mut shots: MessageReader<Shot>,
+    mut explosions: MessageReader<Exploded>,
+    mut hurt: MessageReader<Hurt>,
+    names: Query<&Name>,
+    mut shown: ResMut<Shown>,
+) {
+    let name = |who| names.get(who).map_or("?".into(), Name::to_string);
+    for shot in shots.read() {
+        shown.shots += 1;
+        shown.pellets = shot.pellets.clone();
+    }
+    for it in explosions.read() {
+        shown
+            .explosions
+            .push((name(it.shooter), it.fired_at, it.at));
+    }
+    for hurt in hurt.read() {
+        let attacker = hurt.attacker.map_or("nobody".into(), name);
+        shown.hurt.push((attacker, name(hurt.victim), hurt.killed));
+    }
+}
+
+fn machine(mode: Mode, trouble: Trouble) -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        crate::windowless,
+        NetPlugin { mode, trouble },
+        crate::simulation,
+    ))
+    .init_resource::<Trace>()
+    .init_resource::<Inputs>()
+    .init_resource::<Shown>()
+    .init_resource::<Moves>()
+    .add_systems(FixedUpdate, make_moves.before(crate::Simulation))
+    .add_systems(FixedLast, record)
+    .add_systems(Update, watch);
+    app.finish();
+    app.cleanup();
+    app
+}
+
+struct Match {
+    /// The host is first.
+    machines: Vec<App>,
+}
+
+impl Match {
+    fn new(dedicated: bool, guests: usize, trouble: Trouble) -> Self {
+        let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = free.local_addr().unwrap();
+        drop(free);
+        let port = address.port();
+        let host = if dedicated {
+            Mode::Server { port }
+        } else {
+            Mode::Host { port }
+        };
+        let mut machines = vec![machine(host, trouble)];
+        machines[0].update();
+        machines.extend((0..guests).map(|_| machine(Mode::Join { host: address }, trouble)));
+        let mut game = Self { machines };
+        let players = guests + usize::from(!dedicated);
+        game.run_until("everyone to join", |game| {
+            (0..game.machines.len()).all(|i| {
+                let own = usize::from(i > 0 || !dedicated);
+                game.count::<With<Player>>(i) == players
+                    && game.count::<With<LocalPlayer>>(i) == own
+            })
+        });
+        // Let the clocks settle.
+        game.run(1.0);
+        game
+    }
+
+    fn count<F: bevy::ecs::query::QueryFilter>(&mut self, machine: usize) -> usize {
+        let world = self.machines[machine].world_mut();
+        world.query_filtered::<(), F>().iter(world).count()
+    }
+
+    fn step(&mut self) {
+        for machine in &mut self.machines {
+            machine.update();
+        }
+        sleep(Duration::from_millis(2));
+    }
+
+    fn run(&mut self, seconds: f32) {
+        let start = Instant::now();
+        while start.elapsed().as_secs_f32() < seconds {
+            self.step();
+        }
+    }
+
+    fn run_until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+        let start = Instant::now();
+        while !done(self) {
+            assert!(start.elapsed().as_secs() < 8, "gave up waiting for {what}");
+            self.step();
+        }
+    }
+
+    fn control(&mut self, machine: usize, change: impl FnOnce(&mut Controls)) {
+        change(
+            &mut self.machines[machine]
+                .world_mut()
+                .resource_mut::<Controls>(),
+        );
+    }
+
+    /// The player with this name, as this machine sees them.
+    fn find(&mut self, machine: usize, name: &str) -> Entity {
+        let world = self.machines[machine].world_mut();
+        let mut players = world.query_filtered::<(Entity, &Name), With<Player>>();
+        let found = players.iter(world).find(|(_, it)| it.as_str() == name);
+        found.unwrap_or_else(|| panic!("no {name}")).0
+    }
+
+    fn get<C: Component + Clone>(&mut self, machine: usize, name: &str) -> Option<C> {
+        let player = self.find(machine, name);
+        self.machines[machine].world().get::<C>(player).cloned()
+    }
+
+    fn shown(&self, machine: usize) -> &Shown {
+        self.machines[machine].world().resource()
+    }
+
+    /// Puts a player somewhere, as only the host can.
+    fn place(&mut self, name: &str, at: Vec3, velocity: Vec3) {
+        let player = self.find(0, name);
+        let world = self.machines[0].world_mut();
+        world.resource_mut::<Moves>().0.push((player, at, velocity));
+    }
+
+    /// Where a player really is on a machine. Between ticks, `Position` is smoothed.
+    fn whereabouts(&self, machine: usize, name: &str) -> Vec3 {
+        let trace = &self.machines[machine].world().resource::<Trace>().0;
+        trace[&self.tick(machine)][name]
+    }
+
+    fn aim(&mut self, machine: usize, from: Vec3, to: Vec3) {
+        let aim = to - from;
+        let look = Transform::default().looking_to(aim, aim.any_orthonormal_vector());
+        self.control(machine, |controls| controls.look = look.rotation);
+    }
+
+    /// How far off everyone who joined was, for every player on every tick, sorted. First
+    /// about themselves, then about the others. Half a second of ticks is left out, as
+    /// corrections could still be on their way.
+    fn mistakes(&mut self, since: u32) -> (Vec<f32>, Vec<f32>) {
+        let settled = self.tick(0) - TICK_RATE as u32 / 2;
+        let (mut own, mut others) = (Vec::new(), Vec::new());
+        for machine in 1..self.machines.len() {
+            let world = self.machines[machine].world_mut();
+            let mut me = world.query_filtered::<&Name, With<LocalPlayer>>();
+            let me = me.single(world).unwrap().to_string();
+            let truth = &self.machines[0].world().resource::<Trace>().0;
+            let theirs = &self.machines[machine].world().resource::<Trace>().0;
+            for tick in since..settled {
+                let (Some(truth), Some(theirs)) = (truth.get(&tick), theirs.get(&tick)) else {
+                    continue;
+                };
+                for (name, place) in truth {
+                    let off = theirs[name].distance(*place);
+                    if *name == me { &mut own } else { &mut others }.push(off);
+                }
+            }
+        }
+        own.sort_by(f32::total_cmp);
+        others.sort_by(f32::total_cmp);
+        (own, others)
+    }
+
+    /// Ticks for which the host didn't have the input of someone who joined, and made do
+    /// with their last one.
+    fn late_inputs(&self, since: u32) -> Vec<(String, u32)> {
+        let inputs = |i: usize| &self.machines[i].world().resource::<Inputs>().0;
+        let mut late = Vec::new();
+        for machine in 1..self.machines.len() {
+            let name = format!("Player {}", machine + 1);
+            for tick in since..self.tick(0) {
+                let (Some(host), Some(own)) = (inputs(0).get(&tick), inputs(machine).get(&tick))
+                else {
+                    continue;
+                };
+                if host.get(&name) != own.get(&name) {
+                    late.push((name.clone(), tick));
+                }
+            }
+        }
+        late
+    }
+
+    fn tick(&self, machine: usize) -> u32 {
+        self.machines[machine].world().resource::<CurrentTick>().0
+    }
+
+    fn replays(&self, machine: usize) -> (u32, u32) {
+        let metrics = self.machines[machine]
+            .world()
+            .get_resource::<PredictionMetrics>();
+        metrics.map_or((0, 0), |it| (it.rollbacks, it.rollback_ticks))
+    }
+}
+
+const BAD_WIFI: Trouble = Trouble {
+    ping_ms: 60,
+    loss: 0.03,
+};
+
+/// Three players run, turn, jump, and switch their boots.
+fn move_about(dedicated: bool, trouble: Trouble) {
+    let mut game = Match::new(dedicated, 2, trouble);
+    let since = game.tick(0);
+    for step in 0..12_u32 {
+        for machine in 0..game.machines.len() {
+            let n = step + machine as u32;
+            game.control(machine, |controls| {
+                controls.movement = [Vec2::Y, Vec2::ONE, Vec2::NEG_X, Vec2::ZERO][n as usize % 4];
+                controls.jump = n.is_multiple_of(3);
+                controls.boots = !n.is_multiple_of(5);
+                controls.look *= Quat::from_rotation_y(0.4);
+            });
+        }
+        game.run(0.3);
+    }
+    for machine in 0..game.machines.len() {
+        game.control(machine, |controls| {
+            controls.movement = Vec2::ZERO;
+            controls.jump = false;
+            controls.boots = true;
+        });
+    }
+    game.run(2.0);
+    let (own, others) = game.mistakes(since);
+    let at = |sorted: &[f32], part: f32| sorted[((sorted.len() - 1) as f32 * part) as usize];
+    println!(
+        "{trouble:?}, dedicated {dedicated}: m off about yourself {:.3} at worst; about others \
+         {:.3} typically, {:.3} in the worst 1%, {:.3} at worst. {} ticks, replays and replayed \
+         ticks {:?}",
+        at(&own, 1.0),
+        at(&others, 0.5),
+        at(&others, 0.99),
+        at(&others, 1.0),
+        own.len(),
+        game.replays(1)
+    );
+    println!("late inputs: {:?}", game.late_inputs(since));
+    assert!(own.len() > 400, "only {} ticks to compare", own.len());
+    // Nobody should be pulled back, as they know their own inputs. Unless the host didn't
+    // get them in time, which happens now and then when the computer is busy.
+    if game.late_inputs(since).is_empty() {
+        assert!(at(&own, 1.0) < 0.05);
+    }
+    assert!(at(&others, 0.5) < 0.02);
+    assert!(at(&others, 1.0) < 1.5);
+    // Standing still again, nothing is left of any mistake.
+    for machine in 1..game.machines.len() {
+        for name in ["Player 1", "Player 2"] {
+            let (a, b) = (game.whereabouts(0, name), game.whereabouts(machine, name));
+            assert!(a.distance(b) < 0.02, "{name}: {a} and {b}");
+        }
+    }
+}
+
+#[test]
+fn everyone_sees_the_same_match() {
+    move_about(false, Trouble::default());
+}
+
+#[test]
+fn everyone_sees_the_same_match_on_a_bad_connection() {
+    move_about(false, BAD_WIFI);
+}
+
+#[test]
+fn any_ping_can_be_pretended() {
+    for ping_ms in [1, 10, 19, 20] {
+        Match::new(false, 1, Trouble { ping_ms, loss: 0.0 });
+    }
+}
+
+#[test]
+fn everyone_sees_the_same_match_on_a_server_without_a_window() {
+    move_about(true, Trouble::default());
+}
+
+/// Player 2, who joined, kills the host with rockets.
+fn shoot_the_host(trouble: Trouble) {
+    let mut game = Match::new(false, 1, trouble);
+    let (host, guest) = ("Player 1", "Player 2");
+    let floor = crate::player::spawn_point(0);
+    game.place(guest, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
+    game.run(0.5);
+
+    let shoot = |game: &mut Match| {
+        let from = game.whereabouts(1, guest);
+        let up = game.get::<Rotation>(1, guest).unwrap().0 * Vec3::Y;
+        let target = game.whereabouts(1, host);
+        game.aim(1, from + up * crate::player::EYE_OFFSET, target);
+        game.control(1, |controls| controls.fire = true);
+        game.run(0.1);
+        game.control(1, |controls| controls.fire = false);
+        game.run(0.7);
+    };
+    shoot(&mut game);
+    for machine in 0..2 {
+        let shown = game.shown(machine).clone();
+        assert_eq!(
+            (shown.shots, shown.explosions.len()),
+            (1, 1),
+            "on machine {machine}"
+        );
+        assert_eq!(shown.hurt, [(guest.into(), host.into(), false)]);
+        let health = game.get::<Health>(machine, host).unwrap().0;
+        assert!((health - 10.0).abs() < 1.0, "{health} on machine {machine}");
+        assert_eq!(game.get::<Rockets>(machine, guest).unwrap().0.len(), 0);
+    }
+
+    shoot(&mut game);
+    for machine in 0..2 {
+        assert!(game.get::<Dead>(machine, host).is_some(), "on {machine}");
+        assert!(game.shown(machine).hurt.last().unwrap().2);
+    }
+    game.run(1.8);
+    for machine in 0..2 {
+        assert!(game.get::<Dead>(machine, host).is_none(), "on {machine}");
+        assert_eq!(game.get::<Health>(machine, host), Some(Health(FULL_HEALTH)));
+        let back = game.get::<Position>(machine, host).unwrap().0;
+        assert!(back.distance(floor) < 1.0, "at {back} on {machine}");
+    }
+}
+
+#[test]
+fn a_hit_happens_once_on_every_machine() {
+    shoot_the_host(Trouble::default());
+}
+
+#[test]
+fn a_hit_happens_once_on_every_machine_on_a_bad_connection() {
+    shoot_the_host(BAD_WIFI);
+}
+
+#[test]
+fn the_host_sees_the_shots_of_others_and_they_see_the_hosts() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    for shooter in 0..2 {
+        let before = [game.shown(0).shots, game.shown(1).shots];
+        game.control(shooter, |controls| {
+            controls.weapon = Weapon::Shotgun;
+            controls.fire = true;
+        });
+        game.run(1.5);
+        game.control(shooter, |controls| controls.fire = false);
+        game.run(0.5);
+        for (machine, before) in before.into_iter().enumerate() {
+            assert_eq!(game.shown(machine).shots - before, 2, "on {machine}");
+        }
+    }
+}
+
+/// You hit what you see, even if it's fast and the connection is bad: everyone is shown
+/// where they are now, not where they were when their last message left.
+fn shoot_someone_flying_past(shooter: usize) {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    let names = ["Player 1", "Player 2"];
+    let (me, target) = (names[shooter], names[1 - shooter]);
+    let floor = crate::player::spawn_point(0);
+    game.control(1 - shooter, |controls| controls.boots = false);
+    game.control(shooter, |controls| controls.weapon = Weapon::Shotgun);
+    game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
+    game.run(0.5);
+    game.place(target, floor + Vec3::new(-12.0, 6.0, -6.0), Vec3::X * 30.0);
+    game.run(0.6);
+
+    let up = game.get::<Rotation>(shooter, me).unwrap().0 * Vec3::Y;
+    let eye = game.whereabouts(shooter, me) + up * crate::player::EYE_OFFSET;
+    let at = game.whereabouts(shooter, target);
+    println!(
+        "{me} shoots at {:.1} m, {:.1} m after the start",
+        at.distance(eye),
+        at.x - floor.x + 12.0
+    );
+    game.aim(shooter, eye, at);
+    game.control(shooter, |controls| controls.fire = true);
+    game.run(0.1);
+    game.control(shooter, |controls| controls.fire = false);
+    game.run(0.6);
+
+    let shown = [game.shown(0).clone(), game.shown(1).clone()];
+    for shown in &shown {
+        assert_eq!(shown.hurt, [(me.into(), target.into(), false)]);
+    }
+    let apart = (shown[0].pellets.iter().zip(&shown[1].pellets))
+        .map(|(a, b)| a.distance(*b))
+        .filter(|apart| *apart > 0.3)
+        .count();
+    let health = game.get::<Health>(0, target).unwrap().0;
+    println!("{me}: {apart} of 12 pellets differ, {health} health left");
+    assert!(health <= 60.0, "{health} health left");
+    assert!(apart <= 2, "{apart} pellets ended up somewhere else");
+}
+
+#[test]
+fn you_hit_what_you_see() {
+    shoot_someone_flying_past(1);
+}
+
+#[test]
+fn the_host_hits_what_it_sees() {
+    shoot_someone_flying_past(0);
+}
+
+#[test]
+fn identical_rockets_never_cause_a_replay() {
+    for step in 0..1000 {
+        let turn = step as f32 * 0.37;
+        let rocket = Rocket {
+            start: Vec3::splat(turn),
+            aim: Quat::from_euler(EulerRot::YXZ, turn, turn * 0.3, turn * 0.7),
+            speed: 50.0,
+            fired_at: step,
+        };
+        let rockets = Rockets(vec![rocket]);
+        assert!(!rockets_differ(&rockets, &rockets.clone()), "{rocket:?}");
+    }
+}
+
+#[test]
+fn the_hosts_settings_count_for_everyone() {
+    let mut game = Match::new(false, 1, Trouble::default());
+    let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+    tuning.jump_speed = 12.5;
+    game.run(0.5);
+    assert_eq!(
+        game.machines[1].world().resource::<Tuning>().jump_speed,
+        12.5
+    );
+}
+
+#[test]
+fn players_disappear_when_they_leave() {
+    let mut game = Match::new(false, 2, Trouble::default());
+    game.machines.pop();
+    game.run_until("the others to notice", |game| {
+        game.count::<With<Player>>(0) == 2 && game.count::<With<Player>>(1) == 2
+    });
+    // And when the host leaves, the guest is told.
+    drop(game.machines.remove(0));
+    game.run_until("the guest to notice", |game| {
+        let status = game.machines[0].world().resource::<ConnectionStatus>();
+        status.0.starts_with("Lost the connection")
+    });
+}
+
+#[test]
+fn joining_nobody_says_so() {
+    let host = (Ipv4Addr::LOCALHOST, 9).into();
+    let mut game = Match {
+        machines: vec![machine(Mode::Join { host }, Trouble::default())],
+    };
+    game.run_until("the guest to give up", |game| {
+        let status = game.machines[0].world().resource::<ConnectionStatus>();
+        status.0.starts_with("Can't join")
+    });
+}
+
+/// Three players fight without a break on a bad connection. Takes 45 seconds, so it only
+/// runs when asked: `cargo test --features dev long_fight -- --ignored --nocapture`
+#[test]
+#[ignore = "takes 45 seconds"]
+fn a_long_fight_stays_fair_and_fast() {
+    const ROUNDS: usize = 150;
+    let mut game = Match::new(false, 2, BAD_WIFI);
+    let names = ["Player 1", "Player 2", "Player 3"];
+    let since = game.tick(0);
+    let mut costs = Vec::new();
+    let mut entities = Vec::new();
+    for round in 0..ROUNDS {
+        for me in 0..3 {
+            let n = round + me;
+            let target = names[(me + 1 + n / 7 % 2) % 3];
+            let (from, to) = (
+                game.whereabouts(me, names[me]),
+                game.whereabouts(me, target),
+            );
+            game.aim(me, from, to);
+            game.control(me, |controls| {
+                controls.movement = [Vec2::Y, Vec2::ONE, Vec2::NEG_X, Vec2::NEG_Y][n % 4];
+                controls.jump = n.is_multiple_of(3);
+                controls.boots = !n.is_multiple_of(11);
+                controls.weapon = [Weapon::RocketLauncher, Weapon::Shotgun][n / 5 % 2];
+                controls.fire = true;
+            });
+        }
+        let start = Instant::now();
+        let mut busy = [Duration::ZERO; 3];
+        while start.elapsed().as_secs_f32() < 0.3 {
+            for (machine, busy) in game.machines.iter_mut().zip(&mut busy) {
+                let start = Instant::now();
+                machine.update();
+                *busy += start.elapsed();
+            }
+            sleep(Duration::from_millis(2));
+        }
+        costs.push(busy.map(|busy| busy.as_secs_f32() / 0.3 * 100.0));
+        entities.push([0, 1, 2].map(|i| game.machines[i].world().entities().len()));
+    }
+    for me in 0..3 {
+        game.control(me, |controls| controls.fire = false);
+    }
+    game.run(2.0);
+
+    let (own, others) = game.mistakes(since);
+    let at = |sorted: &[f32], part: f32| sorted[((sorted.len() - 1) as f32 * part) as usize];
+    for (who, off) in [("yourself", &own), ("others", &others)] {
+        println!(
+            "m off about {who}: {:.3} typically, {:.3} in the worst 10%, {:.3} in the worst 1%, \
+             {:.3} at worst",
+            at(off, 0.5),
+            at(off, 0.9),
+            at(off, 0.99),
+            at(off, 1.0)
+        );
+    }
+    for i in 0..3 {
+        let average = |part: &[[f32; 3]]| part.iter().map(|c| c[i]).sum::<f32>() / 30.0;
+        println!(
+            "machine {i}: busy {:.1}% of the time at first, {:.1}% at the end, {} then {} \
+             entities, replays and replayed ticks {:?}",
+            average(&costs[..30]),
+            average(&costs[ROUNDS - 30..]),
+            entities[29][i],
+            entities[ROUNDS - 1][i],
+            game.replays(i)
+        );
+        let shown = game.shown(i);
+        println!(
+            "  shown: {} shots, {} explosions, {} hits, {} kills",
+            shown.shots,
+            shown.explosions.len(),
+            shown.hurt.len(),
+            shown.hurt.iter().filter(|(_, _, killed)| *killed).count()
+        );
+    }
+    println!("late inputs: {:?}", game.late_inputs(since));
+    for i in 1..3 {
+        let (truth, shown) = (&game.shown(0).explosions, &game.shown(i).explosions);
+        let place = |list: &[(String, u32, Vec3)], who: &str, when: u32| {
+            list.iter()
+                .find(|it| it.0 == who && it.1 == when)
+                .map(|it| it.2)
+        };
+        for (who, when, at) in shown {
+            match place(truth, who, *when) {
+                None => println!("machine {i}: extra explosion of {who}, fired at {when}, {at}"),
+                Some(real) if real.distance(*at) > 1.0 => {
+                    println!(
+                        "machine {i}: explosion of {who}, fired at {when}, {:.1} m off",
+                        real.distance(*at)
+                    );
+                }
+                Some(_) => {}
+            }
+        }
+        for (who, when, _) in truth {
+            if place(shown, who, *when).is_none() {
+                println!("machine {i}: never saw the explosion of {who}, fired at {when}");
+            }
+        }
+    }
+    assert_eq!(game.shown(0).hurt, game.shown(1).hurt);
+    assert_eq!(game.shown(0).hurt, game.shown(2).hurt);
+    assert!(at(&own, 0.5) < 0.02 && at(&others, 0.5) < 0.1);
+    let shots = [0, 1, 2].map(|i| game.shown(i).shots);
+    let difference = shots.iter().max().unwrap() - shots.iter().min().unwrap();
+    assert!(difference <= shots[0] / 50, "{shots:?} shots shown");
+    // Corrections should come from surprises, not from a check that's never satisfied.
+    let replays = game.replays(1).0 as f32 / (ROUNDS as f32 * 0.3);
+    assert!(replays < 20.0, "{replays} replays per second");
+}

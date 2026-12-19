@@ -4,15 +4,15 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::{
+    Simulation,
     arena::ASTEROIDS,
     input::PlayerInput,
-    movement,
     player::{self, RADIUS},
 };
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, spawn_dummies)
-        .add_systems(FixedUpdate, run_laps.before(movement::move_players));
+        .add_systems(FixedUpdate, run_laps.before(Simulation));
 }
 
 /// Runs around its asteroid, on the circle around this axis.

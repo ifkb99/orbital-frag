@@ -3,6 +3,7 @@
 use std::ops::RangeInclusive;
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Tuning>();
@@ -10,7 +11,7 @@ pub fn plugin(app: &mut App) {
 
 /// How the game plays. In multiplayer these come from the server.
 /// Each one is explained in [`Tuning::settings`].
-#[derive(Resource, Debug, Clone, PartialEq)]
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tuning {
     pub gravity: f32,
     pub gravity_falloff: f32,

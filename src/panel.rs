@@ -9,7 +9,7 @@ use bevy_egui::{
     egui::{self, Slider, SliderClamping},
 };
 
-use crate::{input::is_captured, tuning::Tuning};
+use crate::{input::is_captured, net::Session, tuning::Tuning};
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(EguiPlugin::default())
@@ -20,6 +20,7 @@ fn show(
     mut contexts: EguiContexts,
     mut tuning: ResMut<Tuning>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    session: Res<Session>,
     mut message: Local<String>,
 ) -> Result {
     if is_captured(&cursor) {
@@ -32,6 +33,10 @@ fn show(
         .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
         .resizable(false)
         .show(contexts.ctx_mut()?, |ui| {
+            if !session.mode.decides() {
+                ui.label("The host decides these.");
+                ui.disable();
+            }
             let mut settings = edited.settings().into_iter().peekable();
             while let Some(section) = settings.peek().map(|setting| setting.section) {
                 egui::CollapsingHeader::new(section)

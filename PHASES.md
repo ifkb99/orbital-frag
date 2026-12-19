@@ -53,7 +53,7 @@ The core of the game, so it gets the most iteration.
 - First-person camera that turns smoothly as your up direction changes
 - Mag boots on/off, pulling you towards the nearest asteroid surface
 - Pull that is full strength at ground level and fades with height (see "Gravity" below)
-- **Put off until after Phase 2:** look-directed pull (see "Look-directed pull" below)
+- **Tabled:** look-directed pull (see "Look-directed pull" below)
 - Ground movement, jumping, air strafing and bunny hopping
 - Momentum fully kept when the boots are off
 - On-screen speed, boots state and distance to the nearest asteroid
@@ -79,7 +79,9 @@ The core of the game, so it gets the most iteration.
 gravity_falloff = 1.0
 ```
 
-### Look-directed pull (to workshop)
+### Look-directed pull (tabled)
+
+Not being worked on. The notes stay here in case we pick it up again.
 
 The idea: past a certain distance, looking towards one asteroid pulls you there more than the others. Close to a surface, the nearest asteroid always wins, so looking around in a fight never moves you.
 
@@ -99,7 +101,7 @@ Things to get right:
 
 **Done when:** you play it and crossing between asteroids is fun with no weapons and no enemies. **We stop here until that's true.**
 
-## Phase 2: Weapons (single player) (built, needs your playtest)
+## Phase 2: Weapons (single player) (built)
 
 - Rocket launcher: projectile, splash damage, knockback falling off with distance, rocket jumping
 - Shotgun: instant-hit spread, strong recoil that works as propulsion in space
@@ -129,16 +131,43 @@ Starting numbers, measured by the automated tests' simulation at the default set
 
 **Done when:** you play it, and both weapons are useful for moving as well as for killing, with neither always the better pick.
 
-## Phase 3: LAN multiplayer
+## Phase 3: LAN multiplayer (built, needs a test on two real machines)
 
-1. Build and run lightyear's `avian_3d` example with two clients, and check that its client also builds for the browser. If it doesn't work, switch to the fallback now.
-2. Connect two copies of our game: one hosts and plays, the other joins by IP address
-3. Predicted movement, including boots and up direction
-4. Rockets, shotgun hits, damage and respawns decided by the host
-5. A server that runs without a window, from the same code as hosting. Phase 6 needs it.
-   It reads its match settings from `server.toml` and sends them to players.
-6. Check hits on fast-moving players: shots are tested against positions from the end of the last tick
-7. Test with artificial lag and packet loss, then on two real machines
+**To play it:** the address to join is shown on the host's screen.
+
+| | While developing | With the standalone build |
+|---|---|---|
+| Play, and let others join | `cargo run --features dev -- host` | `orbital-frag host` |
+| Join | `cargo run --features dev -- join 192.168.1.20` | `orbital-frag join 192.168.1.20` |
+| Host without a window | `cargo run --features dev -- server` | `orbital-frag server` |
+
+The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbital-frag` (and `server.toml` for whoever hosts). The development build only runs where it was built.
+
+`--port` picks another port (UDP 5888 unless you say otherwise; a firewall on the host has to let it in). `--ping 60 --loss 3` pretends that the connection is bad. Without anything, you play alone with the dummies, which aren't in multiplayer.
+
+How it works:
+
+- Every machine runs the whole game for every player, from everyone's inputs. The host's result is the real one. When yours turns out wrong, the game rewinds a few ticks and replays them with the right inputs, and the screen glides to the new result.
+- So you see everyone where they are now, not where they were when their message left. Shots need no lag compensation: what you see is what the host tests.
+- The price: when someone else suddenly turns, their message needs time to reach you, so you see them corrected by a little. You are corrected yourself when others push you, and in the rare case that your own input reaches the host too late.
+- Only the host decides damage and deaths. It also reports every shot and explosion, for when the message that someone fired got lost.
+- The host's `server.toml` and sliders count for everyone. Others see the sliders but can't move them.
+- Playing alone is hosting without opening a port, so there is only one version of the game to get right.
+- lightyear 0.31 moves players twice in some replays, which showed when the host also plays. `net.rs` works around it; check whether it's still needed when updating lightyear.
+
+Measured by the automated tests, with 60 ms of ping and 3% of messages lost:
+
+- Three players fighting without a break for 45 seconds were all shown the same hits and kills, in the same order. Positions were typically less than 1 mm off, and less than 3 cm in 99% of ticks. The worst single moments, right after an unexpected push, were up to 40 cm for yourself and 2 m for others.
+- A shotgun blast at someone flying past at 30 m/s: all 12 pellets ended up in the same place on both machines.
+- The time each tick takes and the number of things in memory stayed the same from start to end.
+
+Also tried: two copies of the standalone build on one machine, 10 minutes of moving and shooting with 20 ms of ping and 1% of messages lost. No disconnects, and no slowdown.
+
+Known and left for later:
+
+- When someone quits or crashes, the others see them stand still for a few seconds before they disappear.
+- On a bad connection, about 1 in 25 explosions is shown on your screen without having happened: a rocket that seemed to hit someone who just dodged it. It does no damage, and the rocket's real explosion is still shown.
+- After losing the connection, you have to start the game again to rejoin. The menu in Phase 4 is the place for that.
 
 **Done when:** two machines on your LAN can fight for 10 minutes with no visible rubber-banding, wrong hits or disconnects.
 
@@ -204,7 +233,7 @@ Each has a default, so none of them blocks Phase 0.
 
 | # | Decision | Default | Needed by |
 |---|---|---|---|
-| 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | After Phase 2 |
+| 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | Tabled |
 | 2 | Is ammo limited? | Unlimited, limited by fire rate, so recoil is always available as a way to move | Phase 2 |
 | 3 | Does your own rocket hurt you? | Yes, at reduced damage, like Quake | Phase 2 |
 | 4 | How many lives, and who wins at 10 minutes? | 5 lives. Last one standing wins; on time, most lives left, then most kills. | Phase 4 |

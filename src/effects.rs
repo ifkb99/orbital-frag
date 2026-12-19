@@ -1,36 +1,37 @@
 //! Shows what happened in the simulation: bodies, guns, rockets, flashes and blasts.
 //! Nothing here affects the game.
 
-use bevy::{light::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashSet, prelude::*};
 
 use crate::{
+    CurrentTick,
     combat::Dead,
-    input::PlayerInput,
+    input::{Controls, PlayerInput},
     player::{LocalPlayer, Player, RADIUS},
     tuning::Tuning,
-    weapons::{Exploded, Rocket, Shot, Weapon},
+    weapons::{Exploded, Rockets, Shot, Weapon},
 };
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Looks>().add_systems(
-        Update,
+        PostUpdate,
         (
             (
                 dress_players,
-                dress_rockets,
+                show_rockets,
                 give_camera_guns,
                 turn_visors,
-                hide_the_dead,
+                hide_bodies,
                 show_held_gun,
             ),
-            join_flight_path,
             (show_shots, show_explosions, leave_trails),
             fade_puffs,
             fade_blasts,
             fade_flashes,
         )
             .chain()
-            .after(crate::view::follow_player),
+            .after(crate::view::follow_player)
+            .before(TransformSystems::Propagate),
     );
 }
 
@@ -95,11 +96,7 @@ impl FromWorld for Looks {
 struct Visor;
 
 /// Drawn as the ball they really are, so that what you see is what you can hit.
-fn dress_players(
-    mut commands: Commands,
-    new: Query<Entity, (Added<Player>, Without<LocalPlayer>)>,
-    looks: Res<Looks>,
-) {
+fn dress_players(mut commands: Commands, new: Query<Entity, Added<Player>>, looks: Res<Looks>) {
     for player in &new {
         commands.entity(player).insert((
             Visibility::default(),
@@ -133,11 +130,10 @@ fn turn_visors(
     }
 }
 
-fn hide_the_dead(
-    mut players: Query<(&mut Visibility, Has<Dead>), (With<Player>, Without<LocalPlayer>)>,
-) {
-    for (mut visibility, dead) in &mut players {
-        visibility.set_if_neq(if dead {
+/// You can't see the dead, or yourself from the inside.
+fn hide_bodies(mut players: Query<(&mut Visibility, Has<Dead>, Has<LocalPlayer>), With<Player>>) {
+    for (mut visibility, dead, is_local) in &mut players {
+        visibility.set_if_neq(if dead || is_local {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -206,14 +202,15 @@ fn give_camera_guns(
 
 fn show_held_gun(
     mut guns: Query<(&mut HeldGun, &mut Transform, &mut Visibility)>,
-    player: Single<(Entity, &PlayerInput, Has<Dead>), With<LocalPlayer>>,
+    player: Single<(Entity, Has<Dead>), With<LocalPlayer>>,
+    controls: Res<Controls>,
     mut shots: MessageReader<Shot>,
     time: Res<Time>,
 ) {
-    let (player, input, dead) = *player;
+    let (player, dead) = *player;
     let fired = shots.read().any(|shot| shot.shooter == player);
     for (mut gun, mut transform, mut visibility) in &mut guns {
-        let held = gun.weapon == input.weapon;
+        let held = gun.weapon == controls.weapon;
         gun.kick = if fired && held {
             1.0
         } else {
@@ -332,42 +329,70 @@ fn show_shots(
     }
 }
 
-/// The visible part of a rocket.
-#[derive(Component, Default)]
-struct RocketBody {
+/// Shows one of a player's [`Rockets`].
+#[derive(Component)]
+struct RocketModel {
+    shooter: Entity,
+    fired_at: u32,
     age: f32,
 }
 
-fn dress_rockets(mut commands: Commands, new: Query<Entity, Added<Rocket>>, looks: Res<Looks>) {
-    for rocket in &new {
-        commands.entity(rocket).insert((
-            Visibility::default(),
-            children![(
-                RocketBody::default(),
+/// Keeps one model for every rocket in flight.
+fn show_rockets(
+    mut commands: Commands,
+    shooters: Query<(Entity, &Rockets)>,
+    mut models: Query<(Entity, &mut RocketModel, &mut Transform)>,
+    looks: Res<Looks>,
+    tick: Res<CurrentTick>,
+    ticks: Res<Time<Fixed>>,
+    time: Res<Time>,
+) {
+    /// Rockets really start at the eyes, so that they hit what you aim at. They are
+    /// shown leaving the gun, and joining the real path this many seconds later.
+    const JOIN_AFTER: f32 = 0.25;
+
+    let mut shown = HashSet::new();
+    for (entity, mut model, mut transform) in &mut models {
+        let rocket = shooters.get(model.shooter).ok().and_then(|(_, rockets)| {
+            let mut rockets = rockets.0.iter();
+            rockets.find(|rocket| rocket.fired_at == model.fired_at)
+        });
+        let Some(rocket) = rocket else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        shown.insert((model.shooter, model.fired_at));
+        model.age += time.delta_secs();
+        // Between the last two ticks, like everything else on screen.
+        let since = tick.0.saturating_sub(rocket.fired_at) as f32 + ticks.overstep_fraction();
+        let left = (1.0 - model.age / JOIN_AFTER).max(0.0);
+        transform.translation = rocket.position_after(since * ticks.timestep().as_secs_f32())
+            + rocket.aim * MUZZLE * left;
+    }
+    for (shooter, rockets) in &shooters {
+        for rocket in &rockets.0 {
+            if shown.contains(&(shooter, rocket.fired_at)) {
+                continue;
+            }
+            commands.spawn((
+                RocketModel {
+                    shooter,
+                    fired_at: rocket.fired_at,
+                    age: 0.0,
+                },
                 Mesh3d(looks.rocket.clone()),
                 MeshMaterial3d(looks.glow.clone()),
-                Transform::from_translation(MUZZLE),
+                Transform::from_translation(rocket.start + rocket.aim * MUZZLE)
+                    .with_rotation(rocket.aim),
                 NotShadowCaster,
-            )],
-        ));
-    }
-}
-
-/// Rockets really start at the eyes, so that they hit what you aim at. This makes them
-/// look like they leave the gun and then join that path.
-fn join_flight_path(mut bodies: Query<(&mut RocketBody, &mut Transform)>, time: Res<Time>) {
-    const JOIN_AFTER: f32 = 0.25;
-    for (mut body, mut transform) in &mut bodies {
-        body.age += time.delta_secs();
-        let left = (1.0 - body.age / JOIN_AFTER).max(0.0);
-        transform.translation = MUZZLE * left;
+            ));
+        }
     }
 }
 
 fn leave_trails(
     mut commands: Commands,
-    rockets: Query<(&Transform, &Children), With<Rocket>>,
-    bodies: Query<&Transform, With<RocketBody>>,
+    rockets: Query<&Transform, With<RocketModel>>,
     looks: Res<Looks>,
     time: Res<Time>,
     mut since_last: Local<f32>,
@@ -378,12 +403,10 @@ fn leave_trails(
         return;
     }
     *since_last %= EVERY;
-    for (rocket, children) in &rockets {
-        for body in bodies.iter_many(children).flatten() {
-            let behind = rocket.transform_point(body.translation + Vec3::Z * 0.4);
-            let smoke = Transform::from_translation(behind).with_scale(Vec3::splat(0.09));
-            commands.spawn(puff(&looks.ball, &looks.smoke, smoke, 0.6));
-        }
+    for rocket in &rockets {
+        let behind = rocket.transform_point(Vec3::Z * 0.4);
+        let smoke = Transform::from_translation(behind).with_scale(Vec3::splat(0.09));
+        commands.spawn(puff(&looks.ball, &looks.smoke, smoke, 0.6));
     }
 }
 

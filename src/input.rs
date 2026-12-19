@@ -1,5 +1,5 @@
-//! Turns keyboard and mouse into [`PlayerInput`]. Nothing else in the game reads
-//! the devices, so a networked player's input can be filled in the same way.
+//! Turns keyboard and mouse into [`Controls`]. Nothing else in the game reads the
+//! devices, so a networked player's input can be filled in the same way.
 
 use bevy::{
     input::mouse::AccumulatedMouseMotion,
@@ -7,9 +7,10 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
 };
 use bevy_egui::input::egui_wants_any_pointer_input;
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    arena::AsteroidField,
+    arena::{ASTEROIDS, AsteroidField},
     look,
     player::{LocalPlayer, RADIUS},
     tuning::LocalSettings,
@@ -19,25 +20,28 @@ use crate::{
 /// The local player's devices. The simulation doesn't need this plugin.
 pub fn plugin(app: &mut App) {
     // Before Update and the fixed ticks, so both see this frame's input.
-    app.init_resource::<LocalSettings>().add_systems(
-        PreUpdate,
-        (
-            #[cfg(target_family = "wasm")]
-            notice_browser_release,
-            release_mouse,
-            capture_mouse.run_if(not(egui_wants_any_pointer_input)),
-            read_keys,
-            look_around,
-        )
-            .chain()
-            .after(bevy::input::InputSystems),
-    );
+    app.init_resource::<LocalSettings>()
+        .init_resource::<Controls>()
+        .add_systems(
+            PreUpdate,
+            (
+                look_at_the_arena,
+                #[cfg(target_family = "wasm")]
+                notice_browser_release,
+                release_mouse,
+                capture_mouse.run_if(not(egui_wants_any_pointer_input)),
+                read_keys,
+                look_around,
+            )
+                .chain()
+                .after(bevy::input::InputSystems),
+        );
 }
 
 /// What a player wants to do. Everything here is a state rather than an event, so a
 /// lost or repeated network packet does no harm, and quick key presses between
 /// simulation ticks aren't missed.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct PlayerInput {
     /// Where the player is looking, in world space.
     pub look: Quat,
@@ -64,6 +68,12 @@ impl Default for PlayerInput {
         }
     }
 }
+
+/// What the local player wants right now, updated every frame. Each tick takes a copy as
+/// that player's [`PlayerInput`]. They are separate because networking rewinds
+/// [`PlayerInput`] to replay old ticks, and that must never move the view.
+#[derive(Resource, Debug, Default, Deref, DerefMut)]
+pub struct Controls(pub PlayerInput);
 
 fn set_captured(cursor: &mut CursorOptions, captured: bool) {
     cursor.visible = !captured;
@@ -129,8 +139,25 @@ fn axis(keys: &ButtonInput<KeyCode>, negative: KeyCode, positive: KeyCode) -> f3
     f32::from(keys.pressed(positive)) - f32::from(keys.pressed(negative))
 }
 
+/// Level, and facing the middle of things.
+fn look_at_the_arena(
+    new: Query<&Transform, Added<LocalPlayer>>,
+    field: AsteroidField,
+    mut controls: ResMut<Controls>,
+) {
+    for body in &new {
+        let Some(here) = field.attraction(body.translation) else {
+            continue;
+        };
+        let on_medium = here.radius == ASTEROIDS[1].radius;
+        let target = ASTEROIDS[if on_medium { 0 } else { 1 }].position;
+        let ahead = (target - body.translation).reject_from(here.up);
+        controls.look = Transform::default().looking_to(ahead, here.up).rotation;
+    }
+}
+
 fn read_keys(
-    mut input: Single<&mut PlayerInput, With<LocalPlayer>>,
+    mut input: ResMut<Controls>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -165,7 +192,8 @@ fn read_keys(
 }
 
 fn look_around(
-    player: Single<(&mut PlayerInput, &Transform), With<LocalPlayer>>,
+    body: Single<&Transform, With<LocalPlayer>>,
+    mut input: ResMut<Controls>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     field: AsteroidField,
     keys: Res<ButtonInput<KeyCode>>,
@@ -174,7 +202,6 @@ fn look_around(
     time: Res<Time>,
     mut last_up: Local<Option<(Entity, Vec3)>>,
 ) {
-    let (mut input, body) = player.into_inner();
     let captured = is_captured(&cursor);
     let turn = if captured {
         -mouse_motion.delta * settings.mouse_sensitivity
@@ -220,8 +247,7 @@ mod tests {
             mouse.release(MouseButton::Left);
         }
         app.update();
-        let world = app.world_mut();
-        world.query::<&PlayerInput>().single(world).unwrap().fire
+        app.world().resource::<Controls>().fire
     }
 
     #[test]
@@ -229,12 +255,12 @@ mod tests {
         // A slow click, and one that fits within a single frame.
         for quick in [false, true] {
             let mut app = App::new();
-            app.init_resource::<ButtonInput<KeyCode>>()
+            app.init_resource::<Controls>()
+                .init_resource::<ButtonInput<KeyCode>>()
                 .init_resource::<ButtonInput<MouseButton>>()
                 .add_systems(Update, (capture_mouse, read_keys).chain());
             app.world_mut()
                 .spawn((PrimaryWindow, CursorOptions::default()));
-            app.world_mut().spawn((LocalPlayer, PlayerInput::default()));
 
             assert!(!frame(&mut app, true, quick));
             assert!(!frame(&mut app, false, !quick));

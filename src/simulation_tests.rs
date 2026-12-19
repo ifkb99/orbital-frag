@@ -6,31 +6,25 @@ use avian3d::prelude::*;
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
-    TICK_RATE,
+    CurrentTick, TICK_RATE,
     arena::{ASTEROIDS, Attraction},
     combat::{Dead, FULL_HEALTH, Health},
     input::PlayerInput,
     movement,
     player::{self, Grounded, LocalPlayer, RADIUS},
     tuning::Tuning,
-    weapons::{Rocket, Weapon},
+    weapons::{Rockets, Weapon},
 };
 
 /// The simulation without a window, where every update is exactly one tick.
 pub fn windowless(extra: impl Plugin) -> App {
     let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        TransformPlugin,
-        AssetPlugin::default(),
-        bevy::mesh::MeshPlugin,
-        bevy::world_serialization::WorldSerializationPlugin,
-        crate::simulation,
-        extra,
-    ))
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-        1.0 / TICK_RATE,
-    )));
+    app.add_plugins((crate::windowless, crate::simulation, extra))
+        // Networking does this in the real game.
+        .add_systems(FixedFirst, |mut tick: ResMut<CurrentTick>| tick.0 += 1)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / TICK_RATE,
+        )));
     app.finish();
     app.cleanup();
     app.update();
@@ -45,10 +39,11 @@ struct Game {
 impl Game {
     fn new(position: Vec3, velocity: Vec3) -> Self {
         let mut app = windowless(|_: &mut App| {});
-        let mut players = app
+        let player = app
             .world_mut()
-            .query_filtered::<Entity, With<LocalPlayer>>();
-        let player = players.single(app.world()).unwrap();
+            .spawn((LocalPlayer, player::body(player::spawn_point(0))))
+            .id();
+        app.update();
         let mut game = Self { app, player };
         // Physics needs a tick to forget that the player was touching the ground at the
         // spawn point. Only then does the given velocity count.
@@ -299,7 +294,8 @@ impl Game {
 
     fn rockets(&mut self) -> usize {
         let world = self.app.world_mut();
-        world.query::<&Rocket>().iter(world).count()
+        let mut shooters = world.query::<&Rockets>();
+        shooters.iter(world).map(|rockets| rockets.0.len()).sum()
     }
 
     fn tune(&mut self, change: impl FnOnce(&mut Tuning)) {

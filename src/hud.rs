@@ -10,7 +10,8 @@ use bevy::{
 use crate::{
     arena::AsteroidField,
     combat::{Dead, Health, Hurt},
-    input::{PlayerInput, is_captured},
+    input::{Controls, is_captured},
+    net::{ConnectionStatus, Session},
     player::{Grounded, LocalPlayer, RADIUS},
     weapons::Weapon,
 };
@@ -20,7 +21,14 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, spawn_hud)
         .add_systems(
             Update,
-            (update_help, update_status, react_to_hurt, fade_reactions).chain(),
+            (
+                update_help,
+                update_connection,
+                update_status,
+                react_to_hurt,
+                fade_reactions,
+            )
+                .chain(),
         );
 }
 
@@ -29,6 +37,9 @@ struct HelpText;
 
 #[derive(Component)]
 struct StatusText;
+
+#[derive(Component)]
+struct ConnectionText;
 
 /// Grows and changes colour for a moment when you hit someone.
 #[derive(Component, Default)]
@@ -90,15 +101,24 @@ fn spawn_hud(mut commands: Commands) {
             BackgroundColor::default(),
         )],
     ));
+    let centered = |top| Node {
+        position_type: PositionType::Absolute,
+        width: percent(100),
+        top: percent(top),
+        justify_content: JustifyContent::Center,
+        ..default()
+    };
     commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            width: percent(100),
-            top: percent(30),
-            justify_content: JustifyContent::Center,
-            ..default()
-        },
+        centered(30),
         children![(Announcement::default(), Text::default())],
+    ));
+    commands.spawn((
+        centered(18),
+        children![(
+            ConnectionText,
+            Text::default(),
+            TextLayout::justify(Justify::Center),
+        )],
     ));
 }
 
@@ -125,22 +145,26 @@ fn update_help(
     text.set_if_neq(Text(format!("{fps:.0} fps\n{help}")));
 }
 
+fn update_connection(
+    mut text: Single<&mut Text, With<ConnectionText>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    session: Res<Session>,
+    status: Res<ConnectionStatus>,
+) {
+    // For the host it says how to join, which would only be in the way of playing.
+    let hide = session.mode.decides() && is_captured(&cursor);
+    let status = if hide { "" } else { &status.0 };
+    text.set_if_neq(Text::new(status));
+}
+
 fn update_status(
     mut text: Single<&mut Text, With<StatusText>>,
-    player: Single<
-        (
-            &Transform,
-            &LinearVelocity,
-            &PlayerInput,
-            &Grounded,
-            &Health,
-        ),
-        With<LocalPlayer>,
-    >,
+    player: Single<(&Transform, &LinearVelocity, &Grounded, &Health), With<LocalPlayer>>,
+    input: Res<Controls>,
     field: AsteroidField,
     names: Query<&Name>,
 ) {
-    let (body, velocity, input, grounded, health) = *player;
+    let (body, velocity, grounded, health) = *player;
     let weapon = match input.weapon {
         Weapon::RocketLauncher => "Rocket launcher",
         Weapon::Shotgun => "Shotgun",

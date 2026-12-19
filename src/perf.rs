@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use bevy::{platform::time::Instant, prelude::*};
+use bevy::{ecs::entity::Entities, platform::time::Instant, prelude::*};
 
 const REPORT_EVERY: Duration = Duration::from_secs(5);
 /// A 60 Hz screen has to show the same picture twice if a frame takes longer than this.
@@ -35,7 +35,7 @@ fn frame_started(mut frames: ResMut<FrameTimes>, time: Res<Time<Real>>) {
     }
 }
 
-pub fn frame_ended(mut frames: ResMut<FrameTimes>) {
+pub fn frame_ended(mut frames: ResMut<FrameTimes>, entities: &Entities) {
     if let Some(started) = frames.started {
         frames.game.push(started.elapsed().as_secs_f32() * 1000.0);
     }
@@ -48,8 +48,10 @@ pub fn frame_ended(mut frames: ResMut<FrameTimes>) {
     let slow = frames.total.iter().filter(|&&ms| ms > SLOW_MS).count();
     let report = format!(
         "{:.0} fps, {slow} of {count} frames over {SLOW_MS} ms. \
-         Frame ms: {total}. Game code ms: {game}",
+         Frame ms: {total}. Game code ms: {game}. {} entities",
         count as f32 / frames.since_report.as_secs_f32(),
+        // Keeps growing if something is never cleaned up.
+        entities.count_spawned(),
     );
     if slow as f32 > count as f32 * STUTTER {
         warn!("Stutter: {report}");

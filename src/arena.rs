@@ -53,6 +53,7 @@ fn spawn_asteroids(mut commands: Commands) {
             Collider::sphere(spec.radius),
             Friction::ZERO,
             Restitution::ZERO,
+            Position(spec.position),
             Transform::from_translation(spec.position),
         ));
     }
