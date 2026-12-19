@@ -1,5 +1,7 @@
 # Orbital Frag server settings
 
+# ---- Movement ----
+
 # How hard the boots pull at ground level, in m/s2.
 gravity = 25.0
 
@@ -38,5 +40,51 @@ air_speed = 0.9
 # How sharply you can steer in the air. Fades along with the pull.
 air_acceleration = 10.0
 
-# Drift further than this from the middle of the arena, in m, and you respawn.
+# ---- Rocket launcher ----
+
+# How fast rockets fly, in m/s.
+rocket_speed = 50.0
+
+# Seconds between rockets.
+rocket_delay = 0.8
+
+# Damage from a direct hit. Players have 100 health. Fades to nothing at the
+# edge of the blast.
+rocket_damage = 90.0
+
+# How much of that you take from your own rockets. 0.3 is 30%.
+rocket_self_damage = 0.3
+
+# How far the blast reaches, in m.
+rocket_blast_radius = 5.0
+
+# Speed a direct hit gives, in m/s. This is also your rocket jump.
+rocket_knockback = 18.0
+
+# Speed that firing pushes you back by, in m/s.
+rocket_recoil = 3.0
+
+# ---- Shotgun ----
+
+# Seconds between shots.
+shotgun_delay = 0.9
+
+# Damage from each of the 12 pellets.
+shotgun_damage = 8.0
+
+# Angle from the crosshair to the edge of the pattern, in degrees.
+shotgun_spread = 6.0
+
+# Speed each pellet gives whoever it hits, in m/s.
+shotgun_knockback = 0.8
+
+# Speed that firing pushes you back by, in m/s.
+shotgun_recoil = 9.0
+
+# ---- Match ----
+
+# Seconds between dying and coming back.
+respawn_delay = 1.5
+
+# Drift further than this from the middle of the arena, in m, and you die.
 arena_radius = 300.0

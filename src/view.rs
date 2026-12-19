@@ -18,6 +18,8 @@ fn spawn_camera(mut commands: Commands, settings: Res<LocalSettings>) {
     commands.spawn((
         Name::new("Camera"),
         Camera3d::default(),
+        // The gun hangs off the camera.
+        Visibility::default(),
         Projection::from(PerspectiveProjection {
             fov: settings.vertical_fov_degrees.to_radians(),
             far: 2000.0,
@@ -26,7 +28,7 @@ fn spawn_camera(mut commands: Commands, settings: Res<LocalSettings>) {
     ));
 }
 
-fn follow_player(
+pub fn follow_player(
     mut camera: Single<&mut Transform, With<Camera3d>>,
     player: Single<(&Transform, &PlayerInput), (With<LocalPlayer>, Without<Camera3d>)>,
 ) {

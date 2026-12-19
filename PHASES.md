@@ -46,14 +46,14 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 
 **To run it:** `cargo run --features dev` on the desktop. For the browser, `web/build.sh`, then `python3 -m http.server --directory web 8000` and open http://localhost:8000.
 
-## Phase 1: Movement (single player) (built, needs your playtest)
+## Phase 1: Movement (single player) (built)
 
 The core of the game, so it gets the most iteration.
 
 - First-person camera that turns smoothly as your up direction changes
 - Mag boots on/off, pulling you towards the nearest asteroid surface
 - Pull that is full strength at ground level and fades with height (see "Gravity" below)
-- **Still to do:** try out look-directed pull once the basic version feels good (see "Look-directed pull" below)
+- **Put off until after Phase 2:** look-directed pull (see "Look-directed pull" below)
 - Ground movement, jumping, air strafing and bunny hopping
 - Momentum fully kept when the boots are off
 - On-screen speed, boots state and distance to the nearest asteroid
@@ -99,12 +99,33 @@ Things to get right:
 
 **Done when:** you play it and crossing between asteroids is fun with no weapons and no enemies. **We stop here until that's true.**
 
-## Phase 2: Weapons (single player)
+## Phase 2: Weapons (single player) (built, needs your playtest)
 
 - Rocket launcher: projectile, splash damage, knockback falling off with distance, rocket jumping
 - Shotgun: instant-hit spread, strong recoil that works as propulsion in space
 - Health, death, respawn, and dummies to shoot at
 - Basic feedback: crosshair, hit marker, muzzle flash, explosion
+- Sliders for every weapon number, next to the movement ones
+- Leaving the arena counts as dying
+
+How it works, where that wasn't obvious:
+
+- Both weapons share one cooldown, so switching never shoots faster.
+- Rockets fly exactly where you aim and ignore your own speed, as in Quake.
+- The shotgun's pattern is the same every shot, so it rewards aim and never luck.
+- Recoil is the same with the boots on or off. On the ground, friction eats most of it.
+- Health doesn't come back until you respawn (see open decision 6).
+
+Starting numbers, measured by the automated tests' simulation at the default settings:
+
+| | Rocket launcher | Shotgun |
+|---|---|---|
+| Kills a standing target 3 m away in | 1.0 s | 0.9 s |
+| Damage in one shot | 90 direct, fading to 0 at 5 m | 96 up to 5 m away, 40 at 12 m, 16 at 20 m |
+| 5 s of firing in open space | 21 m/s | 54 m/s |
+| Jumping off the ground with it | 19 m up, costs 25 health | 6 m up, free |
+
+**Watch for:** the ground curves away quickly. Two players standing on the big asteroid lose sight of each other at around 17 m, and on the smallest at around 12 m, and one hit can knock someone over the horizon. So long shots mostly happen across open space, or from above.
 
 **Done when:** you play it, and both weapons are useful for moving as well as for killing, with neither always the better pick.
 
@@ -116,7 +137,8 @@ Things to get right:
 4. Rockets, shotgun hits, damage and respawns decided by the host
 5. A server that runs without a window, from the same code as hosting. Phase 6 needs it.
    It reads its match settings from `server.toml` and sends them to players.
-6. Test with artificial lag and packet loss, then on two real machines
+6. Check hits on fast-moving players: shots are tested against positions from the end of the last tick
+7. Test with artificial lag and packet loss, then on two real machines
 
 **Done when:** two machines on your LAN can fight for 10 minutes with no visible rubber-banding, wrong hits or disconnects.
 
@@ -182,8 +204,9 @@ Each has a default, so none of them blocks Phase 0.
 
 | # | Decision | Default | Needed by |
 |---|---|---|---|
-| 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | Phase 1 |
+| 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | After Phase 2 |
 | 2 | Is ammo limited? | Unlimited, limited by fire rate, so recoil is always available as a way to move | Phase 2 |
 | 3 | Does your own rocket hurt you? | Yes, at reduced damage, like Quake | Phase 2 |
 | 4 | How many lives, and who wins at 10 minutes? | 5 lives. Last one standing wins; on time, most lives left, then most kills. | Phase 4 |
 | 5 | How many players? | Design for 2 to 8 | Phase 3 |
+| 6 | Does health come back during a life? | No, for now. There are no pickups in the MVP, so every rocket jump costs you for good. Options: slow recovery, health for kills, or cheaper rocket jumps. | Phase 4 |

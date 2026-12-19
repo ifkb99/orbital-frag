@@ -8,15 +8,11 @@ use bevy::prelude::*;
 
 use crate::{
     arena::{AsteroidField, Attraction},
+    combat::Dead,
     input::PlayerInput,
     player::{self, Grounded, Player},
     tuning::Tuning,
 };
-
-pub fn plugin(app: &mut App) {
-    // The physics step follows in FixedPostUpdate.
-    app.add_systems(FixedUpdate, move_players);
-}
 
 /// Feet closer than this to the surface, in m, count as standing on it.
 const GROUND_REACH: f32 = 0.1;
@@ -25,7 +21,7 @@ const LEAVING_SPEED: f32 = 2.0;
 /// How fast the body turns upright when the boots catch something, in radians/s.
 const UPRIGHT_SPEED: f32 = 8.0;
 
-fn move_players(
+pub fn move_players(
     mut players: Query<
         (
             &PlayerInput,
@@ -34,7 +30,7 @@ fn move_players(
             &mut LinearVelocity,
             &mut Grounded,
         ),
-        With<Player>,
+        (With<Player>, Without<Dead>),
     >,
     field: AsteroidField,
     tuning: Res<Tuning>,

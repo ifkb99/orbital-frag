@@ -13,6 +13,7 @@ use crate::{
     look,
     player::{LocalPlayer, RADIUS},
     tuning::LocalSettings,
+    weapons::Weapon,
 };
 
 /// The local player's devices. The simulation doesn't need this plugin.
@@ -46,6 +47,9 @@ pub struct PlayerInput {
     pub jump: bool,
     /// Whether the mag boots are on.
     pub boots: bool,
+    /// Held down: shoots as often as the weapon allows.
+    pub fire: bool,
+    pub weapon: Weapon,
 }
 
 impl Default for PlayerInput {
@@ -55,6 +59,8 @@ impl Default for PlayerInput {
             movement: Vec2::ZERO,
             jump: false,
             boots: true,
+            fire: false,
+            weapon: Weapon::default(),
         }
     }
 }
@@ -128,17 +134,30 @@ fn read_keys(
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    mut may_fire: Local<bool>,
 ) {
     if !is_captured(&cursor) {
         input.movement = Vec2::ZERO;
         input.jump = false;
+        input.fire = false;
+        *may_fire = false;
         return;
+    }
+    // At a low frame rate, a quick click or tap can start and end within one frame.
+    let clicked = mouse.pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Left);
+    // The click that starts the game shouldn't also shoot, so wait for it to end.
+    *may_fire |= !clicked;
+    input.fire = *may_fire && clicked;
+    if keys.just_pressed(KeyCode::Digit1) {
+        input.weapon = Weapon::RocketLauncher;
+    }
+    if keys.just_pressed(KeyCode::Digit2) {
+        input.weapon = Weapon::Shotgun;
     }
     input.movement = Vec2::new(
         axis(&keys, KeyCode::KeyA, KeyCode::KeyD),
         axis(&keys, KeyCode::KeyS, KeyCode::KeyW),
     );
-    // At a low frame rate, a quick tap can start and end within one frame.
     input.jump = keys.pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Space);
     if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyF) {
         input.boots = !input.boots;
@@ -184,4 +203,44 @@ fn look_around(
     *last_up = Some((attraction.asteroid, up));
     input.look = look::turn_upright(input.look, up, turn);
     input.look = look::leveled(input.look, up, time.delta_secs());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One frame of the mouse button going down and up, then whether that fires.
+    fn frame(app: &mut App, down: bool, up: bool) -> bool {
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.clear();
+        if down {
+            mouse.press(MouseButton::Left);
+        }
+        if up {
+            mouse.release(MouseButton::Left);
+        }
+        app.update();
+        let world = app.world_mut();
+        world.query::<&PlayerInput>().single(world).unwrap().fire
+    }
+
+    #[test]
+    fn the_click_that_starts_the_game_does_not_shoot() {
+        // A slow click, and one that fits within a single frame.
+        for quick in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<ButtonInput<MouseButton>>()
+                .add_systems(Update, (capture_mouse, read_keys).chain());
+            app.world_mut()
+                .spawn((PrimaryWindow, CursorOptions::default()));
+            app.world_mut().spawn((LocalPlayer, PlayerInput::default()));
+
+            assert!(!frame(&mut app, true, quick));
+            assert!(!frame(&mut app, false, !quick));
+            assert!(!frame(&mut app, false, false));
+            // The next one does.
+            assert!(frame(&mut app, true, quick));
+        }
+    }
 }

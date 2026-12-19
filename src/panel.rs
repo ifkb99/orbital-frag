@@ -32,13 +32,22 @@ fn show(
         .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
         .resizable(false)
         .show(contexts.ctx_mut()?, |ui| {
-            for setting in edited.settings() {
-                ui.add(
-                    Slider::new(setting.value, setting.range)
-                        .text(setting.name)
-                        .clamping(SliderClamping::Never),
-                )
-                .on_hover_text(setting.help);
+            let mut settings = edited.settings().into_iter().peekable();
+            while let Some(section) = settings.peek().map(|setting| setting.section) {
+                egui::CollapsingHeader::new(section)
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        while let Some(setting) = settings.next_if(|next| next.section == section) {
+                            ui.add(
+                                Slider::new(setting.value, setting.range)
+                                    .text(setting.name)
+                                    .clamping(SliderClamping::Never),
+                            )
+                            .on_hover_text(setting.help);
+                        }
+                    });
+                // A folded section doesn't go through its settings. Skip past them.
+                while settings.next_if(|next| next.section == section).is_some() {}
             }
             ui.horizontal(|ui| {
                 if ui.button("Defaults").clicked() {

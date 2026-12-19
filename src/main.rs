@@ -1,6 +1,9 @@
 mod arena;
+mod combat;
 #[cfg(not(target_family = "wasm"))]
 mod config;
+mod dummies;
+mod effects;
 mod hud;
 mod input;
 mod logging;
@@ -16,6 +19,7 @@ mod scenery;
 mod simulation_tests;
 mod tuning;
 mod view;
+mod weapons;
 
 use avian3d::prelude::*;
 use bevy::{prelude::*, window::PresentMode};
@@ -46,6 +50,8 @@ fn main() {
             input::plugin,
             view::plugin,
             scenery::plugin,
+            effects::plugin,
+            dummies::plugin,
             hud::plugin,
             panel::plugin,
         ))
@@ -65,6 +71,21 @@ fn simulation(app: &mut App) {
             tuning::plugin,
             arena::plugin,
             player::plugin,
-            movement::plugin,
-        ));
+            combat::plugin,
+            weapons::plugin,
+        ))
+        // In a fixed order, so that the same inputs always give the same result. The
+        // physics step follows in FixedPostUpdate.
+        .add_systems(
+            FixedUpdate,
+            (
+                movement::move_players,
+                weapons::fire,
+                weapons::fly_rockets,
+                combat::kill_lost_players,
+                combat::apply_hits,
+                combat::respawn,
+            )
+                .chain(),
+        );
 }

@@ -35,7 +35,12 @@ pub fn save(tuning: &Tuning) -> io::Result<()> {
 
 fn write(tuning: &Tuning) -> String {
     let mut text = String::from("# Orbital Frag server settings\n");
+    let mut section = "";
     for setting in tuning.clone().settings() {
+        if setting.section != section {
+            section = setting.section;
+            text.push_str(&format!("\n# ---- {section} ----\n"));
+        }
         text.push('\n');
         for line in setting.help.lines() {
             text.push_str(&format!("# {line}\n"));
@@ -89,6 +94,12 @@ mod tests {
         let mut loaded = Tuning::default();
         let problems = read(&mut loaded, &write(&saved));
         assert_eq!((loaded, problems), (saved, vec![]));
+    }
+
+    #[test]
+    fn the_projects_own_settings_file_has_no_mistakes() {
+        let problems = read(&mut Tuning::default(), include_str!("../server.toml"));
+        assert_eq!(problems, Vec::<String>::new());
     }
 
     #[test]

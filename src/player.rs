@@ -4,14 +4,14 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::{
-    arena::{self, ASTEROIDS},
+    arena::ASTEROIDS,
+    combat::{FULL_HEALTH, Health},
     input::PlayerInput,
-    tuning::Tuning,
+    weapons::Gun,
 };
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, spawn_local_player)
-        .add_systems(FixedUpdate, respawn_lost_players);
+    app.add_systems(Startup, spawn_local_player);
 }
 
 /// The body is a ball, so turning upright on a curved surface can never push part of
@@ -27,17 +27,25 @@ pub const RADIUS: f32 = 0.9;
 /// How far the eyes are above the middle of the body, inside the ball.
 pub const EYE_OFFSET: f32 = 0.7;
 
+/// Where this player comes back after dying.
+#[derive(Component, Debug)]
+pub struct SpawnPoint(pub Vec3);
+
 /// On top of the big asteroid.
 fn spawn_point() -> Vec3 {
     ASTEROIDS[0].position + Vec3::Y * (ASTEROIDS[0].radius + RADIUS)
 }
 
-/// Everything the simulation needs, with nothing that needs a window.
+/// Everything the simulation needs, with nothing that needs a window. Without anyone
+/// changing its [`PlayerInput`], it just stands there with its boots on.
 pub fn body(position: Vec3) -> impl Bundle {
     (
         Player,
         PlayerInput::default(),
         Grounded::default(),
+        Health(FULL_HEALTH),
+        Gun::default(),
+        SpawnPoint(position),
         Transform::from_translation(position),
         RigidBody::Dynamic,
         Collider::sphere(RADIUS),
@@ -63,17 +71,4 @@ fn spawn_local_player(mut commands: Commands) {
             look: Transform::default().looking_to(toward, Vec3::Y).rotation,
             ..default()
         });
-}
-
-fn respawn_lost_players(
-    mut players: Query<(&mut Position, &mut LinearVelocity), With<Player>>,
-    tuning: Res<Tuning>,
-) {
-    for (mut position, mut velocity) in &mut players {
-        if position.distance(arena::CENTER) > tuning.arena_radius {
-            info!("A player drifted out of the arena and respawned");
-            position.0 = spawn_point();
-            velocity.0 = Vec3::ZERO;
-        }
-    }
 }
