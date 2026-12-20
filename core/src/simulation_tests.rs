@@ -1,95 +1,124 @@
 //! Plays the game without a window and checks that it moves the way it should.
 
-use std::time::Duration;
-
 use avian3d::prelude::*;
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
-    arena::{ASTEROIDS, Attraction},
+    arena::Attraction,
     combat::{Dead, FULL_HEALTH, Health, Referee},
     controls::PlayerInput,
+    grapple::Grapple,
+    map::{FOR_TESTS, Map},
     movement,
+    pak::Pak,
     player::{self, Grounded, LocalPlayer, RADIUS},
-    simulation::{CurrentTick, TICK_RATE},
+    simulation::{CurrentTick, STEPS, TickRate},
     tuning::Tuning,
-    weapons::{Rockets, Weapon},
+    weapons::{Gun, InFlight, Weapon},
 };
+
+pub fn test_map() -> Map {
+    Map::read(FOR_TESTS).unwrap()
+}
+
+/// What most tests run at.
+pub const TICK_RATE: f64 = STEPS as f64;
 
 /// The simulation without a window, where every update is exactly one tick.
 pub fn windowless() -> App {
+    windowless_at(TickRate::default())
+}
+
+fn windowless_at(rate: TickRate) -> App {
     let mut app = App::new();
     app.add_plugins((crate::windowless::plugin, crate::simulation::plugin))
         .init_resource::<Referee>()
+        .insert_resource(test_map())
         // Networking does this in the real game.
         .add_systems(FixedFirst, |mut tick: ResMut<CurrentTick>| tick.0 += 1)
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1.0 / TICK_RATE,
-        )));
+        .insert_resource(CurrentTick(0, rate))
+        .insert_resource(Time::<Fixed>::from_duration(rate.tick_length()))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(rate.tick_length()));
     app.finish();
     app.cleanup();
     app.update();
     app
 }
 
-struct Game {
-    app: App,
+pub struct Game {
+    pub app: App,
     player: Entity,
 }
 
 impl Game {
     fn new(position: Vec3, velocity: Vec3) -> Self {
-        let mut app = windowless();
+        Self::on_map(test_map(), position, velocity)
+    }
+
+    pub fn on_map(map: Map, position: Vec3, velocity: Vec3) -> Self {
+        Self::at(TickRate::default(), map, position, velocity)
+    }
+
+    fn at(rate: TickRate, map: Map, position: Vec3, velocity: Vec3) -> Self {
+        let mut app = windowless_at(rate);
+        app.insert_resource(map);
+        // Most tests switch weapons just to get the one they're about.
+        app.world_mut().resource_mut::<Tuning>().weapon_switch = 0.0;
         let player = app
             .world_mut()
-            .spawn((LocalPlayer, player::body(player::spawn_point(0))))
+            .spawn((LocalPlayer, player::body(test_map().start(0))))
             .id();
         app.update();
         let mut game = Self { app, player };
         // Physics needs a tick to forget that the player was touching the ground at the
         // spawn point. Only then does the given velocity count.
         for velocity in [Vec3::ZERO, velocity] {
-            game.run(1.0 / TICK_RATE);
+            game.app.update();
             game.set(Position(position));
             game.set(LinearVelocity(velocity));
         }
         game
     }
 
-    fn set(&mut self, component: impl Component) {
+    pub fn set(&mut self, component: impl Component) {
         self.app
             .world_mut()
             .entity_mut(self.player)
             .insert(component);
     }
 
-    fn get<C: Component + Clone>(&self) -> C {
+    pub fn get<C: Component + Clone>(&self) -> C {
         self.app.world().get::<C>(self.player).unwrap().clone()
     }
 
-    fn input(&mut self, change: impl FnOnce(&mut PlayerInput)) {
+    pub fn input(&mut self, change: impl FnOnce(&mut PlayerInput)) {
         let mut input = self.get::<PlayerInput>();
         change(&mut input);
         self.set(input);
     }
 
-    fn run(&mut self, seconds: f64) {
-        for _ in 0..(seconds * TICK_RATE) as usize {
+    pub fn run(&mut self, seconds: f64) {
+        let rate = self.app.world().resource::<CurrentTick>().1;
+        for _ in 0..(seconds * rate.per_second()) as usize {
             self.app.update();
         }
     }
 
-    fn position(&self) -> Vec3 {
+    pub fn position(&self) -> Vec3 {
         self.get::<Position>().0
     }
 
-    fn velocity(&self) -> Vec3 {
+    pub fn eye(&self) -> Vec3 {
+        self.position() + self.get::<Rotation>().0 * Vec3::Y * player::EYE_OFFSET
+    }
+
+    pub fn velocity(&self) -> Vec3 {
         self.get::<LinearVelocity>().0
     }
 
     /// Distance from the player's feet to an asteroid's surface.
     fn height(&self, asteroid: usize) -> f32 {
-        let spec = &ASTEROIDS[asteroid];
+        let spec = &test_map().asteroids[asteroid];
         self.position().distance(spec.position) - spec.radius - RADIUS
     }
 
@@ -170,6 +199,113 @@ fn jumping_lands_again() {
     assert!(game.get::<Grounded>().0);
 }
 
+/// What the same player gets out of the game at some tick rate, doing the same things at
+/// the same times.
+fn played_at(rate: f32) -> Vec<(String, f32)> {
+    let rate = TickRate::closest_to(rate);
+    let per_second = rate.per_second();
+    let game = |position, velocity| Game::at(rate, test_map(), position, velocity);
+    let standing = || {
+        let mut game = game(Vec3::new(0.0, -30.0 - RADIUS, 0.0), Vec3::ZERO);
+        game.run(0.5);
+        game
+    };
+    let floating = || {
+        let mut game = game(Vec3::new(0.0, -100.0, 0.0), Vec3::ZERO);
+        game.input(|input| input.boots = false);
+        game.aim(Vec3::NEG_Y);
+        game
+    };
+    let mut results = Vec::new();
+    let mut note = |what: &str, result: f32| results.push((what.to_owned(), result));
+
+    let mut runner = standing();
+    runner.input(|input| input.movement = Vec2::Y);
+    runner.run(0.25);
+    note(
+        "speed after a quarter of a second, m/s",
+        runner.velocity().length(),
+    );
+    runner.run(0.75);
+    note("running, m/s", runner.velocity().length());
+    let from = runner.position();
+    runner.input(|input| input.movement = Vec2::ZERO);
+    runner.run(1.0);
+    note("stopping, m", runner.position().distance(from));
+
+    let mut jumper = standing();
+    jumper.input(|input| input.jump = true);
+    let highest = (0..per_second as usize).map(|_| {
+        jumper.app.update();
+        jumper.input(|input| input.jump = false);
+        jumper.height(0)
+    });
+    note("jumping, m", highest.fold(0.0, f32::max));
+
+    for yaw in [0.01, 0.03, 0.05, 0.08] {
+        let mut hopper = standing();
+        hopper.input(|input| input.movement = Vec2::Y);
+        hopper.run(1.0);
+        hopper.input(|input| input.jump = true);
+        for half in 0..8 {
+            let side = if half % 2 == 0 { 1.0 } else { -1.0 };
+            hopper.input(|input| input.movement = Vec2::new(side, 0.0));
+            for _ in 0..per_second as usize / 2 {
+                hopper.face_along_velocity(-side * yaw);
+                hopper.app.update();
+            }
+        }
+        let what = format!("hopping at {yaw} rad, m/s");
+        note(&what, hopper.velocity().length());
+    }
+
+    let mut faller = game(Vec3::new(0.0, -60.0, 0.0), Vec3::X * 12.0);
+    faller.run(1.0);
+    note("falling for a second, m/s", faller.velocity().length());
+
+    let mut pusher = floating();
+    pusher.input(|input| input.pak = true);
+    pusher.run(1.0);
+    note("a burst, m/s", pusher.velocity().length());
+    note(
+        "a burst, m",
+        pusher.position().distance(Vec3::NEG_Y * 100.0),
+    );
+
+    for (weapon, recoil) in [
+        (Weapon::RocketLauncher, Tuning::default().rocket_recoil),
+        (Weapon::Shotgun, Tuning::default().shotgun_recoil),
+        (Weapon::MachineGun, Tuning::default().machine_gun_recoil),
+    ] {
+        let mut shooter = floating();
+        shooter.input(|input| (input.weapon, input.fire) = (weapon, true));
+        let mut shots = Vec::new();
+        for tick in 0..20 * per_second as usize {
+            let before = shooter.velocity();
+            shooter.app.update();
+            if shooter.velocity().distance(before) > recoil / 2.0 {
+                shots.push(tick as f32 / per_second as f32);
+            }
+        }
+        let shots_in = |seconds: f32| shots.iter().filter(|at| **at < seconds).count() as f32;
+        note(&format!("{weapon:?}, shots in 20 s"), shots_in(20.0));
+        note(&format!("{weapon:?}, second shot, s"), shots[1]);
+    }
+    results
+}
+
+#[test]
+fn every_tick_rate_plays_the_same() {
+    let usual = played_at(64.0);
+    let [faster, fastest] = [96.0, 128.0].map(played_at);
+    for (((what, usual), (_, faster)), (_, fastest)) in usual.iter().zip(&faster).zip(&fastest) {
+        println!("{what:45} {usual:7.3} {faster:7.3} {fastest:7.3}");
+        for result in [faster, fastest] {
+            assert!((result / usual - 1.0).abs() < 0.05, "{what}");
+        }
+    }
+}
+
 /// Runs, then hops while strafing and turning into the strafe, like a Quake player.
 fn bunny_hop(seconds: f64) -> Game {
     let mut game = standing();
@@ -237,6 +373,40 @@ fn boots_always_bring_you_back_without_steering() {
     }
 }
 
+/// Flies past the far side of the big asteroid with the boots on until the closest point,
+/// and off from there. Gives the speed at the closest point, the height there, and how far
+/// it turned you, in degrees.
+fn slingshot(aside: f32, speed: f32, orbit_drag: f32) -> (f32, f32, f32) {
+    let mut game = Game::new(Vec3::new(-45.0, -30.0 - aside, 0.0), Vec3::X * speed);
+    game.app.world_mut().resource_mut::<Tuning>().orbit_drag = orbit_drag;
+    for _ in 0..(8.0 * TICK_RATE) as usize {
+        game.run(1.0 / TICK_RATE);
+        if game.velocity().dot(game.position()) >= 0.0 {
+            break;
+        }
+    }
+    let closest = game.velocity();
+    let height = game.height(0);
+    game.input(|input| input.boots = false);
+    game.run(0.5);
+    let turned = game.velocity().angle_between(Vec3::X).to_degrees();
+    assert!((game.velocity().length() - closest.length()).abs() < 0.1);
+    (closest.length(), height, turned)
+}
+
+#[test]
+fn falling_past_an_asteroid_is_a_slingshot() {
+    let drag = Tuning::default().orbit_drag;
+    for (aside, speed) in [(15.0, 20.0), (25.0, 25.0), (30.0, 35.0)] {
+        let (fastest, _, turned) = slingshot(aside, speed, drag);
+        assert!(fastest > speed * 1.2, "{speed} m/s only became {fastest}");
+        assert!(turned > 5.0, "turned {turned} degrees");
+        // All the speed that the pull can give.
+        let (ideal, ..) = slingshot(aside, speed, 0.0);
+        assert!((fastest - ideal).abs() < 0.1, "{fastest} of {ideal} m/s");
+    }
+}
+
 #[test]
 fn drifting_out_of_the_arena_kills_you() {
     let mut game = Game::new(Vec3::NEG_Y * 250.0, Vec3::NEG_Y * 60.0);
@@ -275,7 +445,7 @@ fn pull_fades_with_height_as_the_config_file_says() {
 
 impl Game {
     /// Another player with nobody at the controls.
-    fn add_dummy(&mut self, position: Vec3) -> Entity {
+    pub fn add_dummy(&mut self, position: Vec3) -> Entity {
         let dummy = self.app.world_mut().spawn(player::body(position)).id();
         self.run(2.0 / TICK_RATE);
         dummy
@@ -293,17 +463,22 @@ impl Game {
             .length()
     }
 
-    fn rockets(&mut self) -> usize {
+    /// Rockets, bullets and flying pellets.
+    fn in_flight(&mut self) -> usize {
         let world = self.app.world_mut();
-        let mut shooters = world.query::<&Rockets>();
-        shooters.iter(world).map(|rockets| rockets.0.len()).sum()
+        let mut shooters = world.query::<&InFlight>();
+        shooters
+            .iter(world)
+            .flat_map(|it| &it.0)
+            .map(|volley| volley.flying.count_ones() as usize)
+            .sum()
     }
 
     fn tune(&mut self, change: impl FnOnce(&mut Tuning)) {
         change(&mut self.app.world_mut().resource_mut::<Tuning>());
     }
 
-    fn aim(&mut self, direction: Vec3) {
+    pub fn aim(&mut self, direction: Vec3) {
         let up = direction.any_orthonormal_vector();
         self.input(|input| {
             input.look = Transform::default().looking_to(direction, up).rotation;
@@ -340,6 +515,7 @@ fn recoil_pushes_you_by_exactly_the_set_speed() {
     for (weapon, recoil) in [
         (Weapon::RocketLauncher, Tuning::default().rocket_recoil),
         (Weapon::Shotgun, Tuning::default().shotgun_recoil),
+        (Weapon::MachineGun, Tuning::default().machine_gun_recoil),
     ] {
         let mut game = floating();
         game.aim(Vec3::X);
@@ -368,9 +544,60 @@ fn switching_weapons_does_not_skip_the_wait() {
     game.aim(Vec3::NEG_Y);
     game.shoot(Weapon::Shotgun);
     let speed = game.velocity().length();
+    let pellets = game.in_flight();
     game.shoot(Weapon::RocketLauncher);
-    assert_eq!(game.rockets(), 0);
+    assert_eq!(game.in_flight(), pellets);
     assert_eq!(game.velocity().length(), speed);
+}
+
+#[test]
+fn switching_weapons_takes_a_second() {
+    /// Seconds from now until the weapon in hand shoots.
+    fn wait(game: &mut Game) -> f64 {
+        let speed = game.velocity().length();
+        game.input(|input| input.fire = true);
+        let mut ticks = 0;
+        while game.velocity().length() == speed {
+            game.run(1.0 / TICK_RATE);
+            ticks += 1;
+            assert!(ticks < 500, "it never shoots");
+        }
+        game.input(|input| input.fire = false);
+        f64::from(ticks - 1) / TICK_RATE
+    }
+    let switch = |game: &mut Game, weapon| game.input(|input| input.weapon = weapon);
+    let mut game = floating();
+    game.tune(|tuning| tuning.weapon_switch = 1.0);
+    game.aim(Vec3::NEG_Y);
+    assert_eq!(wait(&mut game), 0.0);
+    // So that only the switching is left to wait for.
+    game.run(2.0);
+    switch(&mut game, Weapon::Shotgun);
+    assert_eq!(wait(&mut game), 1.0);
+    game.run(2.0);
+    // Changing your mind halfway doesn't make it any shorter.
+    switch(&mut game, Weapon::MachineGun);
+    game.run(0.5);
+    switch(&mut game, Weapon::Shotgun);
+    assert_eq!(wait(&mut game), 1.0);
+    game.run(2.0);
+    game.tune(|tuning| tuning.weapon_switch = 0.0);
+    switch(&mut game, Weapon::MachineGun);
+    assert_eq!(wait(&mut game), 0.0);
+}
+
+#[test]
+fn an_empty_weapon_reloads_once_it_is_in_hand() {
+    let mut game = out_of_rockets();
+    game.tune(|tuning| tuning.weapon_switch = 1.0);
+    let switch = |game: &mut Game, weapon| game.input(|input| input.weapon = weapon);
+    switch(&mut game, Weapon::Shotgun);
+    game.run(2.0);
+    switch(&mut game, Weapon::RocketLauncher);
+    game.run(1.9);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 0);
+    game.run(0.2);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
 }
 
 #[test]
@@ -388,6 +615,336 @@ fn rocket_jumping_beats_jumping_and_costs_some_health() {
     assert!((60.0..90.0).contains(&health), "{health} health left");
 }
 
+/// Presses the key for a moment, and waits until the burst is over.
+fn burst(game: &mut Game) {
+    game.input(|input| input.pak = true);
+    game.run(0.1);
+    game.input(|input| input.pak = false);
+    game.run(0.2);
+}
+
+#[test]
+fn a_burst_pushes_where_the_keys_point_by_exactly_the_set_speed() {
+    let look = Quat::from_rotation_y(0.7) * Quat::from_rotation_x(0.4);
+    let keys = [
+        (Vec2::ZERO, Vec3::NEG_Z),
+        (Vec2::Y, Vec3::NEG_Z),
+        (Vec2::NEG_Y, Vec3::Z),
+        (Vec2::X, Vec3::X),
+        (Vec2::new(-1.0, 1.0), Vec3::new(-1.0, 0.0, -1.0).normalize()),
+    ];
+    for (movement, expected) in keys {
+        let mut game = floating();
+        game.input(|input| (input.look, input.movement) = (look, movement));
+        let before = game.velocity();
+        burst(&mut game);
+        let push = game.velocity() - before;
+        let off = push.distance(look * expected * Tuning::default().pak_push);
+        assert!(off < 0.01, "{movement}: {push}");
+    }
+}
+
+#[test]
+fn charges_run_out_and_come_back() {
+    let mut game = floating();
+    // It drifts for minutes, and dying would fill up the charges.
+    game.tune(|tuning| tuning.arena_radius = 100_000.0);
+    let push = Tuning::default().pak_push;
+    let bursts = |game: &mut Game, presses: usize| {
+        let before = game.velocity();
+        for _ in 0..presses {
+            burst(game);
+        }
+        (game.velocity().distance(before) / push).round()
+    };
+    assert_eq!(bursts(&mut game, 4), 2.0);
+    game.run(f64::from(Tuning::default().pak_refill));
+    assert_eq!(bursts(&mut game, 2), 1.0);
+    // Never more than there's room for.
+    game.run(30.0);
+    assert_eq!(bursts(&mut game, 4), 2.0);
+
+    game.run(30.0);
+    let before = game.velocity();
+    game.input(|input| input.pak = true);
+    game.run(3.0);
+    assert_eq!(game.health(game.player), FULL_HEALTH);
+    let gained = game.velocity().distance(before);
+    assert!((gained - push).abs() < 0.01, "holding it gave {gained} m/s");
+    game.input(|input| input.pak = false);
+
+    game.tune(|tuning| tuning.pak_charges = 0.0);
+    game.run(30.0);
+    assert_eq!(bursts(&mut game, 3), 0.0);
+}
+
+#[test]
+fn pressing_again_during_a_burst_gives_two_whole_ones() {
+    let mut game = floating();
+    let before = game.velocity();
+    for pressed in [true, false, true] {
+        game.input(|input| input.pak = pressed);
+        game.run(0.05);
+    }
+    game.run(1.0);
+    let gained = game.velocity().distance(before);
+    let expected = 2.0 * Tuning::default().pak_push;
+    assert!((gained - expected).abs() < 0.01, "{gained} m/s");
+}
+
+#[test]
+fn holding_the_key_through_a_respawn_saves_the_charge() {
+    let mut game = floating();
+    game.input(|input| input.pak = true);
+    game.set(Position(Vec3::X * 400.0));
+    game.run(3.0);
+    let tick = *game.app.world().resource::<CurrentTick>();
+    let charges = game.get::<Pak>().charges(tick, &Tuning::default());
+    assert_eq!((charges, game.get::<Pak>().burst), (2.0, None));
+}
+
+#[test]
+fn a_burst_on_the_ground_goes_along_it() {
+    let mut game = standing();
+    // Away from the middle of the asteroid is down here. Looking at the ground.
+    let up = game.position().normalize();
+    let ahead = Transform::default().looking_to(Vec3::X - up * 0.8, up);
+    game.input(|input| (input.look, input.movement) = (ahead.rotation, Vec2::Y));
+    game.input(|input| input.pak = true);
+    game.run(0.2);
+    let speed = game.velocity().length();
+    let least = Tuning::default().pak_push;
+    assert!(speed > least, "only {speed} m/s");
+    assert!(game.height(0) < 0.3, "{} m up", game.height(0));
+}
+
+/// Each way of moving needs a reason. The jump pak is free, so it must not be the best.
+#[test]
+fn rocket_jumps_go_higher_than_the_jump_pak() {
+    let highest = |start: fn(&mut Game)| {
+        let mut game = standing();
+        game.input(|input| input.look = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::NEG_Y));
+        game.input(|input| input.jump = true);
+        start(&mut game);
+        game.input(|input| (input.jump, input.fire) = (false, false));
+        (0..300)
+            .map(|_| {
+                game.run(1.0 / TICK_RATE);
+                game.height(0)
+            })
+            .fold(0.0, f32::max)
+    };
+    let jump = highest(|game| game.run(0.1));
+    let pak = highest(|game| {
+        game.input(|input| input.pak = true);
+        game.run(0.1);
+    });
+    let both = highest(|game| {
+        for pressed in [true, false, true] {
+            game.input(|input| input.pak = pressed);
+            game.run(0.05);
+        }
+        game.run(0.1);
+    });
+    let rocket = highest(|game| {
+        game.input(|input| {
+            input.look = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::Y);
+            input.fire = true;
+        });
+        game.run(0.1);
+    });
+    println!(
+        "jump {jump:.1} m, with a burst {pak:.1} m, with both bursts {both:.1} m, with a \
+         rocket {rocket:.1} m"
+    );
+    assert!(pak > jump * 2.0 && rocket > both * 1.3);
+}
+
+/// Below the big asteroid with the boots off. It's straight up from there.
+fn below(distance: f32, velocity: Vec3) -> Game {
+    let mut game = Game::new(Vec3::NEG_Y * (30.0 + distance), velocity);
+    game.input(|input| input.boots = false);
+    game.aim(Vec3::Y);
+    game
+}
+
+fn hook(game: &mut Game) -> bool {
+    game.input(|input| input.grapple = true);
+    game.run(0.05);
+    game.get::<Grapple>().hook.is_some()
+}
+
+#[test]
+fn swinging_around_turns_you_without_costing_speed() {
+    for speed in [5.0, 25.0, 50.0] {
+        let mut game = below(20.0, Vec3::X * speed);
+        assert!(hook(&mut game));
+        while game.velocity().x > 0.0 {
+            game.run(1.0 / TICK_RATE);
+            let hook = game.get::<Grapple>().hook.expect("let go too early");
+            let away = game.position().distance(hook.at);
+            // Around 19 m, as the rope starts at the middle of the body.
+            assert!((away - hook.length.unwrap()).abs() < 0.1, "{away} m");
+        }
+        let now = game.velocity().length();
+        println!("{now:.2} of {speed} m/s left after a quarter turn");
+        assert!((now - speed).abs() < 0.01 * speed);
+        // Letting go changes nothing.
+        let before = game.velocity();
+        game.input(|input| input.grapple = false);
+        game.run(0.1);
+        assert!(game.velocity().distance(before) < 0.01);
+    }
+}
+
+/// Flying towards something and past it.
+#[test]
+fn the_rope_gets_its_length_at_the_closest_point() {
+    let mut game = Game::new(Vec3::new(-18.0, -42.0, 0.0), Vec3::X * 25.0);
+    game.input(|input| input.boots = false);
+    game.aim(Vec3::NEG_Y * 30.0 - game.position());
+    assert!(hook(&mut game));
+    game.run(0.3);
+    assert_eq!(game.get::<Grapple>().hook.unwrap().length, None);
+    assert!(game.velocity().distance(Vec3::X * 25.0) < 0.01);
+    game.run(0.6);
+    let length = |game: &Game| game.get::<Grapple>().hook.unwrap().length.unwrap();
+    let first = length(&game);
+    assert!((11.0..13.0).contains(&first), "{first} m");
+    assert!((game.velocity().length() - 25.0).abs() < 0.2);
+
+    // Getting closer makes it loose, but not shorter.
+    let towards = (game.get::<Grapple>().hook.unwrap().at - game.position()).normalize();
+    game.set(LinearVelocity(towards * 10.0));
+    game.run(0.3);
+    game.set(LinearVelocity(-towards * 10.0));
+    game.run(0.1);
+    assert!(game.velocity().distance(-towards * 10.0) < 0.01);
+    assert_eq!(length(&game), first);
+}
+
+/// Passing below the big asteroid, 8 m from it.
+#[test]
+fn hooking_on_to_the_far_edge_takes_you_further_around() {
+    let turned = |speed: f32, edge: f32| {
+        let mut game = below(8.0, Vec3::X * speed);
+        // From straight up to the edge, as seen from there.
+        let widest = (30.0_f32 / 38.0).asin();
+        let angle = edge * widest;
+        game.aim(Vec3::new(angle.sin(), angle.cos(), 0.0));
+        let mut before = game.velocity();
+        assert!(hook(&mut game));
+        let mut angle = 0.0;
+        while game.get::<Grapple>().hook.is_some() && game.height(0) > 0.1 {
+            game.run(1.0 / TICK_RATE);
+            angle += before.angle_between(game.velocity()).to_degrees();
+            before = game.velocity();
+        }
+        let height = game.height(0);
+        println!(
+            "{speed} m/s, {edge} of the way to the edge: {angle:.0} degrees, {height:.1} m up"
+        );
+        angle
+    };
+    for speed in [25.0, 50.0] {
+        let (middle, edge) = (turned(speed, 0.0), turned(speed, 0.95));
+        assert!(middle > 85.0 && edge > middle + 20.0);
+    }
+}
+
+#[test]
+fn hooking_on_to_something_behind_you_stops_you() {
+    let mut game = below(15.0, Vec3::NEG_Y * 30.0);
+    assert!(hook(&mut game));
+    game.run(3.0);
+    assert!(game.velocity().length() < 0.5, "{}", game.velocity());
+    assert!(game.height(0) < 20.0);
+}
+
+#[test]
+fn the_grapple_has_its_limits() {
+    let range = Tuning::default().grapple_range;
+    // Too far, until you get close enough. The key can stay down for that.
+    let mut game = below(range + 5.0, Vec3::Y * 10.0);
+    assert!(!hook(&mut game));
+    game.run(1.0);
+    assert!(game.get::<Grapple>().hook.is_some());
+
+    // After letting go, it takes a while.
+    game.input(|input| input.grapple = false);
+    game.run(0.1);
+    assert!(!hook(&mut game));
+    game.run(f64::from(Tuning::default().grapple_delay));
+    assert!(game.get::<Grapple>().hook.is_some());
+
+    // Nothing to hold on to.
+    let mut game = below(15.0, Vec3::ZERO);
+    game.aim(Vec3::X);
+    assert!(!hook(&mut game));
+
+    let mut game = below(15.0, Vec3::ZERO);
+    game.tune(|tuning| tuning.grapple_range = 0.0);
+    assert!(!hook(&mut game));
+}
+
+#[test]
+fn the_rope_goes_through_players_but_not_through_asteroids() {
+    let mut game = below(15.0, Vec3::ZERO);
+    game.add_dummy(Vec3::NEG_Y * 38.0);
+    assert!(hook(&mut game));
+    let hooked = game.get::<Grapple>().hook.unwrap().at;
+    assert!(hooked.distance(Vec3::NEG_Y * 30.0) < 0.5, "{hooked}");
+
+    // Behind the next one.
+    let next = &test_map().asteroids[1];
+    let behind = next.position + (next.position - hooked).normalize() * (next.radius + 5.0);
+    game.set(Position(behind));
+    game.run(0.1);
+    assert_eq!(game.get::<Grapple>().hook, None);
+}
+
+#[test]
+fn hooking_on_while_standing_does_not_make_the_ground_slippery() {
+    let mut game = standing();
+    let up = game.position().normalize();
+    game.aim(Vec3::X - up * 0.37);
+    assert!(hook(&mut game));
+    game.input(|input| input.movement = Vec2::NEG_Y);
+    game.run(0.3);
+    assert!(game.get::<Grounded>().0);
+    game.input(|input| input.movement = Vec2::ZERO);
+    game.run(1.0);
+    assert!(game.velocity().length() < 0.1);
+}
+
+/// The grapple costs nothing, so it must not be a way to get fast.
+#[test]
+fn the_grapple_never_makes_you_faster() {
+    for speed in [10.0, 40.0] {
+        let mut game = below(12.0, Vec3::X * speed);
+        let mut hooks = 0;
+        let mut before = game.velocity().length();
+        for tick in 0..(20.0 * TICK_RATE) as u32 {
+            // A hook every 1.5 seconds, always at the closest asteroid.
+            let towards = (test_map().asteroids.iter())
+                .map(|it| (it.position - game.position(), it.radius))
+                .min_by(|(a, r), (b, s)| (a.length() - r).total_cmp(&(b.length() - s)))
+                .unwrap()
+                .0;
+            game.aim(towards + towards.any_orthogonal_vector().normalize() * 5.0);
+            let was_free = game.get::<Grapple>().hook.is_none();
+            game.input(|input| input.grapple = tick % 96 < 25);
+            game.run(1.0 / TICK_RATE);
+            hooks += u32::from(was_free && game.get::<Grapple>().hook.is_some());
+            let now = game.velocity().length();
+            assert!(now < before + 0.01, "from {before} to {now} m/s");
+            before = now;
+        }
+        println!("{hooks} hooks, from {speed} to {before:.1} m/s");
+        assert!(hooks > 0);
+    }
+}
+
 #[test]
 fn rockets_hit_what_they_are_aimed_at_even_when_very_fast() {
     for speed in [50.0, 1500.0] {
@@ -402,7 +959,7 @@ fn rockets_hit_what_they_are_aimed_at_even_when_very_fast() {
         game.aim_at(dummy);
         game.shoot(Weapon::RocketLauncher);
         game.run(1.0);
-        assert_eq!(game.rockets(), 0);
+        assert_eq!(game.in_flight(), 0);
         let health = game.health(dummy);
         assert!(
             (health - 10.0).abs() < 1.0,
@@ -421,7 +978,7 @@ fn rockets_do_not_go_through_asteroids() {
     game.aim(Vec3::Y);
     game.shoot(Weapon::RocketLauncher);
     game.run(0.5);
-    assert_eq!(game.rockets(), 0);
+    assert_eq!(game.in_flight(), 0);
     assert_eq!(game.health(dummy), FULL_HEALTH);
 }
 
@@ -431,25 +988,347 @@ fn rockets_fired_into_space_disappear() {
     game.aim(Vec3::NEG_Y);
     game.shoot(Weapon::RocketLauncher);
     game.run(1.0);
-    assert_eq!(game.rockets(), 1);
+    assert_eq!(game.in_flight(), 1);
     game.run(8.0);
-    assert_eq!(game.rockets(), 0);
+    assert_eq!(game.in_flight(), 0);
+}
+
+fn left_in(game: &Game, weapon: Weapon) -> u32 {
+    let tuning = game.app.world().resource::<Tuning>();
+    game.get::<Gun>().loaded(weapon, tuning).unwrap().0
+}
+
+#[test]
+fn an_empty_gun_reloads_by_itself() {
+    for weapon in Weapon::ALL {
+        let mut game = floating();
+        // Enough to count the shots, but not to leave the arena.
+        game.tune(|tuning| {
+            tuning.rocket_recoil = 0.5;
+            tuning.shotgun_recoil = 0.5;
+            tuning.machine_gun_recoil = 0.5;
+        });
+        game.aim(Vec3::Y);
+        let full = left_in(&game, weapon);
+        game.input(|input| {
+            input.weapon = weapon;
+            input.fire = true;
+        });
+        let mut ticks = 0;
+        while game.get::<Gun>().reload.is_none() {
+            game.run(1.0 / TICK_RATE);
+            ticks += 1;
+            assert!(ticks < 1000, "{weapon:?} never ran out");
+        }
+        assert_eq!(left_in(&game, weapon), 0);
+        let speed = game.velocity().length();
+        let takes = match weapon {
+            // For one rocket.
+            Weapon::RocketLauncher | Weapon::Shotgun => 1.0,
+            Weapon::MachineGun => 2.0,
+        };
+        game.run(takes - 0.1);
+        assert_eq!(
+            game.velocity().length(),
+            speed,
+            "{weapon:?} fired while reloading"
+        );
+        game.run(0.2);
+        // It goes on by itself, as the trigger is still held.
+        assert!(game.velocity().length() > speed);
+        let loaded = if weapon.loads_one_by_one() { 1 } else { full };
+        assert_eq!(left_in(&game, weapon), loaded - 1);
+        println!(
+            "{weapon:?}: empty after {:.1} s",
+            f64::from(ticks) / TICK_RATE
+        );
+    }
+}
+
+/// Floating with an empty rocket launcher, and the trigger let go of.
+fn out_of_rockets() -> Game {
+    let mut game = floating();
+    game.tune(|tuning| tuning.rocket_recoil = 0.5);
+    game.aim(Vec3::NEG_Y);
+    game.input(|input| input.fire = true);
+    while game.get::<Gun>().reload.is_none() {
+        game.run(1.0 / TICK_RATE);
+    }
+    game.input(|input| input.fire = false);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 0);
+    game
+}
+
+#[test]
+fn rockets_go_in_one_at_a_time() {
+    let mut game = out_of_rockets();
+    game.run(0.5);
+    for loaded in 0..4 {
+        assert_eq!(left_in(&game, Weapon::RocketLauncher), loaded);
+        assert!(game.get::<Gun>().reload.is_some());
+        game.run(1.0);
+    }
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 4);
+    assert_eq!(game.get::<Gun>().reload, None);
+}
+
+#[test]
+fn shooting_interrupts_loading_rockets() {
+    let mut game = out_of_rockets();
+    let speed = game.velocity().length();
+    // There's nothing to shoot yet, and trying doesn't make it take longer.
+    game.run(0.5);
+    game.shoot(Weapon::RocketLauncher);
+    assert_eq!(game.velocity().length(), speed);
+    game.run(2.0);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 2);
+    game.shoot(Weapon::RocketLauncher);
+    assert!(game.velocity().length() > speed);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
+    // It doesn't go on until you ask.
+    assert_eq!(game.get::<Gun>().reload, None);
+    game.run(2.0);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
+    game.input(|input| input.reload = true);
+    game.run(0.1);
+    game.input(|input| input.reload = false);
+    game.run(3.0);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 4);
+}
+
+#[test]
+fn fewer_rockets_after_a_change_of_settings_still_load() {
+    let mut game = out_of_rockets();
+    game.tune(|tuning| tuning.rocket_magazine = 2.0);
+    game.run(1.1);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
+    game.run(1.0);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 2);
+}
+
+#[test]
+fn a_tap_reloads_unless_the_magazine_is_full() {
+    let mut game = floating();
+    let tap = |game: &mut Game| {
+        game.input(|input| input.reload = true);
+        game.run(1.0 / TICK_RATE);
+        game.input(|input| input.reload = false);
+        game.run(1.0 / TICK_RATE);
+    };
+    game.aim(Vec3::Y);
+    game.input(|input| input.weapon = Weapon::Shotgun);
+    tap(&mut game);
+    assert_eq!(game.get::<Gun>().reload, None);
+    game.shoot(Weapon::Shotgun);
+    assert_eq!(left_in(&game, Weapon::Shotgun), 1);
+    tap(&mut game);
+    assert!(game.get::<Gun>().reload.is_some());
+    game.run(2.0);
+    assert_eq!(left_in(&game, Weapon::Shotgun), 2);
+    assert_eq!(game.get::<Gun>().reload, None);
+}
+
+#[test]
+fn switching_weapons_cancels_reloading() {
+    let mut game = floating();
+    game.aim(Vec3::Y);
+    game.shoot(Weapon::Shotgun);
+    game.input(|input| input.reload = true);
+    game.run(0.5);
+    game.input(|input| {
+        input.reload = false;
+        input.weapon = Weapon::MachineGun;
+    });
+    game.run(2.0);
+    assert_eq!(game.get::<Gun>().reload, None);
+    // Nothing was gained by waiting with another weapon in hand.
+    assert_eq!(left_in(&game, Weapon::Shotgun), 1);
+    game.shoot(Weapon::MachineGun);
+    assert_eq!(left_in(&game, Weapon::MachineGun), 29);
+
+    // Rockets that are already in stay in.
+    let mut game = out_of_rockets();
+    game.run(2.5);
+    game.input(|input| input.weapon = Weapon::Shotgun);
+    game.run(2.0);
+    assert_eq!(game.get::<Gun>().reload, None);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 2);
+}
+
+#[test]
+fn a_magazine_of_zero_never_runs_out() {
+    let mut game = floating();
+    game.tune(|tuning| tuning.machine_gun_magazine = 0.0);
+    game.aim(Vec3::Y);
+    game.input(|input| {
+        input.weapon = Weapon::MachineGun;
+        input.fire = true;
+        input.reload = true;
+    });
+    game.run(6.0);
+    assert_eq!(game.get::<Gun>().reload, None);
+    // It has been shooting all the time.
+    let shots = game.velocity().length() / Tuning::default().machine_gun_recoil;
+    assert!((shots - 43.0).abs() < 1.5, "{shots} shots");
 }
 
 /// Damage the shotgun does to someone with this much space between the two bodies.
-fn shotgun_damage_at(gap: f32) -> f32 {
+fn shotgun_damage_at(gap: f32, pellet_speed: f32) -> f32 {
     let mut game = floating();
+    game.tune(|tuning| tuning.shotgun_speed = pellet_speed);
     let dummy = game.add_dummy(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
     game.aim_at(dummy);
     game.shoot(Weapon::Shotgun);
+    if pellet_speed > 0.0 {
+        game.run(f64::from(gap / pellet_speed) + 0.1);
+    }
     FULL_HEALTH - game.health(dummy)
 }
 
 #[test]
 fn the_shotgun_is_for_close_range() {
-    let damage = [1.0, 12.0, 25.0, 60.0].map(shotgun_damage_at);
-    assert_eq!(damage[0], 12.0 * Tuning::default().shotgun_damage);
-    assert!(damage.is_sorted_by(|near, far| near > far), "{damage:?}");
+    for speed in [0.0, Tuning::default().shotgun_speed] {
+        let damage = [1.0, 12.0, 25.0, 60.0].map(|gap| shotgun_damage_at(gap, speed));
+        assert_eq!(damage[0], 12.0 * Tuning::default().shotgun_damage);
+        let falls = damage.is_sorted_by(|near, far| near > far);
+        assert!(falls, "{damage:?} at {speed} m/s");
+    }
+}
+
+#[test]
+fn flying_pellets_hit_as_hard_as_instant_ones() {
+    for gap in [1.0, 12.0] {
+        let mut game = floating();
+        let dummy = game.add_dummy(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
+        game.aim_at(dummy);
+        game.shoot(Weapon::Shotgun);
+        game.run(0.3);
+        assert_eq!(
+            FULL_HEALTH - game.health(dummy),
+            shotgun_damage_at(gap, 0.0),
+            "at {gap} m"
+        );
+        // Those that missed are still on their way, but not forever.
+        game.run(1.0);
+        assert_eq!(game.in_flight(), 0);
+    }
+}
+
+#[test]
+fn bullets_only_hit_someone_who_moves_if_you_aim_ahead_of_them() {
+    const SPEED: f32 = 20.0;
+    const AWAY: f32 = 30.0;
+    for ahead in [false, true] {
+        let mut game = floating();
+        let dummy = game.add_dummy(Vec3::new(AWAY, -100.0, 0.0));
+        let world = game.app.world_mut();
+        world.get_mut::<PlayerInput>(dummy).unwrap().boots = false;
+        world.get_mut::<LinearVelocity>(dummy).unwrap().0 = Vec3::Z * SPEED;
+        let eye = game.position() + game.get::<Rotation>().0 * Vec3::Y * player::EYE_OFFSET;
+        let at = game.app.world().get::<Position>(dummy).unwrap().0;
+        let flight = AWAY / Tuning::default().machine_gun_speed;
+        let lead = Vec3::Z * SPEED * flight * f32::from(u8::from(ahead));
+        game.aim(at + lead - eye);
+        game.shoot(Weapon::MachineGun);
+        game.run(1.0);
+        assert_eq!(game.health(dummy) < FULL_HEALTH, ahead, "ahead: {ahead}");
+    }
+}
+
+#[test]
+fn bullets_fly_far_but_not_forever() {
+    let mut game = floating();
+    let dummy = game.add_dummy(Vec3::new(150.0, -100.0, 0.0));
+    let world = game.app.world_mut();
+    world.get_mut::<PlayerInput>(dummy).unwrap().boots = false;
+    world.get_mut::<LinearVelocity>(dummy).unwrap().0 = Vec3::ZERO;
+    game.aim_at(dummy);
+    game.shoot(Weapon::MachineGun);
+    game.run(1.5);
+    assert_eq!(game.health(dummy), 90.0);
+
+    game.aim(Vec3::NEG_X);
+    game.shoot(Weapon::MachineGun);
+    game.run(1.2);
+    assert_eq!(game.in_flight(), 1);
+    game.run(0.3);
+    assert_eq!(game.in_flight(), 0);
+}
+
+/// With perfect aim, at someone who stays where they are.
+fn damage_per_second(weapon: Weapon, gap: f32, reloading: bool) -> f32 {
+    // With reloading, long enough for several magazines.
+    let seconds = if reloading { 40.0 } else { 9.0 };
+    let mut game = floating();
+    game.tune(|tuning| {
+        for push in [
+            &mut tuning.rocket_knockback,
+            &mut tuning.rocket_recoil,
+            &mut tuning.shotgun_knockback,
+            &mut tuning.shotgun_recoil,
+            &mut tuning.machine_gun_knockback,
+            &mut tuning.machine_gun_recoil,
+        ] {
+            *push = 0.0;
+        }
+        if !reloading {
+            tuning.rocket_magazine = 0.0;
+            tuning.shotgun_magazine = 0.0;
+            tuning.machine_gun_magazine = 0.0;
+        }
+    });
+    let dummy = game.add_dummy(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
+    let world = game.app.world_mut();
+    world.get_mut::<PlayerInput>(dummy).unwrap().boots = false;
+    // The boots already pulled a little.
+    world.get_mut::<LinearVelocity>(dummy).unwrap().0 = Vec3::ZERO;
+    world.get_mut::<Health>(dummy).unwrap().0 = 100_000.0;
+    game.aim_at(dummy);
+    game.input(|input| {
+        input.weapon = weapon;
+        input.fire = true;
+    });
+    game.run(seconds);
+    (100_000.0 - game.health(dummy)) / seconds as f32
+}
+
+#[test]
+fn the_machine_gun_wins_at_a_distance_and_the_shotgun_up_close() {
+    for gap in [2.0, 5.0, 10.0, 15.0, 30.0, 60.0] {
+        let [_, shotgun, machine_gun] = Weapon::ALL.map(|it| damage_per_second(it, gap, false));
+        let all = Weapon::ALL.map(|it| damage_per_second(it, gap, true));
+        println!(
+            "at {gap} m: shotgun {shotgun:.0} a second, machine gun {machine_gun:.0}. With \
+             reloading, rockets, shotgun and machine gun: {all:.0?}"
+        );
+        if gap <= 5.0 {
+            assert!(shotgun > machine_gun * 1.3);
+        }
+        if gap >= 15.0 {
+            assert!(machine_gun > shotgun * 1.3);
+        }
+    }
+}
+
+#[test]
+fn the_machine_gun_pushes_steadily_but_less_than_the_shotgun() {
+    let [rockets, shotgun, machine_gun] = Weapon::ALL.map(|weapon| {
+        let mut game = floating();
+        game.aim(Vec3::NEG_Y);
+        game.input(|input| {
+            input.weapon = weapon;
+            input.fire = true;
+        });
+        let mut speeds = Vec::new();
+        // Not longer, or you would fly into the big asteroid.
+        for _ in 0..3 {
+            game.run(0.9);
+            speeds.push(game.velocity().length());
+        }
+        println!("{weapon:?}: m/s after every 0.9 s of holding fire: {speeds:.0?}");
+        speeds[2]
+    });
+    assert!(rockets < machine_gun && machine_gun < shotgun);
 }
 
 #[test]

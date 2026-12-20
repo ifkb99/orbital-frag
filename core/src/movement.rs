@@ -10,13 +10,14 @@ use crate::{
     arena::{AsteroidField, Attraction},
     combat::Dead,
     controls::PlayerInput,
-    player::{self, Grounded, Player},
+    grapple::Grapple,
+    pak::Pak,
+    player::{self, Footing, Grounded, Player},
+    simulation::{CurrentTick, STEPS},
     tuning::Tuning,
 };
 
-/// Feet closer than this to the surface, in m, count as standing on it.
-const GROUND_REACH: f32 = 0.1;
-/// Moving away from the surface faster than this, in m/s, is leaving it.
+/// Moving away from the ground faster than this, in m/s, is leaving it.
 const LEAVING_SPEED: f32 = 2.0;
 /// How fast the body turns upright when the boots catch something, in radians/s.
 const UPRIGHT_SPEED: f32 = 8.0;
@@ -28,16 +29,22 @@ pub fn move_players(
             &Position,
             &mut Rotation,
             &mut LinearVelocity,
+            &Footing,
             &mut Grounded,
+            &Pak,
+            &Grapple,
         ),
         (With<Player>, Without<Dead>),
     >,
     field: AsteroidField,
     tuning: Res<Tuning>,
+    tick: Res<CurrentTick>,
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
-    for (input, position, mut rotation, mut velocity, mut grounded) in &mut players {
+    for (input, position, mut rotation, mut velocity, footing, mut grounded, pak, grapple) in
+        &mut players
+    {
         // With the boots off nothing touches your momentum.
         grounded.0 = false;
         if !input.boots {
@@ -47,14 +54,24 @@ pub fn move_players(
             continue;
         };
         let up = attraction.up;
+        rotation.0 = turned_upright(rotation.0, up, UPRIGHT_SPEED * dt);
+        if grapple.hook.is_some() && footing.0.is_none() {
+            // The boots would only work against the rope.
+            continue;
+        }
         let pull = pull(&attraction, &tuning);
+
+        let standing = footing
+            .0
+            .filter(|floor| velocity.dot(*floor) < LEAVING_SPEED);
+        // On a ramp you run along it, and the boots hold on to it, so that you don't slide
+        // down. Jumps go straight up from everywhere.
+        let up = standing.filter(|_| !input.jump).unwrap_or(up);
+        let standing = standing.is_some();
 
         // Split the velocity, so that climbing and falling never affect steering.
         let mut rising = velocity.dot(up);
         let mut sliding = velocity.0 - up * rising;
-
-        let near_ground = attraction.height - player::RADIUS < GROUND_REACH;
-        let standing = near_ground && rising < LEAVING_SPEED;
         let steer = steering(input, up);
 
         if standing && input.jump {
@@ -62,7 +79,10 @@ pub fn move_players(
             rising = tuning.jump_speed;
         } else if standing {
             grounded.0 = true;
-            sliding = slowed_by_friction(sliding, &tuning, dt);
+            // The jump pak pushes you over the ground, not against it.
+            if pak.pushing(*tick, &tuning).is_none() {
+                sliding = slowed_by_friction(sliding, &tuning, dt);
+            }
             let top_speed = tuning.run_speed * steer.length();
             let gain = tuning.run_acceleration * tuning.run_speed * dt;
             sliding = accelerated(sliding, steer, top_speed, gain);
@@ -74,17 +94,24 @@ pub fn move_players(
             } else {
                 0.0
             };
-            let gain = tuning.air_acceleration * tuning.run_speed * grip * dt;
-            sliding = accelerated(sliding, steer, tuning.air_speed * steer.length(), gain);
+            // As often as at the slowest rate. How much speed strafe jumping gives depends
+            // on it, so otherwise every rate would need another way of turning.
+            if tick.begins_step() {
+                let gain = tuning.air_acceleration * tuning.run_speed * grip / STEPS as f32;
+                sliding = accelerated(sliding, steer, tuning.air_speed * steer.length(), gain);
+            }
 
-            let altitude = attraction.height.max(0.0);
-            let far = altitude / (attraction.radius + altitude);
-            sliding *= (1.0 - tuning.orbit_drag * far * dt).max(0.0);
+            // Only on the way up. Every orbit has one, so none lasts forever, but falling past
+            // an asteroid costs nothing. Letting go at the closest point makes it a slingshot.
+            if rising >= 0.0 {
+                let altitude = attraction.height.max(0.0);
+                let far = altitude / (attraction.radius + altitude);
+                sliding *= (1.0 - tuning.orbit_drag * far * dt).max(0.0);
+            }
         }
         rising -= pull * dt;
 
         velocity.0 = sliding + up * rising;
-        rotation.0 = turned_upright(rotation.0, up, UPRIGHT_SPEED * dt);
     }
 }
 

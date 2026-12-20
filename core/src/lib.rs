@@ -10,14 +10,20 @@ pub mod command_line;
 #[cfg(not(target_family = "wasm"))]
 pub mod config;
 pub mod controls;
+pub mod grapple;
 pub mod host;
 pub mod logging;
+pub mod map;
+#[cfg(test)]
+mod map_tests;
 pub mod movement;
 pub mod net;
+pub mod pak;
 pub mod player;
 pub mod rules;
 #[cfg(test)]
 mod rules_tests;
+pub mod shapes;
 pub mod simulation;
 #[cfg(test)]
 mod simulation_tests;

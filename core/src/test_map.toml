@@ -1,0 +1,29 @@
+# For tests that aren't about the map. See `map.rs`.
+middle = [15, 25, -35]
+
+asteroids = [
+    { name = "Big asteroid", position = [0, 0, 0], radius = 30, color = [0.5, 0.5, 0.5] },
+    { name = "Medium asteroid", position = [85, 25, -40], radius = 20, color = [0.5, 0.5, 0.5] },
+    { name = "Small asteroid", position = [-35, 60, -65], radius = 14, color = [0.5, 0.5, 0.5] },
+]
+
+starts = [
+    { on = "Big asteroid", at = [90, 0] },
+    { on = "Big asteroid", at = [-10.8, 106.7] },
+    { on = "Medium asteroid", at = [51.7, -71.6] },
+    { on = "Small asteroid", at = [-27.8, 18.4] },
+    { on = "Big asteroid", at = [5.5, -60.9] },
+    { on = "Medium asteroid", at = [-43.9, 15.9] },
+    { on = "Big asteroid", at = [-77.4, -26.6] },
+    { on = "Small asteroid", at = [63.6, -153.4] },
+]
+
+dummies = [
+    { on = "Big asteroid", at = [76, 151] },
+    { on = "Big asteroid", at = [63, 101] },
+    { on = "Big asteroid", at = [11, 11] },
+    { on = "Medium asteroid", at = [35, -69] },
+    { on = "Small asteroid", at = [-17, 37] },
+]
+
+runner = { on = "Big asteroid", at = [16, 112] }

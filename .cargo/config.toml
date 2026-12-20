@@ -4,6 +4,11 @@
 [alias]
 play = "run --features dev --bin orbifrag --"
 serve = "run --features dev --bin orbifrag-server --"
+# Like `cargo play`, but writes what every part of the game does to a `trace-….json` file, for
+# https://ui.perfetto.dev. It writes about 100 MB per second, so play for ten seconds and
+# delete the file afterwards. The first time, it compiles another copy of the engine. Look at
+# the frame times in the log first: they say whether it's our code, drawing or the screen.
+profile = "run --profile profile --features profile --bin orbifrag --"
 
 # Browser builds get their random numbers from the browser.
 [target.wasm32-unknown-unknown]

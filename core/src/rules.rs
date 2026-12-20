@@ -9,18 +9,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     combat::{Dead, FULL_HEALTH, Health, Referee},
-    player::{self, Appeared, PLACES, Player, SpawnPoint},
-    simulation::{CurrentTick, TICK_RATE},
+    grapple::Grapple,
+    map::Map,
+    pak::Pak,
+    player::{self, Appeared, Player, SpawnPoint},
+    simulation::CurrentTick,
     tuning::Tuning,
-    weapons::{Gun, Rockets},
+    weapons::{Gun, InFlight},
 };
 
 /// Fewer than this, and there's nobody to play against.
 pub const FEWEST_PLAYERS: usize = 2;
 
-/// How many ticks ahead the host settles where someone will appear, so that everyone knows
-/// in time even on a slow connection. Half a second.
-const NOTICE: u32 = TICK_RATE as u32 / 2;
+/// How many seconds ahead the host settles where someone will appear, so that everyone
+/// knows in time even on a slow connection.
+const NOTICE: f32 = 0.5;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
@@ -63,6 +66,11 @@ impl Phase {
 #[derive(Component)]
 pub struct Practice;
 
+/// On players who just joined, or whom the host hasn't heard from lately. Nobody starts a
+/// match with them. Only exists on the host.
+#[derive(Component)]
+pub struct Absent;
+
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Score {
     /// Only count during a match. Without any, you're out until the next one.
@@ -85,32 +93,29 @@ pub fn lives_for_latecomer(scores: impl Iterator<Item = Score>) -> u32 {
         .unwrap_or_default()
 }
 
-pub fn ticks(seconds: f32) -> u32 {
-    (f64::from(seconds) * TICK_RATE).round() as u32
-}
-
 /// Moves on to the next phase when it's time. Only on the host.
 pub fn advance(
     phase: Single<(&mut Phase, Has<Practice>)>,
     mut players: Query<(&Name, &mut Score, Option<&mut Dead>), With<Player>>,
+    present: Query<(), (With<Player>, Without<Absent>)>,
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
 ) {
     let (mut phase, practice) = phase.into_inner();
     let now = tick.0;
     let count = players.iter().len();
-    let enough = count >= FEWEST_PLAYERS;
+    let enough = present.iter().len() >= FEWEST_PLAYERS;
     let lives = tuning.lives.round() as u32;
     let next = match *phase {
         _ if practice || lives == 0 => Phase::Endless,
         Phase::Endless => Phase::Waiting,
         Phase::Waiting | Phase::Countdown { .. } if !enough => Phase::Waiting,
         Phase::Waiting => Phase::Countdown {
-            ends_at: now + ticks(tuning.countdown).max(1),
+            ends_at: tick.after(tuning.countdown).max(now + 1),
         },
         Phase::Countdown { ends_at } if now >= ends_at => Phase::Playing {
             began_at: now,
-            ends_at: match ticks(tuning.match_minutes * 60.0) {
+            ends_at: match tick.count(tuning.match_minutes * 60.0) {
                 0 => NO_END,
                 length => now.saturating_add(length),
             },
@@ -124,7 +129,7 @@ pub fn advance(
                     < FEWEST_PLAYERS =>
         {
             Phase::Results {
-                ends_at: now + ticks(tuning.results_delay).max(1),
+                ends_at: tick.after(tuning.results_delay).max(now + 1),
             }
         }
         Phase::Results { ends_at } if now >= ends_at => Phase::Waiting,
@@ -174,7 +179,9 @@ pub fn start_afresh(
             &mut LinearVelocity,
             &mut Health,
             &mut Gun,
-            &mut Rockets,
+            &mut InFlight,
+            &mut Pak,
+            &mut Grapple,
             &mut Appeared,
         ),
         With<Player>,
@@ -184,14 +191,26 @@ pub fn start_afresh(
     if !phase.starts_on(tick.0) {
         return;
     }
-    for (player, spawn, mut position, mut velocity, mut health, mut gun, mut rockets, mut seen) in
-        &mut players
+    for (
+        player,
+        spawn,
+        mut position,
+        mut velocity,
+        mut health,
+        mut gun,
+        mut in_flight,
+        mut pak,
+        mut grapple,
+        mut seen,
+    ) in &mut players
     {
         position.0 = spawn.0;
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
         *gun = Gun::default();
-        *rockets = Rockets::default();
+        *in_flight = InFlight::default();
+        *pak = Pak::default();
+        *grapple = Grapple::default();
         seen.0 = tick.0;
         commands.entity(player).remove::<Dead>();
     }
@@ -208,16 +227,17 @@ pub fn choose_places(
         &mut SpawnPoint,
         Option<&Dead>,
     )>,
+    map: Res<Map>,
     tick: Res<CurrentTick>,
 ) {
     if let Some(Phase::Countdown { ends_at }) = phase.as_deref() {
         let left = ends_at.saturating_sub(tick.0);
-        if left <= NOTICE {
+        if left <= tick.count(NOTICE) {
             // Everyone somewhere else, and not in the same place as last time. Once is
             // enough, but someone may have joined.
-            let turn = (*ends_at / NOTICE) as usize;
+            let turn = (*ends_at / tick.count(NOTICE)) as usize;
             for (_, number, _, mut spawn, _) in &mut players {
-                spawn.set_if_neq(SpawnPoint(player::spawn_point(number.0 + turn)));
+                spawn.set_if_neq(SpawnPoint(map.start(number.0 + turn)));
             }
             return;
         }
@@ -226,7 +246,7 @@ pub fn choose_places(
         .filter_map(|(player, _, _, _, dead)| Some((player, dead?.until_tick?)))
         .collect();
     for (player, until_tick) in waiting {
-        let in_time = until_tick >= tick.0 + NOTICE;
+        let in_time = until_tick >= tick.after(NOTICE);
         if !in_time && !newly_dead.contains(player) {
             continue;
         }
@@ -236,7 +256,7 @@ pub fn choose_places(
                 None => position.0,
             },
         );
-        if let Some(place) = safest_place(others)
+        if let Some(place) = safest_place(&map, others)
             && let Ok((_, _, _, mut spawn, _)) = players.get_mut(player)
         {
             spawn.set_if_neq(SpawnPoint(place));
@@ -245,12 +265,12 @@ pub fn choose_places(
 }
 
 /// The starting place furthest from everyone else. They're all the same if nobody's there.
-pub fn safest_place(others: impl Iterator<Item = Vec3>) -> Option<Vec3> {
+pub fn safest_place(map: &Map, others: impl Iterator<Item = Vec3>) -> Option<Vec3> {
     let others: Vec<Vec3> = others.collect();
     let room =
         |place: &Vec3| (others.iter().map(|other| other.distance(*place))).min_by(f32::total_cmp);
-    (0..PLACES)
-        .map(player::spawn_point)
+    (0..map.starts.len())
+        .map(|number| map.start(number))
         .filter_map(|place| Some((room(&place)?, place)))
         .max_by(|(a, _), (b, _)| a.total_cmp(b))
         .map(|(_, place)| place)

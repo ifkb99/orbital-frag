@@ -6,9 +6,11 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    arena,
+    grapple::Grapple,
+    map::Map,
+    pak::Pak,
     player::{Appeared, Grounded, Player, SpawnPoint},
-    rules::{Phase, Score, ticks},
+    rules::{Phase, Score},
     simulation::CurrentTick,
     tuning::Tuning,
     weapons::{Gun, Weapon},
@@ -75,11 +77,12 @@ pub struct Hurt {
 
 pub fn kill_lost_players(
     players: Query<(Entity, &Position), (With<Player>, Without<Dead>)>,
+    map: Res<Map>,
     tuning: Res<Tuning>,
     mut hits: ResMut<Hits>,
 ) {
     for (victim, position) in &players {
-        if position.distance(arena::CENTER) > tuning.arena_radius {
+        if position.distance(map.middle) > tuning.arena_radius {
             hits.0.push(Hit {
                 victim,
                 attacker: None,
@@ -100,7 +103,7 @@ pub fn forget_landed_hits(
     const TAKEOFF: f32 = 0.5;
 
     for (player, grounded, hit) in &players {
-        if grounded.0 && tick.0 > hit.tick + ticks(TAKEOFF) {
+        if grounded.0 && tick.0 > hit.tick + tick.count(TAKEOFF) {
             commands.entity(player).remove::<HitBy>();
         }
     }
@@ -156,7 +159,7 @@ pub fn apply_hits(
                 score.lives = score.lives.saturating_sub(1);
                 out = score.lives == 0;
             }
-            let until_tick = (!out).then(|| tick.0 + ticks(tuning.respawn_delay));
+            let until_tick = (!out).then(|| tick.after(tuning.respawn_delay));
             commands
                 .entity(hit.victim)
                 .insert(Dead { until_tick })
@@ -194,7 +197,7 @@ pub fn recover(
     /// Seconds between two times, because every change has to be sent to everyone.
     const EVERY: f32 = 0.25;
 
-    if tuning.health_recovery > 0.0 && tick.0.is_multiple_of(ticks(EVERY)) {
+    if tuning.health_recovery > 0.0 && tick.0.is_multiple_of(tick.count(EVERY)) {
         for mut health in &mut players {
             heal(&mut health, tuning.health_recovery * EVERY);
         }
@@ -211,12 +214,24 @@ pub fn respawn(
         &mut LinearVelocity,
         &mut Health,
         &mut Gun,
+        &mut Pak,
+        &mut Grapple,
         &mut Appeared,
     )>,
     tick: Res<CurrentTick>,
 ) {
-    for (player, dead, spawn, mut position, mut velocity, mut health, mut gun, mut seen) in
-        &mut players
+    for (
+        player,
+        dead,
+        spawn,
+        mut position,
+        mut velocity,
+        mut health,
+        mut gun,
+        mut pak,
+        mut grapple,
+        mut seen,
+    ) in &mut players
     {
         if dead.until_tick.is_none_or(|until| tick.0 <= until) {
             continue;
@@ -226,6 +241,8 @@ pub fn respawn(
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
         *gun = Gun::default();
+        *pak = Pak::default();
+        *grapple = Grapple::default();
         commands.entity(player).remove::<Dead>();
     }
 }

@@ -1,7 +1,7 @@
 //! Playing at this machine: alone, as the host, or in someone else's match. One can follow
 //! the other without starting the game again.
 
-use std::{net::SocketAddr, time::Duration};
+use std::net::SocketAddr;
 
 use bevy::prelude::*;
 use lightyear::prelude::{
@@ -14,9 +14,10 @@ use orbifrag_core::{
     combat::{Hits, Referee},
     controls::{Controls, PlayerInput},
     host::{self, Host, MOST_PLAYERS},
-    net::{ConnectionStatus, SharedTuning, Trouble},
+    map::Map,
+    net::{self, ConnectionStatus, SharedTuning, Trouble},
     player::{LocalPlayer, Player},
-    simulation::TICK_RATE,
+    simulation::TickRate,
     tuning::Tuning,
     weapons::Announced,
 };
@@ -69,9 +70,9 @@ impl Switch {
     }
 }
 
-/// This machine's own settings, while the ones of someone else's match are in use.
+/// This machine's own settings and map, while the ones of someone else's match are in use.
 #[derive(Resource)]
-struct OwnTuning(Tuning);
+struct Own(Tuning, Map);
 
 /// Being able to play in every [`Mode`], starting with this one.
 pub struct Play {
@@ -85,7 +86,7 @@ impl Plugin for Play {
         app.add_plugins((
             host::plugin,
             ClientPlugins {
-                tick_duration: Duration::from_secs_f64(1.0 / TICK_RATE),
+                tick_duration: TickRate::default().tick_length(),
             },
             join::plugin,
             orbifrag_core::game,
@@ -101,6 +102,11 @@ impl Plugin for Play {
         .add_systems(
             FixedPreUpdate,
             send_controls.in_set(InputSystems::WriteClientInputs),
+        )
+        // Not every frame, as most of them would have nothing new to say.
+        .configure_sets(
+            PostUpdate,
+            InputSystems::PrepareInputMessage.run_if(net::step_began),
         )
         // Before messages go out in PostUpdate. A host's goodbye gets lost if it has to
         // wait for the next frame.
@@ -173,14 +179,16 @@ fn leave(world: &mut World) {
         }
     }
     join::forget(world);
+    net::use_tick_rate(world, TickRate::default());
     world.remove_resource::<Referee>();
     world.insert_resource(Hits::default());
     world.insert_resource(Announced::default());
     world.insert_resource(ConnectionStatus::default());
     world.insert_resource(Controls::default());
     world.insert_resource(Mode::Menu);
-    if let Some(OwnTuning(own)) = world.remove_resource() {
-        world.insert_resource(own);
+    if let Some(Own(tuning, map)) = world.remove_resource() {
+        world.insert_resource(tuning);
+        world.insert_resource(map);
     }
 }
 
@@ -191,8 +199,9 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
         #[cfg(not(target_family = "wasm"))]
         Mode::Host { port } => Some(*port),
         Mode::Join { host, way } => {
-            let own = world.resource::<Tuning>().clone();
-            world.insert_resource(OwnTuning(own));
+            let tuning = world.resource::<Tuning>().clone();
+            let map = world.resource::<Map>().clone();
+            world.insert_resource(Own(tuning, map));
             return join::start(world, *host, way);
         }
     };
@@ -221,7 +230,7 @@ fn send_controls(
     mut player: Query<&mut ActionState<PlayerInput>, With<InputMarker<PlayerInput>>>,
 ) {
     for mut state in &mut player {
-        state.0 = controls.0.clone();
+        state.0 = controls.rounded();
     }
 }
 

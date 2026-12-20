@@ -5,9 +5,11 @@ use bevy::prelude::*;
 
 use crate::{
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
+    controls::PlayerInput,
     player::{self, Number},
-    rules::{NO_END, Phase, Practice, Score, ticks},
-    simulation_tests::windowless,
+    rules::{NO_END, Phase, Practice, Score},
+    simulation::CurrentTick,
+    simulation_tests::{test_map, windowless},
     tally::Tallies,
     tuning::Tuning,
     weapons::Weapon,
@@ -46,7 +48,7 @@ impl Match {
         let player = self.app.world_mut().spawn((
             Name::new(format!("Player {}", number + 1)),
             Number(number),
-            player::body(player::spawn_point(number)),
+            player::body(test_map().start(number)),
         ));
         self.players.push(player.id());
     }
@@ -60,7 +62,8 @@ impl Match {
     }
 
     fn run(&mut self, seconds: f32) {
-        for _ in 0..ticks(seconds) {
+        let ticks = self.app.world().resource::<CurrentTick>().count(seconds);
+        for _ in 0..ticks {
             self.app.update();
         }
     }
@@ -201,11 +204,11 @@ fn you_come_back_far_from_everyone_else() {
         let here = game.place(2);
         assert!(game.get::<Dead>(2).is_none());
         let room = |place: Vec3| place.distance(a).min(place.distance(b));
-        let best = (0..8).map(|n| room(player::spawn_point(n)));
+        let best = (0..8).map(|n| room(test_map().start(n)));
         let best = best.max_by(f32::total_cmp).unwrap();
         assert!(room(here) > best - 1.0, "{} of {best} m", room(here));
         // Follow them.
-        let close = Position(here + (here - player::spawn_point(0)).normalize() * 8.0);
+        let close = Position(here + (here - test_map().start(0)).normalize() * 8.0);
         let player = game.players[0];
         game.app.world_mut().entity_mut(player).insert(close);
     }
@@ -363,7 +366,25 @@ fn the_host_counts_what_everyone_did_in_a_match() {
     game.hit(0, 1, 30.0, Vec3::ZERO);
     game.hit(1, 1, 20.0, Vec3::ZERO);
     game.kill(0, 1);
-    game.run(0.3);
+    for pressed in [true, false, true, false] {
+        let player = game.players[0];
+        let mut input = game.app.world_mut().get_mut::<PlayerInput>(player).unwrap();
+        input.pak = pressed;
+        game.run(0.075);
+    }
+    let player = game.players[0];
+    game.app
+        .world_mut()
+        .entity_mut(player)
+        .insert(Position(Vec3::Y * 45.0));
+    for grapple in [false, true] {
+        let mut input = game.app.world_mut().get_mut::<PlayerInput>(player).unwrap();
+        input.grapple = grapple;
+        input.look = Transform::default()
+            .looking_to(Vec3::NEG_Y, Vec3::X)
+            .rotation;
+        game.run(0.05);
+    }
     game.lose_in_space(1);
     game.run(0.3);
     game.kill(1, 1);
@@ -376,6 +397,9 @@ fn the_host_counts_what_everyone_did_in_a_match() {
     let (first, second) = (&tallies[&game.players[0]], &tallies[&game.players[1]]);
     assert_eq!((first.shotgun.damage, first.shotgun.kills), (80.0, 1));
     assert_eq!((first.rockets.damage, first.killed), (0.0, 0));
+    assert_eq!((first.bursts, second.bursts), (2, 0));
+    assert_eq!((first.hooks, second.hooks), (1, 0));
+    assert!(first.on_the_rope > 0.0 && first.on_the_rope < first.alive);
     assert_eq!((second.shotgun.damage, second.rocket_jumps), (0.0, 1));
     let deaths = (
         second.killed,

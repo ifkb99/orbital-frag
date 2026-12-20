@@ -6,29 +6,23 @@ use bevy::{
     prelude::*,
     transform::TransformSystems,
 };
-use orbifrag_core::arena::{self, Asteroid};
+use orbifrag_core::{arena::Asteroid, map::Map};
 
 pub fn plugin(app: &mut App) {
     app.insert_resource(ClearColor(Color::srgb(0.004, 0.005, 0.012)))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.6, 0.7, 1.0),
-            brightness: 120.0,
+            // Enough to still tell walls from ramps on the night side.
+            color: Color::srgb(0.8, 0.85, 1.0),
+            brightness: 260.0,
             ..default()
         })
         .add_systems(Startup, (spawn_sun, spawn_stars, spawn_dust))
-        .add_systems(Update, dress_asteroids)
+        .add_systems(Update, (dress_asteroids, keep_dust_in_the_arena))
         .add_systems(
             PostUpdate,
             keep_stars_around_camera.before(TransformSystems::Propagate),
         );
 }
-
-/// Distinct colours, so you can tell at a glance which one you're heading for.
-const COLORS: [LinearRgba; 3] = [
-    LinearRgba::rgb(0.55, 0.27, 0.15),
-    LinearRgba::rgb(0.22, 0.33, 0.52),
-    LinearRgba::rgb(0.30, 0.45, 0.24),
-];
 
 /// Gives every asteroid the simulation adds something to look at.
 fn dress_asteroids(
@@ -37,8 +31,8 @@ fn dress_asteroids(
     mut materials: ResMut<Assets<StandardMaterial>>,
     new: Query<(Entity, &Asteroid, &Transform), Added<Asteroid>>,
 ) {
-    for (i, (entity, asteroid, transform)) in new.iter().enumerate() {
-        let color = COLORS[i % COLORS.len()];
+    for (entity, asteroid, transform) in &new {
+        let color = LinearRgba::from_f32_array_no_alpha(asteroid.color);
         let surface = asteroid_mesh(asteroid.radius, transform.translation, color);
         let material = materials.add(StandardMaterial {
             perceptual_roughness: 0.95,
@@ -156,6 +150,13 @@ fn keep_stars_around_camera(
     stars.translation = camera.translation;
 }
 
+#[derive(Component)]
+struct Dust;
+
+fn keep_dust_in_the_arena(map: Res<Map>, mut dust: Single<&mut Transform, With<Dust>>) {
+    dust.set_if_neq(Transform::from_translation(map.middle));
+}
+
 /// Specks floating between the asteroids. Stars only show turning; these drift past
 /// as you move, which is what makes speed readable in empty space.
 fn spawn_dust(
@@ -167,13 +168,14 @@ fn spawn_dust(
     let mut random = Random(2);
     let specks = (0..2500).map(|_| Speck {
         // The cube root spreads them evenly through the volume.
-        position: arena::CENTER + random.direction() * RADIUS * random.unit().cbrt(),
+        position: random.direction() * RADIUS * random.unit().cbrt(),
         facing: random.direction(),
         size: 0.08 + 0.17 * random.unit(),
         color: LinearRgba::rgb(0.35, 0.38, 0.45),
     });
     commands.spawn((
         Name::new("Dust"),
+        Dust,
         Mesh3d(meshes.add(speck_mesh(specks))),
         MeshMaterial3d(materials.add(glowing())),
     ));
@@ -221,11 +223,11 @@ fn speck_mesh(specks: impl Iterator<Item = Speck>) -> Mesh {
 }
 
 /// Tiny seeded generator, so every player sees the same arena.
-struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
     /// From 0 up to 1.
-    fn unit(&mut self) -> f32 {
+    pub fn unit(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         (scramble(self.0) >> 40) as f32 / (1u64 << 24) as f32
     }

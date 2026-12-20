@@ -1,5 +1,7 @@
 //! On-screen text.
 
+use std::cmp::Ordering;
+
 use avian3d::prelude::*;
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
@@ -10,11 +12,14 @@ use orbifrag_core::{
     arena::AsteroidField,
     combat::{Dead, Health, Hurt},
     controls::Controls,
+    grapple::{Anchors, Grapple},
     net::ConnectionStatus,
+    pak::Pak,
     player::{Grounded, LocalPlayer, Player, RADIUS},
     rules::{self, Phase, Score},
-    simulation::{CurrentTick, TICK_RATE},
-    weapons::Weapon,
+    simulation::CurrentTick,
+    tuning::Tuning,
+    weapons::{Gun, Weapon},
 };
 
 use crate::{input::is_captured, play::Mode, view::Watched};
@@ -28,6 +33,9 @@ pub fn plugin(app: &mut App) {
                 update_corner,
                 update_connection,
                 update_status,
+                update_charges,
+                update_rounds,
+                update_hook_mark,
                 update_clock,
                 update_situation,
                 update_scores,
@@ -66,6 +74,29 @@ struct Crosshair {
     hit: f32,
     killed: bool,
 }
+
+/// A ring around the crosshair when the grapple would catch something.
+#[derive(Component)]
+struct HookMark;
+
+/// One box for each charge of the jump pak, close to where you look anyway.
+#[derive(Component)]
+struct Charge(usize);
+
+/// The boxes there are. More charges than that still work.
+const CHARGES: usize = 5;
+
+/// What's in the magazine, shown above the crosshair while you reload. One box for each
+/// shot if they go in one by one, or a single one for the whole magazine.
+#[derive(Component)]
+struct Round(usize);
+
+/// The bright part of a [`Round`].
+#[derive(Component)]
+struct RoundFill(usize);
+
+/// The boxes there are, as many as the settings allow rockets.
+const ROUNDS: usize = 20;
 
 /// Tints the whole screen when you get hurt. From 1 down to 0.
 #[derive(Component, Default)]
@@ -112,13 +143,79 @@ fn spawn_hud(mut commands: Commands) {
         fill_screen.clone(),
     ));
     commands.spawn((
-        fill_screen,
+        fill_screen.clone(),
         children![(
             Crosshair::default(),
             Node::default(),
             BackgroundColor::default(),
         )],
     ));
+    commands.spawn((
+        fill_screen.clone(),
+        children![(
+            HookMark,
+            Node {
+                width: px(26),
+                height: px(26),
+                border: UiRect::all(px(2)),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BorderColor::default(),
+        )],
+    ));
+    let boxes = (0..CHARGES).map(|i| {
+        (
+            Charge(i),
+            Node {
+                height: px(5),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+        )
+    });
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            top: percent(54),
+            justify_content: JustifyContent::Center,
+            column_gap: px(5),
+            ..default()
+        })
+        .with_children(|row| {
+            for charge in boxes {
+                row.spawn(charge);
+            }
+        });
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            bottom: percent(53),
+            justify_content: JustifyContent::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            for i in 0..ROUNDS {
+                row.spawn((
+                    Round(i),
+                    Node {
+                        height: px(8),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                    children![(
+                        RoundFill(i),
+                        Node {
+                            height: percent(100),
+                            ..default()
+                        },
+                        BackgroundColor(Color::NONE),
+                    )],
+                ));
+            }
+        });
     let centered = |top| Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -196,8 +293,7 @@ fn update_connection(
 
 /// Whole seconds, where 0 only shows once the time is up.
 fn seconds_until(tick: u32, now: CurrentTick) -> u32 {
-    let left = f64::from(tick.saturating_sub(now.0));
-    (left / TICK_RATE).ceil() as u32
+    now.seconds_until(tick).ceil() as u32
 }
 
 fn update_clock(
@@ -310,30 +406,48 @@ fn update_scores(
 fn update_status(
     mut text: Single<&mut Text, With<StatusText>>,
     player: Option<
-        Single<(&Transform, &LinearVelocity, &Grounded, &Health, &Score), With<LocalPlayer>>,
+        Single<
+            (
+                &Transform,
+                &LinearVelocity,
+                &Grounded,
+                &Grapple,
+                &Gun,
+                &Health,
+                &Score,
+            ),
+            With<LocalPlayer>,
+        >,
     >,
     phase: Option<Single<&Phase>>,
     watched: Res<Watched>,
     input: Res<Controls>,
     field: AsteroidField,
     names: Query<&Name>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
 ) {
     let Some(player) = player.filter(|_| watched.0.is_none()) else {
         text.set_if_neq(Text::default());
         return;
     };
-    let (body, velocity, grounded, health, score) = *player;
+    let (body, velocity, grounded, grapple, gun, health, score) = *player;
     let lives = match phase.as_deref() {
         Some(Phase::Playing { .. }) => format!("\nLives {}  Kills {}", score.lives, score.kills),
         Some(Phase::Endless) => format!("\nKills {}", score.kills),
         _ => String::new(),
     };
-    let weapon = match input.weapon {
-        Weapon::RocketLauncher => "Rocket launcher",
-        Weapon::Shotgun => "Shotgun",
+    let weapon = input.weapon.name();
+    let loaded = (gun.loaded(input.weapon, &tuning))
+        .map_or_else(String::new, |(left, fit)| format!("  {left} / {fit}"));
+    let reloading = match gun.reload {
+        _ if gun.raised(input.weapon, tick.0) < 1.0 => "  switching",
+        Some(reload) if reload.weapon == input.weapon => "  reloading",
+        _ => "",
     };
     let boots = match (input.boots, grounded.0) {
         (false, _) => "off",
+        (true, false) if grapple.hook.is_some() => "waiting",
         (true, false) => "pulling",
         (true, true) => "on the ground",
     };
@@ -347,10 +461,154 @@ fn update_status(
             format!("{name}: {height:.0} m")
         });
     text.set_if_neq(Text(format!(
-        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}{lives}\n{weapon}",
+        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}{lives}\n{weapon}{loaded}{reloading}",
         velocity.length(),
         health.0.ceil()
     )));
+}
+
+/// Bright ones are ready. The next one grows until it is.
+fn update_charges(
+    mut boxes: Query<(&Charge, &mut Node, &mut BackgroundColor)>,
+    player: Option<Single<&Pak, (With<LocalPlayer>, Without<Dead>)>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    watched: Res<Watched>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+) {
+    const WIDTH: f32 = 22.0;
+
+    // The menu would be behind them.
+    let pak = player.filter(|_| watched.0.is_none() && is_captured(&cursor));
+    for (charge, mut node, mut color) in &mut boxes {
+        let exists = (charge.0 as f32) < tuning.pak_charges.round();
+        let filled = pak.as_ref().filter(|_| exists).map_or(0.0, |pak| {
+            (pak.charges(*tick, &tuning) - charge.0 as f32).clamp(0.0, 1.0)
+        });
+        let (width, shade) = match filled {
+            0.0 => (0.0, Color::NONE),
+            1.0 => (WIDTH, Color::srgba(1.0, 0.75, 0.2, 0.9)),
+            _ => (WIDTH * filled, Color::srgba(1.0, 1.0, 1.0, 0.3)),
+        };
+        if node.width != px(width) {
+            node.width = px(width);
+        }
+        color.set_if_neq(BackgroundColor(shade));
+    }
+}
+
+/// How full each box is, from 0 to 1.
+fn rounds(gun: &Gun, weapon: Weapon, now: u32, tuning: &Tuning) -> Vec<f32> {
+    let Some((left, fit)) = gun.loaded(weapon, tuning) else {
+        return Vec::new();
+    };
+    let progress = gun.reload.map(|reload| reload.progress(now));
+    if !weapon.loads_one_by_one() {
+        return vec![progress.unwrap_or(left as f32 / fit as f32)];
+    }
+    (0..fit.min(ROUNDS as u32))
+        .map(|i| match i.cmp(&left) {
+            Ordering::Less => 1.0,
+            Ordering::Equal => progress.unwrap_or(0.0),
+            Ordering::Greater => 0.0,
+        })
+        .collect()
+}
+
+/// Bright ones are in. The next one grows until it is.
+fn update_rounds(
+    mut boxes: Query<(&Round, &mut Node, &mut BackgroundColor), Without<RoundFill>>,
+    mut fills: Query<(&RoundFill, &mut Node, &mut BackgroundColor), Without<Round>>,
+    player: Option<Single<&Gun, (With<LocalPlayer>, Without<Dead>)>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    watched: Res<Watched>,
+    controls: Res<Controls>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+    time: Res<Time>,
+    mut lingers: Local<Option<(Weapon, f32)>>,
+) {
+    /// Of all boxes together.
+    const WIDTH: f32 = 130.0;
+    const GAP: f32 = 5.0;
+    /// Seconds that they stay after reloading, to see how it ended.
+    const LINGERS: f32 = 0.5;
+
+    let weapon = controls.weapon;
+    let gun = player.filter(|_| watched.0.is_none() && is_captured(&cursor));
+    let reloading = (gun.as_ref())
+        .and_then(|gun| gun.reload)
+        .is_some_and(|reload| reload.weapon == weapon);
+    *lingers = if reloading {
+        Some((weapon, LINGERS))
+    } else {
+        lingers
+            .map(|(of, left)| (of, left - time.delta_secs()))
+            .filter(|(of, left)| *of == weapon && *left > 0.0)
+    };
+    let filled = match gun {
+        Some(gun) if lingers.is_some() => rounds(&gun, weapon, tick.0, &tuning),
+        _ => Vec::new(),
+    };
+    let width = WIDTH / filled.len().max(1) as f32 - GAP;
+    for (round, mut node, mut color) in &mut boxes {
+        let exists = round.0 < filled.len();
+        let (width, gap) = if exists {
+            (width, GAP / 2.0)
+        } else {
+            (0.0, 0.0)
+        };
+        if node.width != px(width) {
+            node.width = px(width);
+            node.margin = UiRect::horizontal(px(gap));
+        }
+        let shade = if exists {
+            Color::srgba(0.45, 0.47, 0.55, 0.45)
+        } else {
+            Color::NONE
+        };
+        color.set_if_neq(BackgroundColor(shade));
+    }
+    for (round, mut node, mut color) in &mut fills {
+        let filled = filled.get(round.0).copied().unwrap_or(0.0);
+        if node.width != percent(100.0 * filled) {
+            node.width = percent(100.0 * filled);
+        }
+        let shade = match filled {
+            1.0 => Color::srgba(1.0, 1.0, 1.0, 0.95),
+            _ => Color::srgba(1.0, 1.0, 1.0, 0.5),
+        };
+        color.set_if_neq(BackgroundColor(shade));
+    }
+}
+
+fn update_hook_mark(
+    mut mark: Single<&mut BorderColor, With<HookMark>>,
+    player: Option<Single<&Grapple, (With<LocalPlayer>, Without<Dead>)>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    camera: Single<&Transform, With<Camera3d>>,
+    anchors: Anchors,
+    watched: Res<Watched>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+) {
+    let strength = match player {
+        Some(grapple) if watched.0.is_none() && is_captured(&cursor) => {
+            if let Some(hook) = grapple.hook {
+                if hook.length.is_some() { 0.9 } else { 0.6 }
+            } else if grapple.is_ready(tick.0)
+                && tuning.grapple_range > 0.0
+                && (anchors.aimed_at(camera.translation, camera.rotation, &tuning)).is_some()
+            {
+                0.45
+            } else {
+                0.0
+            }
+        }
+        _ => 0.0,
+    };
+    let color = Color::srgba(0.5, 0.9, 1.0, strength);
+    mark.set_if_neq(BorderColor::all(color));
 }
 
 fn react_to_hurt(

@@ -7,9 +7,11 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use crate::{
     combat::{Dead, Hurt},
     controls::PlayerInput,
+    grapple::Grapple,
+    pak::Pak,
     player::Player,
     rules::{self, Phase},
-    simulation::Simulation,
+    simulation::{CurrentTick, Simulation},
     weapons::{Shot, Weapon},
 };
 
@@ -31,8 +33,15 @@ pub struct Tally {
     /// In m. Divided by the time, it gives the average speed.
     pub travelled: f32,
     pub top_speed: f32,
+    /// Of the jump pak.
+    pub bursts: u32,
+    /// Of the grapple.
+    pub hooks: u32,
+    /// Seconds.
+    pub on_the_rope: f32,
     pub rockets: Used,
     pub shotgun: Used,
+    pub machine_gun: Used,
     /// Hit by their own rocket, and lived.
     pub rocket_jumps: u32,
     pub blew_themselves_up: u32,
@@ -53,6 +62,7 @@ impl Tally {
         match weapon {
             Weapon::RocketLauncher => &mut self.rockets,
             Weapon::Shotgun => &mut self.shotgun,
+            Weapon::MachineGun => &mut self.machine_gun,
         }
     }
 }
@@ -62,14 +72,22 @@ impl std::fmt::Display for Tally {
         let alive = self.alive.max(f32::EPSILON);
         write!(
             f,
-            "{}: alive for {:.0} s, boots off {:.0}% of it. Speed: average {:.0} m/s, top {:.0}",
+            "{}: alive for {:.0} s, boots off {:.0}% of it. Speed: average {:.0} m/s, top {:.0}. \
+             Jump pak: {} bursts. Grapple: {} hooks, on the rope {:.0}% of the time",
             self.name,
             self.alive,
             self.boots_off / alive * 100.0,
             self.travelled / alive,
             self.top_speed,
+            self.bursts,
+            self.hooks,
+            self.on_the_rope / alive * 100.0,
         )?;
-        for (name, used) in [("Rockets", self.rockets), ("Shotgun", self.shotgun)] {
+        for (name, used) in [
+            ("Rockets", self.rockets),
+            ("Shotgun", self.shotgun),
+            ("Machine gun", self.machine_gun),
+        ] {
             let Used {
                 shots,
                 damage,
@@ -90,11 +108,23 @@ impl std::fmt::Display for Tally {
 
 fn count(
     phase: Option<Single<&Phase>>,
-    players: Query<(Entity, &Name, &PlayerInput, &LinearVelocity, Has<Dead>), With<Player>>,
+    players: Query<
+        (
+            Entity,
+            &Name,
+            &PlayerInput,
+            &LinearVelocity,
+            &Pak,
+            &Grapple,
+            Has<Dead>,
+        ),
+        With<Player>,
+    >,
     mut shots: MessageReader<Shot>,
     mut hurt: MessageReader<Hurt>,
     mut tallies: ResMut<Tallies>,
     mut was_playing: Local<bool>,
+    tick: Res<CurrentTick>,
     time: Res<Time>,
 ) {
     let playing = matches!(phase.as_deref(), Some(Phase::Playing { .. }));
@@ -111,7 +141,7 @@ fn count(
     *was_playing = playing;
 
     let dt = time.delta_secs();
-    for (player, name, input, velocity, dead) in &players {
+    for (player, name, input, velocity, pak, grapple, dead) in &players {
         let tally = tallies.0.entry(player).or_default();
         if tally.name.is_empty() {
             tally.name = name.to_string();
@@ -121,18 +151,19 @@ fn count(
             tally.alive += dt;
             tally.travelled += speed * dt;
             tally.top_speed = tally.top_speed.max(speed);
+            tally.bursts += u32::from(pak.burst.is_some_and(|burst| burst.began_at == tick.0));
+            if let Some(hook) = grapple.hook {
+                tally.on_the_rope += dt;
+                tally.hooks += u32::from(hook.since == tick.0);
+            }
             if !input.boots {
                 tally.boots_off += dt;
             }
         }
     }
     for shot in shots.read() {
-        let weapon = match shot.pellets.is_empty() {
-            true => Weapon::RocketLauncher,
-            false => Weapon::Shotgun,
-        };
         if let Some(tally) = tallies.0.get_mut(&shot.shooter) {
-            tally.used(weapon).shots += 1;
+            tally.used(shot.weapon).shots += 1;
         }
     }
     for event in hurt.read() {

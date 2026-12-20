@@ -24,6 +24,13 @@ pub struct Tuning {
     pub jump_speed: f32,
     pub air_speed: f32,
     pub air_acceleration: f32,
+    pub pak_charges: f32,
+    pub pak_refill: f32,
+    pub pak_push: f32,
+    pub pak_length: f32,
+    pub grapple_range: f32,
+    pub grapple_delay: f32,
+    pub weapon_switch: f32,
     pub rocket_speed: f32,
     pub rocket_delay: f32,
     pub rocket_damage: f32,
@@ -31,11 +38,23 @@ pub struct Tuning {
     pub rocket_blast_radius: f32,
     pub rocket_knockback: f32,
     pub rocket_recoil: f32,
+    pub rocket_magazine: f32,
+    pub rocket_reload: f32,
+    pub shotgun_speed: f32,
     pub shotgun_delay: f32,
     pub shotgun_damage: f32,
     pub shotgun_spread: f32,
     pub shotgun_knockback: f32,
     pub shotgun_recoil: f32,
+    pub shotgun_magazine: f32,
+    pub shotgun_reload: f32,
+    pub machine_gun_speed: f32,
+    pub machine_gun_delay: f32,
+    pub machine_gun_damage: f32,
+    pub machine_gun_knockback: f32,
+    pub machine_gun_recoil: f32,
+    pub machine_gun_magazine: f32,
+    pub machine_gun_reload: f32,
     pub health_recovery: f32,
     pub health_for_kill: f32,
     pub lives: f32,
@@ -44,6 +63,8 @@ pub struct Tuning {
     pub results_delay: f32,
     pub respawn_delay: f32,
     pub arena_radius: f32,
+    pub cover: f32,
+    pub tick_rate: f32,
 }
 
 impl Default for Tuning {
@@ -52,7 +73,7 @@ impl Default for Tuning {
             gravity: 25.0,
             gravity_falloff: 1.0,
             gravity_minimum: 4.0,
-            orbit_drag: 0.5,
+            orbit_drag: 0.75,
             run_speed: 9.0,
             run_acceleration: 10.0,
             friction: 5.0,
@@ -60,6 +81,13 @@ impl Default for Tuning {
             jump_speed: 8.0,
             air_speed: 0.9,
             air_acceleration: 10.0,
+            pak_charges: 2.0,
+            pak_refill: 4.0,
+            pak_push: 10.0,
+            pak_length: 0.2,
+            grapple_range: 25.0,
+            grapple_delay: 1.0,
+            weapon_switch: 1.0,
             rocket_speed: 50.0,
             rocket_delay: 0.8,
             rocket_damage: 90.0,
@@ -67,11 +95,23 @@ impl Default for Tuning {
             rocket_blast_radius: 5.0,
             rocket_knockback: 18.0,
             rocket_recoil: 3.0,
+            rocket_magazine: 4.0,
+            rocket_reload: 1.0,
+            shotgun_speed: 120.0,
             shotgun_delay: 0.9,
             shotgun_damage: 8.0,
             shotgun_spread: 6.0,
             shotgun_knockback: 0.8,
             shotgun_recoil: 9.0,
+            shotgun_magazine: 2.0,
+            shotgun_reload: 1.0,
+            machine_gun_speed: 120.0,
+            machine_gun_delay: 0.14,
+            machine_gun_damage: 10.0,
+            machine_gun_knockback: 0.75,
+            machine_gun_recoil: 0.85,
+            machine_gun_magazine: 30.0,
+            machine_gun_reload: 2.0,
             health_recovery: 0.0,
             health_for_kill: 0.0,
             lives: 20.0,
@@ -80,6 +120,8 @@ impl Default for Tuning {
             results_delay: 12.0,
             respawn_delay: 1.5,
             arena_radius: 300.0,
+            cover: 2.0,
+            tick_rate: 64.0,
         }
     }
 }
@@ -94,11 +136,17 @@ pub struct Setting<'a> {
     pub value: &'a mut f32,
 }
 
+const MAP: &str = "Map";
 const MOVEMENT: &str = "Movement";
+const PAK: &str = "Jump pak";
+const GRAPPLE: &str = "Grapple";
+const WEAPONS: &str = "All weapons";
 const ROCKETS: &str = "Rocket launcher";
 const SHOTGUN: &str = "Shotgun";
+const MACHINE_GUN: &str = "Machine gun";
 const HEALTH: &str = "Health";
 const MATCH: &str = "Match";
+const NETWORK: &str = "Network";
 
 impl Tuning {
     #[rustfmt::skip]
@@ -107,6 +155,12 @@ impl Tuning {
             Setting { section, name, help, range, value }
         };
         vec![
+            setting(MAP, "cover", 0.0..=3.0, &mut self.cover,
+                "How much there is to hide behind. map.toml says what that is.\n\
+                 0  nothing but the asteroids\n\
+                 1  open\n\
+                 2  in between\n\
+                 3  crowded"),
             setting(MOVEMENT, "gravity", 0.0..=60.0, &mut self.gravity,
                 "How hard the boots pull at ground level, in m/s2."),
             setting(MOVEMENT, "gravity_falloff", 0.0..=4.0, &mut self.gravity_falloff,
@@ -117,8 +171,10 @@ impl Tuning {
             setting(MOVEMENT, "gravity_minimum", 0.0..=20.0, &mut self.gravity_minimum,
                 "The pull never fades below this, in m/s2, so the boots always bring you back."),
             setting(MOVEMENT, "orbit_drag", 0.0..=3.0, &mut self.orbit_drag,
-                "Slows sideways drifting high above an asteroid, so you land instead of\n\
-                 circling forever. Has almost no effect near the ground. 0 allows orbits."),
+                "Slows sideways drifting high above an asteroid while the boots are on, so you\n\
+                 land instead of circling forever. Only while you're moving away from it, so\n\
+                 falling past costs no speed: turn the boots off at the closest point for a\n\
+                 slingshot. 0 allows orbits."),
             setting(MOVEMENT, "run_speed", 1.0..=30.0, &mut self.run_speed,
                 "Top speed on the ground without bunny hopping, in m/s."),
             setting(MOVEMENT, "run_acceleration", 0.0..=30.0, &mut self.run_acceleration,
@@ -134,6 +190,23 @@ impl Tuning {
                  Small values are what make bunny hopping a skill."),
             setting(MOVEMENT, "air_acceleration", 0.0..=100.0, &mut self.air_acceleration,
                 "How sharply you can steer in the air. Fades along with the pull."),
+            setting(PAK, "pak_charges", 0.0..=5.0, &mut self.pak_charges,
+                "How many bursts you can have saved up. 0 turns the jump pak off."),
+            setting(PAK, "pak_refill", 0.5..=15.0, &mut self.pak_refill,
+                "Seconds until one of them is back. They come back one after the other."),
+            setting(PAK, "pak_push", 0.0..=40.0, &mut self.pak_push,
+                "Speed that one burst gives you, in m/s. For comparison: a jump gives 8, the\n\
+                 shotgun 9 and a rocket at your feet about 18."),
+            setting(PAK, "pak_length", 0.0..=1.0, &mut self.pak_length,
+                "Seconds that a burst takes. 0 is a single kick."),
+            setting(GRAPPLE, "grapple_range", 0.0..=150.0, &mut self.grapple_range,
+                "How far the grapple reaches, in m. Most gaps between the asteroids are about\n\
+                 50 m. 0 turns the grapple off."),
+            setting(GRAPPLE, "grapple_delay", 0.0..=10.0, &mut self.grapple_delay,
+                "Seconds between letting go and the next hook."),
+            setting(WEAPONS, "weapon_switch", 0.0..=3.0, &mut self.weapon_switch,
+                "Seconds before you can shoot after switching weapons. The first one in a new life\n\
+                 is ready at once."),
             setting(ROCKETS, "rocket_speed", 10.0..=150.0, &mut self.rocket_speed,
                 "How fast rockets fly, in m/s."),
             setting(ROCKETS, "rocket_delay", 0.1..=3.0, &mut self.rocket_delay,
@@ -149,6 +222,14 @@ impl Tuning {
                 "Speed a direct hit gives, in m/s. This is also your rocket jump."),
             setting(ROCKETS, "rocket_recoil", 0.0..=30.0, &mut self.rocket_recoil,
                 "Speed that firing pushes you back by, in m/s."),
+            setting(ROCKETS, "rocket_magazine", 0.0..=20.0, &mut self.rocket_magazine,
+                "How many rockets you can fire before you have to reload. 0 never has to."),
+            setting(ROCKETS, "rocket_reload", 0.1..=5.0, &mut self.rocket_reload,
+                "Seconds that each rocket takes to load. They go in one at a time, and you can\n\
+                 shoot before they're all in."),
+            setting(SHOTGUN, "shotgun_speed", 0.0..=400.0, &mut self.shotgun_speed,
+                "How fast the pellets fly, in m/s. 0 is instant. Then you aim at someone instead of\n\
+                 ahead of them."),
             setting(SHOTGUN, "shotgun_delay", 0.1..=3.0, &mut self.shotgun_delay,
                 "Seconds between shots."),
             setting(SHOTGUN, "shotgun_damage", 0.0..=30.0, &mut self.shotgun_damage,
@@ -159,6 +240,25 @@ impl Tuning {
                 "Speed each pellet gives whoever it hits, in m/s."),
             setting(SHOTGUN, "shotgun_recoil", 0.0..=30.0, &mut self.shotgun_recoil,
                 "Speed that firing pushes you back by, in m/s."),
+            setting(SHOTGUN, "shotgun_magazine", 0.0..=20.0, &mut self.shotgun_magazine,
+                "How many times you can fire before you have to reload. 0 never has to."),
+            setting(SHOTGUN, "shotgun_reload", 0.1..=5.0, &mut self.shotgun_reload,
+                "Seconds that reloading takes."),
+            setting(MACHINE_GUN, "machine_gun_speed", 0.0..=400.0, &mut self.machine_gun_speed,
+                "How fast bullets fly, in m/s. The slower, the further ahead of someone you have\n\
+                 to aim. 0 is instant."),
+            setting(MACHINE_GUN, "machine_gun_delay", 0.05..=1.0, &mut self.machine_gun_delay,
+                "Seconds between bullets."),
+            setting(MACHINE_GUN, "machine_gun_damage", 0.0..=50.0, &mut self.machine_gun_damage,
+                "Damage from each bullet."),
+            setting(MACHINE_GUN, "machine_gun_knockback", 0.0..=5.0, &mut self.machine_gun_knockback,
+                "Speed each bullet gives whoever it hits, in m/s."),
+            setting(MACHINE_GUN, "machine_gun_recoil", 0.0..=5.0, &mut self.machine_gun_recoil,
+                "Speed that each bullet pushes you back by, in m/s. Holding the trigger adds up."),
+            setting(MACHINE_GUN, "machine_gun_magazine", 0.0..=100.0, &mut self.machine_gun_magazine,
+                "How many bullets you can fire before you have to reload. 0 never has to."),
+            setting(MACHINE_GUN, "machine_gun_reload", 0.1..=5.0, &mut self.machine_gun_reload,
+                "Seconds that reloading takes."),
             setting(HEALTH, "health_recovery", 0.0..=20.0, &mut self.health_recovery,
                 "How much of your 100 health comes back each second while you're alive.\n\
                  0.0  never\n\
@@ -180,6 +280,11 @@ impl Tuning {
                 "Seconds between dying and coming back."),
             setting(MATCH, "arena_radius", 150.0..=1000.0, &mut self.arena_radius,
                 "Drift further than this from the middle of the arena, in m, and you die."),
+            setting(NETWORK, "tick_rate", 64.0..=128.0, &mut self.tick_rate,
+                "How often a second the game works out what happens: 64, 96 or 128. It's decided\n\
+                 when the server starts or you open a match, for everyone who joins. More means\n\
+                 that others see what you do a little sooner, and hits are more exact, but every\n\
+                 computer has more to do."),
         ]
     }
 }

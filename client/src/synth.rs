@@ -10,6 +10,19 @@ pub const RATE: u32 = 44_100;
 pub enum Sound {
     Rocket,
     Shotgun,
+    MachineGun,
+    /// A bullet or pellet hits something.
+    Strike,
+    /// Another weapon comes into your hand.
+    Draw,
+    /// It can shoot now.
+    Ready,
+    /// It can't shoot yet.
+    Dry,
+    /// The old magazine comes out.
+    Reload,
+    /// The new one is in.
+    Reloaded,
     Explosion,
     /// A rocket in flight. Repeats.
     Thrust,
@@ -19,38 +32,63 @@ pub enum Sound {
     Kill,
     /// Someone hit you.
     Hurt,
+    /// There isn't much health left.
+    Alarm,
     Death,
     BootsOn,
     BootsOff,
+    /// The boots pull you through the air. Repeats.
+    Hum,
+    /// The boots catch the ground.
+    Clunk,
+    /// The jump pak.
+    Burst,
+    /// It has another burst ready.
+    Charge,
+    /// The grapple catches something.
+    Hook,
+    Unhook,
+    /// Feet touch the ground, without magnets.
     Land,
-    /// Going fast. Repeats.
-    Rush,
     CountdownBeep,
     MatchStart,
     MatchOver,
 }
 
 impl Sound {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 28] = [
         Self::Rocket,
         Self::Shotgun,
+        Self::MachineGun,
+        Self::Strike,
+        Self::Draw,
+        Self::Ready,
+        Self::Dry,
+        Self::Reload,
+        Self::Reloaded,
         Self::Explosion,
         Self::Thrust,
         Self::Hit,
         Self::Kill,
         Self::Hurt,
+        Self::Alarm,
         Self::Death,
         Self::BootsOn,
         Self::BootsOff,
+        Self::Hum,
+        Self::Clunk,
+        Self::Burst,
+        Self::Charge,
+        Self::Hook,
+        Self::Unhook,
         Self::Land,
-        Self::Rush,
         Self::CountdownBeep,
         Self::MatchStart,
         Self::MatchOver,
     ];
 
     pub fn repeats(self) -> bool {
-        matches!(self, Self::Thrust | Self::Rush)
+        matches!(self, Self::Thrust | Self::Hum)
     }
 
     /// From -1 to 1. The loudest moment of every sound is the same, so how loud they are
@@ -63,19 +101,74 @@ impl Sound {
         let fade = |t: f32, speed: f32| (-t * speed).exp();
 
         let mut samples = match self {
-            // A thump, and gas rushing out behind it.
-            Self::Rocket => render(0.6, |t| {
-                let thump = tone.sine(45.0 + 130.0 * fade(t, 18.0)) * fade(t, 9.0);
-                let gas = dull.pass(noise.next(), 500.0 + 4000.0 * fade(t, 9.0)) * fade(t, 6.0);
-                crunch(thump * 1.6 + gas * 1.8, 48.0)
+            // Something heavy leaves a tube: deep and hollow, with gas rushing out behind it.
+            Self::Rocket => render(0.7, |t| {
+                let thump = tone.sine(48.0 + 80.0 * fade(t, 14.0)) * fade(t, 8.0);
+                let tube = second.sine(150.0 + 190.0 * fade(t, 22.0)) * fade(t, 13.0);
+                let swell = 1.0 - fade(t, 40.0);
+                let gas = dull.pass(noise.next(), 500.0 + 1800.0 * fade(t, 6.0)) * fade(t, 5.0);
+                crunch(thump * 1.5 + tube * 0.9 + gas * swell * 1.3, 40.0)
             }),
-            // A crack, with a heavy body under it.
-            Self::Shotgun => render(0.5, |t| {
+            // The widest crack of them all, and then the pump: back, forth.
+            Self::Shotgun => render(0.6, |t| {
                 let hiss = noise.next();
-                let crack = hiss * fade(t, 60.0);
-                let body = dull.pass(hiss, 250.0 + 3500.0 * fade(t, 16.0)) * fade(t, 10.0);
-                let thump = tone.sine(42.0 + 110.0 * fade(t, 30.0)) * fade(t, 13.0);
-                crunch(crack * 1.5 + body * 3.0 + thump * 1.4, 24.0)
+                let crack = hiss * fade(t, 45.0);
+                let body = dull.pass(hiss, 350.0 + 4500.0 * fade(t, 14.0)) * fade(t, 11.0);
+                let thump = tone.sine(58.0 + 120.0 * fade(t, 30.0)) * fade(t, 15.0);
+                let pump = |since: f32| if since < 0.0 { 0.0 } else { fade(since, 45.0) };
+                let slide = pump(t - 0.3) * 0.7 + pump(t - 0.42);
+                let metal = duller.pass(hiss, 3800.0) + second.sine(1150.0) * 0.25;
+                crunch(
+                    crack * 1.8 + body * 3.2 + thump * 1.2 + metal * slide * 0.55,
+                    20.0,
+                )
+            }),
+            // Short, dry and metallic, because the next one comes right after it.
+            Self::MachineGun => render(0.11, |t| {
+                let hiss = noise.next();
+                let crack = (hiss - dull.pass(hiss, 1200.0)) * fade(t, 130.0);
+                let knock = tone.sine(190.0 + 260.0 * fade(t, 70.0)) * fade(t, 45.0);
+                let bolt = second.square(760.0) * 0.3 + third.sine(2130.0) * 0.4;
+                crunch(crack * 1.5 + knock * 1.5 + bolt * fade(t, 75.0), 18.0)
+            }),
+            // Stone splinters, and something whirs away.
+            Self::Strike => render(0.16, |t| {
+                let chip = dull.pass(noise.next(), 4500.0) * fade(t, 70.0) * 1.8;
+                chip + tone.sine(1500.0 + 1900.0 * fade(t, 14.0)) * 0.3 * fade(t, 26.0)
+            }),
+            // Off the shoulder, and up.
+            Self::Draw => render(0.24, |t| {
+                let swish = dull.pass(noise.next(), 900.0 + 9000.0 * t) * fade(t, 14.0);
+                let click = tone.sine(690.0) * fade(t, 70.0);
+                swish * (1.0 - fade(t, 60.0)) * 2.0 + click * 0.5
+            }),
+            // One firm clack: go.
+            Self::Ready => render(0.16, |t| {
+                let ring = tone.sine(520.0) + second.sine(1310.0) * 0.5;
+                let snap = dull.pass(noise.next(), 4200.0) * fade(t, 85.0) * 2.0;
+                ring * fade(t, 34.0) + snap
+            }),
+            // Small and empty.
+            Self::Dry => render(0.06, |t| {
+                tone.sine(2350.0) * 0.5 * fade(t, 130.0) + noise.next() * fade(t, 230.0)
+            }),
+            // A click, and metal sliding away.
+            Self::Reload => render(0.22, |t| {
+                let click = tone.sine(1250.0) * 0.5 * fade(t, 70.0) + noise.next() * fade(t, 160.0);
+                let slide = dull.pass(noise.next(), 1500.0 + 5000.0 * t) * fade(t, 16.0);
+                click + slide * 0.9
+            }),
+            // Two clacks, the second one heavier.
+            Self::Reloaded => render(0.26, |t| {
+                const SECOND: f32 = 0.09;
+                let hiss = dull.pass(noise.next(), 3200.0);
+                let ring = tone.sine(820.0) * 0.4 + second.sine(310.0) * 0.6;
+                let first = (ring * 0.5 + hiss * 1.5) * fade(t, 65.0);
+                let since = t - SECOND;
+                if since < 0.0 {
+                    return first;
+                }
+                first + (ring + hiss * 2.2) * fade(since, 38.0)
             }),
             // Falls apart into rumble.
             Self::Explosion => render(1.5, |t| {
@@ -99,10 +192,20 @@ impl Sound {
                 let since = if t < 0.07 { t } else { t - 0.07 };
                 (tone.square(pitch) * 0.5 + second.sine(pitch * 2.0)) * fade(since, 11.0)
             }),
-            Self::Hurt => render(0.25, |t| {
-                let thud = tone.sine(65.0 + 150.0 * fade(t, 25.0)) * fade(t, 14.0);
-                let smack = dull.pass(noise.next(), 1200.0) * fade(t, 30.0);
-                crunch(thud * 1.8 + smack * 2.5, 24.0)
+            // Right on the suit: a thud that's felt, and a slap that small speakers can play too.
+            Self::Hurt => render(0.28, |t| {
+                let thud = tone.sine(85.0 + 190.0 * fade(t, 22.0)) * fade(t, 13.0);
+                let slap = dull.pass(noise.next(), 2600.0) * fade(t, 32.0);
+                let plate = second.saw(310.0 + 120.0 * fade(t, 30.0)) * fade(t, 22.0);
+                crunch(thud * 1.7 + slap * 2.4 + plate * 0.6, 16.0)
+            }),
+            // Two notes down, twice.
+            Self::Alarm => render(0.52, |t| {
+                let since = t % 0.13;
+                let pitch = if t % 0.26 < 0.13 { 930.0 } else { 620.0 };
+                (tone.square(pitch) * 0.4 + second.sine(pitch))
+                    * fade(since, 9.0)
+                    * (1.0 - fade(since, 600.0))
             }),
             // The suit powers down.
             Self::Death => render(0.9, |t| {
@@ -111,34 +214,81 @@ impl Sound {
                 let hiss = noise.next() * fade(t, 12.0);
                 crunch(dull.pass(whine + hiss, 1600.0) * 1.6 * fade(t, 3.2), 12.0)
             }),
-            // A hum that speeds up, and the clunk of metal catching.
-            Self::BootsOn => render(0.3, |t| {
-                const CLUNK: f32 = 0.05;
-                let hum = tone.saw(80.0 + 1600.0 * t) * 0.35 * fade((t - CLUNK).max(0.0), 40.0);
-                let since = t - CLUNK;
-                let clunk = if since < 0.0 {
+            // Magnets powering up, faster and faster.
+            Self::BootsOn => render(0.34, |t| {
+                let rise = (t / 0.26).min(1.0);
+                let whine = tone.saw(70.0 + 330.0 * rise * rise) * 0.5;
+                let sparkle = second.sine(280.0 + 1320.0 * rise * rise) * 0.35;
+                let hum = dull.pass(whine, 500.0 + 3500.0 * rise) + sparkle * rise;
+                let since = t - 0.26;
+                let lock = if since < 0.0 {
                     0.0
                 } else {
-                    let ring = second.sine(233.0) + third.sine(617.0) * 0.6;
-                    (ring + dull.pass(noise.next(), 2500.0) * fade(since, 60.0) * 2.0)
-                        * fade(since, 20.0)
+                    third.sine(660.0) * fade(since, 40.0)
                 };
-                hum + clunk
+                hum * (0.35 + 0.65 * rise) * fade(since.max(0.0), 45.0) + lock * 0.8
             }),
-            // Letting go, the other way around.
-            Self::BootsOff => render(0.28, |t| {
-                let click = dull.pass(noise.next(), 4000.0) * fade(t, 90.0) * 1.5;
-                let hum = tone.saw(60.0 + 260.0 * fade(t, 14.0)) * 0.5;
-                let ring = second.sine(410.0) * 0.4 * fade(t, 30.0);
-                click + duller.pass(hum, 1500.0) * fade(t, 11.0) + ring
+            // And down again, until nothing is left.
+            Self::BootsOff => render(0.42, |t| {
+                let click = duller.pass(noise.next(), 4000.0) * fade(t, 90.0) * 1.2;
+                let whine = tone.saw(45.0 + 355.0 * fade(t, 9.0)) * 0.5;
+                let sparkle = second.sine(120.0 + 1480.0 * fade(t, 11.0)) * 0.35;
+                let hum = dull.pass(whine, 300.0 + 3500.0 * fade(t, 9.0)) + sparkle;
+                click + hum * fade(t, 6.5)
+            }),
+            // Two notes that rub against each other, with a throb from the magnets. All of them
+            // fit into two seconds a whole number of times, so the second time around starts
+            // and ends the same.
+            Self::Hum => render(4.0, |t| {
+                let deep = tone.saw(82.0) + second.saw(83.5);
+                let ring = third.sine(328.0) * 0.5;
+                let throb = 0.75 + 0.25 * (t * TAU * 6.0).sin();
+                crunch((dull.pass(deep, 900.0) + ring) * throb * 0.6, 24.0)
+            })
+            .split_off(2 * RATE as usize),
+            // Heavy metal on rock. It rings for a moment, because now you're part of it.
+            Self::Clunk => render(0.45, |t| {
+                let thud = tone.sine(62.0 + 110.0 * fade(t, 40.0)) * fade(t, 14.0);
+                let plate = second.sine(233.0) + third.sine(617.0) * 0.55;
+                let snap = dull.pass(noise.next(), 3000.0) * fade(t, 65.0);
+                crunch(thud * 1.1 + plate * 1.1 * fade(t, 11.0) + snap * 3.2, 28.0)
+            }),
+            // Gas under pressure, all of it at once.
+            Self::Burst => render(0.4, |t| {
+                let swell = 1.0 - fade(t, 90.0);
+                let jet = dull.pass(noise.next(), 900.0 + 5000.0 * fade(t, 10.0));
+                let body = tone.saw(70.0 + 60.0 * fade(t, 12.0)) * 0.3;
+                crunch(
+                    (jet * 1.6 + body) * swell * fade((t - 0.14).max(0.0), 16.0),
+                    32.0,
+                )
+            }),
+            // A valve closes.
+            Self::Charge => render(0.14, |t| {
+                let swell = 1.0 - fade(t, 70.0);
+                let note = tone.sine(880.0) + second.sine(1320.0) * 0.5;
+                note * swell * fade(t, 24.0) + dull.pass(noise.next(), 5000.0) * 0.5 * fade(t, 60.0)
+            }),
+            // A line shooting out, and metal biting into rock.
+            Self::Hook => render(0.32, |t| {
+                const BITE: f32 = 0.07;
+                let since = t - BITE;
+                if since < 0.0 {
+                    let line = dull.pass(noise.next(), 2500.0 + 50_000.0 * t);
+                    return line * 0.8 + second.saw(300.0 + 9000.0 * t) * 0.15;
+                }
+                let ring = tone.sine(940.0) * 0.5 + third.sine(1510.0) * 0.35;
+                let crack = dull.pass(noise.next(), 3500.0) * fade(since, 70.0) * 2.0;
+                ring * fade(since, 16.0) + crack
+            }),
+            // Only a snap.
+            Self::Unhook => render(0.12, |t| {
+                let snap = dull.pass(noise.next(), 3000.0) * fade(t, 80.0) * 1.5;
+                snap + tone.sine(380.0 + 500.0 * fade(t, 40.0)) * 0.6 * fade(t, 35.0)
             }),
             Self::Land => render(0.16, |t| {
                 let thud = tone.sine(48.0 + 70.0 * fade(t, 35.0)) * fade(t, 22.0);
                 thud * 1.5 + dull.pass(noise.next(), 700.0) * 2.0 * fade(t, 40.0)
-            }),
-            Self::Rush => repeating(4.0, |_| {
-                let wind = dull.pass(noise.next(), 1100.0);
-                wind - duller.pass(wind, 220.0)
             }),
             Self::CountdownBeep => render(0.14, |t| {
                 (tone.square(440.0) * 0.4 + second.sine(440.0)) * fade(t, 14.0)
@@ -247,6 +397,25 @@ impl LowPass {
     }
 }
 
+/// With `channels` samples for every moment.
+#[cfg(test)]
+pub fn wave_file(samples: &[f32], channels: u16) -> Vec<u8> {
+    let data: Vec<u8> = (samples.iter())
+        .flat_map(|it| ((it * 32767.0) as i16).to_le_bytes())
+        .collect();
+    let mut file = b"RIFF".to_vec();
+    file.extend((36 + data.len() as u32).to_le_bytes());
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0");
+    file.extend(channels.to_le_bytes());
+    file.extend(RATE.to_le_bytes());
+    file.extend((RATE * 2 * u32::from(channels)).to_le_bytes());
+    file.extend((2 * channels).to_le_bytes());
+    file.extend(b"\x10\0data");
+    file.extend((data.len() as u32).to_le_bytes());
+    file.extend(data);
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,17 +450,7 @@ mod tests {
         let folder = std::path::Path::new("../target/sounds");
         std::fs::create_dir_all(folder).unwrap();
         for sound in Sound::ALL {
-            let data: Vec<u8> = (sound.samples().iter())
-                .flat_map(|it| ((it * 32767.0) as i16).to_le_bytes())
-                .collect();
-            let mut file = b"RIFF".to_vec();
-            file.extend((36 + data.len() as u32).to_le_bytes());
-            file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-            file.extend(RATE.to_le_bytes());
-            file.extend((RATE * 2).to_le_bytes());
-            file.extend(b"\x02\0\x10\0data");
-            file.extend((data.len() as u32).to_le_bytes());
-            file.extend(data);
+            let file = wave_file(&sound.samples(), 1);
             std::fs::write(folder.join(format!("{sound:?}.wav")), file).unwrap();
         }
     }

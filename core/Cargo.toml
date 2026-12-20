@@ -15,9 +15,10 @@ avian3d = { workspace = true, features = ["3d", "parry-f32", "parallel", "serial
 lightyear = { workspace = true, features = [
     "std", "client", "server", "replication", "prediction", "interpolation", "frame_interpolation", "input_native", "netcode", "avian3d", "webtransport",
 ] }
+bevy_replicon = { workspace = true, features = ["server"] }
 serde.workspace = true
+toml = "1.2"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-toml = "1.2"
 lightyear = { workspace = true, features = ["udp", "webtransport_self_signed"] }
 time = "0.3"
