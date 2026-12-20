@@ -537,7 +537,7 @@ What each of four players downloads and uploads while everyone runs, turns and s
 | 240 fps | 146 down, 45 up | 29 down, 6 up |
 | 60 fps, standing still | 33 down, 5 up | 9 down, 4 up |
 
-General compression (LZ4) saved only 1 or 2 more on top of packed inputs.
+General compression (LZ4) saved only 1 or 2 more on top of packed inputs. Tried again on 20 December, with packets bundled and lightyear's own LZ4 on every connection: at most 1% less, also with 36 bullets in flight. Most packets are under the 128 bytes where it starts, and the rest are numbers that don't repeat. Quantizing positions would do more, but nothing needs it at 30 to 50 kB/s.
 
 After that:
 
