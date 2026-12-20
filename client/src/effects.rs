@@ -163,6 +163,12 @@ struct HeldGun {
     weapon: Weapon,
     /// From 1 right after firing down to 0.
     kick: f32,
+    /// From 0 to 1, where it's held down low to be reloaded.
+    lowered: f32,
+    /// From 1 right after a rocket went in down to 0.
+    nudge: f32,
+    /// The reload it was on in the last frame, by the tick it ends on.
+    loading: Option<u32>,
 }
 
 /// Where the gun sits, seen from the eyes.
@@ -185,7 +191,13 @@ fn give_camera_guns(
     };
     let held = |weapon| {
         (
-            HeldGun { weapon, kick: 0.0 },
+            HeldGun {
+                weapon,
+                kick: 0.0,
+                lowered: 0.0,
+                nudge: 0.0,
+                loading: None,
+            },
             Transform::from_translation(GRIP),
             Visibility::default(),
         )
@@ -229,13 +241,24 @@ fn show_held_gun(
     controls: Res<Controls>,
     tick: Res<CurrentTick>,
     mut shots: MessageReader<Shot>,
+    tuning: Res<Tuning>,
     time: Res<Time>,
 ) {
-    /// In ticks.
-    const LOWERING: f32 = 16.0;
+    /// In seconds.
+    const LOWERING: f32 = 0.25;
 
+    let dt = time.delta_secs();
     // There's nobody to hold one in the menu.
     let reload = player.as_ref().and_then(|player| player.1.reload);
+    // Whether another one goes in after this. Holding the trigger shoots it right away.
+    let goes_on = player.as_ref().is_some_and(|player| {
+        let loaded = player.1.loaded(controls.weapon, &tuning);
+        controls.weapon.loads_one_by_one()
+            && !controls.fire
+            && loaded.is_some_and(|(left, fit)| left + 1 < fit)
+    });
+    // Comes up from below after switching, and arrives when it can shoot.
+    let raised = (player.as_ref()).map_or(1.0, |player| player.1.raised(controls.weapon, tick.0));
     let (player, dead) = player.map_or((None, true), |player| (Some(player.0), player.2));
     let fired = shots.read().any(|shot| Some(shot.shooter) == player);
     for (mut gun, mut transform, mut visibility) in &mut guns {
@@ -246,20 +269,37 @@ fn show_held_gun(
                 Weapon::RocketLauncher | Weapon::Shotgun => 1.0,
             }
         } else {
-            gun.kick * (-9.0 * time.delta_secs()).exp()
+            gun.kick * (-9.0 * dt).exp()
         };
-        // Down at the start of reloading, and up again just in time.
-        let lowered = reload
-            .filter(|reload| reload.weapon == gun.weapon)
-            .map_or(0.0, |reload| {
-                let since = tick.0.saturating_sub(reload.began_at);
-                let left = reload.done_at.saturating_sub(tick.0);
-                let part = (since.min(left) as f32 / LOWERING).min(1.0);
-                part * part * (3.0 - 2.0 * part)
-            });
-        transform.translation =
-            GRIP + Vec3::new(0.0, 0.03, 0.2) * gun.kick + Vec3::new(0.0, -0.22, 0.1) * lowered;
-        transform.rotation = Quat::from_rotation_x(0.35 * gun.kick - 0.7 * lowered);
+        // Down at the start of reloading, and up again just in time. A shot in between
+        // brings it up at once.
+        let reload = reload.filter(|reload| reload.weapon == gun.weapon);
+        let down = reload.is_some_and(|it| goes_on || it.done_at > tick.after(LOWERING));
+        let step = dt / LOWERING;
+        gun.lowered = match down {
+            _ if fired && held => 0.0,
+            true => (gun.lowered + step).min(1.0),
+            false => (gun.lowered - step).max(0.0),
+        };
+        gun.nudge *= (-10.0 * dt).exp();
+        if reload.is_some_and(|reload| gun.loading == Some(reload.began_at)) {
+            gun.nudge = 1.0;
+        }
+        gun.loading = reload.map(|reload| reload.done_at);
+        // Not so low that you can't see the rockets going in.
+        let depth = if gun.weapon.loads_one_by_one() {
+            0.55
+        } else {
+            1.0
+        };
+        let smooth = |part: f32| part * part * (3.0 - 2.0 * part);
+        let lowered = (depth * smooth(gun.lowered)).max(smooth(1.0 - raised));
+        transform.translation = GRIP
+            + Vec3::new(0.0, 0.03, 0.2) * gun.kick
+            + Vec3::new(0.0, -0.22, 0.1) * lowered
+            + Vec3::new(0.0, 0.06, 0.05) * gun.nudge;
+        transform.rotation =
+            Quat::from_rotation_x(0.35 * gun.kick - 0.7 * lowered + 0.25 * gun.nudge);
         visibility.set_if_neq(if held && !dead {
             Visibility::Inherited
         } else {
@@ -586,7 +626,7 @@ fn show_bursts(
     }
     *since_last %= EVERY;
     for (pak, body, visibility) in &players {
-        let Some(direction) = pak.pushing(tick.0, &tuning) else {
+        let Some(direction) = pak.pushing(*tick, &tuning) else {
             continue;
         };
         if *visibility == Visibility::Hidden {

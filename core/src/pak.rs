@@ -5,8 +5,11 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    arena::AsteroidField, combat::Dead, controls::PlayerInput, movement::near_ground,
-    player::Player, rules, simulation::CurrentTick, tuning::Tuning,
+    combat::Dead,
+    controls::PlayerInput,
+    player::{Footing, Player},
+    simulation::CurrentTick,
+    tuning::Tuning,
 };
 
 /// Only changes when someone presses or lets go of the key, so it's rarely sent. Everything
@@ -42,46 +45,45 @@ impl Default for Pak {
 
 impl Pak {
     /// How many charges there are, with the part of the next one that's already back.
-    pub fn charges(&self, now: u32, tuning: &Tuning) -> f32 {
-        let missing = self.full_at.saturating_sub(now) as f32 / refill_ticks(tuning) as f32;
+    pub fn charges(&self, now: CurrentTick, tuning: &Tuning) -> f32 {
+        let missing = self.full_at.saturating_sub(now.0) as f32 / refill_ticks(now, tuning) as f32;
         (tuning.pak_charges.round() - missing).max(0.0)
     }
 
     /// The way it's pushing right now.
-    pub fn pushing(&self, now: u32, tuning: &Tuning) -> Option<Vec3> {
+    pub fn pushing(&self, now: CurrentTick, tuning: &Tuning) -> Option<Vec3> {
         let burst = self.burst?;
-        let age = now.checked_sub(burst.began_at)?;
-        (age < burst_ticks(tuning)).then_some(burst.direction)
+        let age = now.0.checked_sub(burst.began_at)?;
+        (age < burst_ticks(now, tuning)).then_some(burst.direction)
     }
 }
 
-fn refill_ticks(tuning: &Tuning) -> u32 {
-    rules::ticks(tuning.pak_refill).max(1)
+fn refill_ticks(now: CurrentTick, tuning: &Tuning) -> u32 {
+    now.count(tuning.pak_refill).max(1)
 }
 
-fn burst_ticks(tuning: &Tuning) -> u32 {
-    rules::ticks(tuning.pak_length).max(1)
+fn burst_ticks(now: CurrentTick, tuning: &Tuning) -> u32 {
+    now.count(tuning.pak_length).max(1)
 }
 
 pub fn push_players(
     mut players: Query<
-        (&PlayerInput, &Position, &mut LinearVelocity, &mut Pak),
+        (&PlayerInput, &Footing, &mut LinearVelocity, &mut Pak),
         (With<Player>, Without<Dead>),
     >,
-    field: AsteroidField,
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
 ) {
-    let now = tick.0;
-    for (input, position, mut velocity, mut pak) in &mut players {
+    let now = *tick;
+    for (input, footing, mut velocity, mut pak) in &mut players {
         let mut next = *pak;
         // A press during a burst waits for its end, so that none is cut short.
         let busy = pak.pushing(now, &tuning).is_some();
         next.held = input.pak && (pak.held || !busy);
         if input.pak && !pak.held && !busy && pak.charges(now, &tuning) >= 1.0 {
-            next.full_at = pak.full_at.max(now) + refill_ticks(&tuning);
+            next.full_at = pak.full_at.max(now.0) + refill_ticks(now, &tuning);
             next.burst = Some(Burst {
-                began_at: now,
+                began_at: now.0,
                 direction: wanted_direction(input),
             });
         }
@@ -91,16 +93,15 @@ pub fn push_players(
             continue;
         };
         // People look down a little when they run. The ground would swallow that part.
-        if let Some(nearest) = field.attraction(position.0)
-            && near_ground(&nearest)
-            && direction.dot(nearest.up) < 0.0
+        if let Some(floor) = footing.0
+            && direction.dot(floor) < 0.0
         {
             direction = direction
-                .reject_from(nearest.up)
+                .reject_from(floor)
                 .try_normalize()
                 .unwrap_or(direction);
         }
-        velocity.0 += direction * tuning.pak_push / burst_ticks(&tuning) as f32;
+        velocity.0 += direction * tuning.pak_push / burst_ticks(now, &tuning) as f32;
     }
 }
 

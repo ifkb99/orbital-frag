@@ -22,10 +22,12 @@ use orbifrag_core::{
     controls::{Controls, PlayerInput},
     grapple::Grapple,
     host::{DedicatedServer, MOST_PLAYERS, own_address},
+    map::{Built, FOR_TESTS, Map, Place},
     net::{ConnectionStatus, Trouble, shots_differ},
     player::{self, LocalPlayer, Player, SpawnPoint},
     rules::{Phase, Score},
-    simulation::{CurrentTick, Simulation, TICK_RATE},
+    shapes::Kind,
+    simulation::{CurrentTick, STEPS, Simulation},
     tuning::Tuning,
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
@@ -145,6 +147,10 @@ fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
     })
 }
 
+fn test_map() -> Map {
+    Map::read(FOR_TESTS).unwrap()
+}
+
 fn endless() -> Tuning {
     Tuning {
         lives: 0.0,
@@ -168,6 +174,7 @@ fn machine<M>(game: impl Plugins<M>) -> App {
     app.add_plugins(game)
         // Most of these are about what happens during a fight, so no match gets in between.
         .insert_resource(endless())
+        .insert_resource(test_map())
         .init_resource::<Trace>()
         .init_resource::<Inputs>()
         .init_resource::<Shown>()
@@ -194,6 +201,10 @@ struct Match {
 
 impl Match {
     fn new(dedicated: bool, guests: usize, trouble: Trouble) -> Self {
+        Self::at(64, dedicated, guests, trouble)
+    }
+
+    fn at(tick_rate: u32, dedicated: bool, guests: usize, trouble: Trouble) -> Self {
         let port = free_port();
         let address = (Ipv4Addr::LOCALHOST, port).into();
         let host = if dedicated {
@@ -202,6 +213,8 @@ impl Match {
             player(Mode::Host { port }, trouble)
         };
         let mut machines = vec![host];
+        let mut tuning = machines[0].world_mut().resource_mut::<Tuning>();
+        tuning.tick_rate = tick_rate as f32;
         machines[0].update();
         machines.extend((0..guests).map(|_| player(join(address), trouble)));
         let mut game = Self { machines };
@@ -293,7 +306,7 @@ impl Match {
     /// about themselves, then about the others. Half a second of ticks is left out, as
     /// corrections could still be on their way.
     fn mistakes(&mut self, since: u32) -> (Vec<f32>, Vec<f32>) {
-        let settled = self.tick(0) - TICK_RATE as u32 / 2;
+        let settled = self.tick(0) - self.ticks(0) / 2;
         let (mut own, mut others) = (Vec::new(), Vec::new());
         for machine in 1..self.machines.len() {
             let me = self.own_name(machine);
@@ -316,11 +329,16 @@ impl Match {
 
     /// Ticks for which the host didn't have the input of someone who joined, and made do
     /// with their last one.
-    fn late_inputs(&self, since: u32) -> Vec<(String, u32)> {
+    fn late_inputs(&mut self, since: u32) -> Vec<(String, u32)> {
+        let names: Vec<_> = (0..self.machines.len())
+            .map(|i| (i > 0).then(|| self.own_name(i)))
+            .collect();
         let inputs = |i: usize| &self.machines[i].world().resource::<Inputs>().0;
         let mut late = Vec::new();
-        for machine in 1..self.machines.len() {
-            let name = format!("Player {}", machine + 1);
+        for (machine, name) in names.into_iter().enumerate() {
+            let Some(name) = name else {
+                continue;
+            };
             for tick in since..self.tick(0) {
                 let (Some(host), Some(own)) = (inputs(0).get(&tick), inputs(machine).get(&tick))
                 else {
@@ -338,6 +356,12 @@ impl Match {
         self.machines[machine].world().resource::<CurrentTick>().0
     }
 
+    /// In a second.
+    fn ticks(&self, machine: usize) -> u32 {
+        let tick = self.machines[machine].world().resource::<CurrentTick>();
+        tick.count(1.0)
+    }
+
     /// Of whoever plays at that machine.
     fn own_name(&mut self, machine: usize) -> String {
         let world = self.machines[machine].world_mut();
@@ -353,7 +377,8 @@ impl Match {
             let input = inputs.get(&tick)?.get(who)?;
             Some((input.fire, input.reload, input.weapon))
         };
-        (tick.saturating_sub(16)..tick).any(|before| did(before) != did(tick))
+        let recent = self.ticks(0) / 4;
+        (tick.saturating_sub(recent)..tick).any(|before| did(before) != did(tick))
     }
 
     fn replays(&self, machine: usize) -> (u32, u32) {
@@ -371,7 +396,10 @@ const BAD_WIFI: Trouble = Trouble {
 
 /// Three players run, turn, jump, and switch their boots.
 fn move_about(dedicated: bool, trouble: Trouble) {
-    let mut game = Match::new(dedicated, 2, trouble);
+    move_about_in(Match::new(dedicated, 2, trouble), dedicated, trouble);
+}
+
+fn move_about_in(mut game: Match, dedicated: bool, trouble: Trouble) {
     let since = game.tick(0);
     // Nobody plays at a dedicated server.
     let players = usize::from(dedicated)..game.machines.len();
@@ -441,6 +469,125 @@ fn everyone_sees_the_same_match_on_a_bad_connection() {
 }
 
 #[test]
+fn everyone_sees_the_same_match_at_96_ticks() {
+    move_about_in(Match::at(96, false, 2, BAD_WIFI), false, BAD_WIFI);
+}
+
+#[test]
+fn everyone_sees_the_same_match_at_128_ticks() {
+    move_about_in(Match::at(128, false, 2, BAD_WIFI), false, BAD_WIFI);
+}
+
+/// Like between continents. When replays couldn't go back far enough, others were metres
+/// away from where they should be.
+#[test]
+fn everyone_sees_the_same_match_from_far_away() {
+    let trouble = Trouble {
+        ping_ms: 300,
+        loss: 0.01,
+    };
+    for tick_rate in [64, 128] {
+        let game = Match::at(tick_rate, true, 2, trouble);
+        move_about_in(game, true, trouble);
+    }
+}
+
+/// Puts everyone on the real map, with all of its cover.
+fn use_the_real_map(game: &mut Match) {
+    let host = game.machines[0].world_mut();
+    host.insert_resource(Map::default());
+    host.resource_mut::<Tuning>().cover = 3.0;
+    let all = Map::default().built(3).count();
+    for machine in 0..game.machines.len() {
+        game.run_until("the map", |game| game.count::<With<Built>>(machine) == all);
+        assert_eq!(
+            *game.machines[machine].world().resource::<Map>(),
+            Map::default()
+        );
+    }
+}
+
+#[test]
+fn everyone_sees_the_same_match_between_roofs_and_walls() {
+    let mut game = Match::new(false, 2, BAD_WIFI);
+    use_the_real_map(&mut game);
+    let map = Map::default();
+    // On a roof, in front of its ramp, and on something that floats.
+    let roof = map.structures.iter().find(|it| it.kind == Kind::Deck);
+    let roof = roof.unwrap();
+    let on_the_roof = |at: [f32; 2], height: f32| {
+        map.standing(&Place {
+            on: roof.on.clone(),
+            at,
+            height,
+        })
+    };
+    game.place(
+        "Player 1",
+        on_the_roof([roof.at[0] + 4.0, roof.at[1]], roof.size.y + 0.1),
+        Vec3::ZERO,
+    );
+    game.place(
+        "Player 2",
+        on_the_roof([roof.at[0] - 22.0, roof.at[1]], 0.0),
+        Vec3::ZERO,
+    );
+    let slab = map.floating[0].position;
+    game.place("Player 3", slab + Vec3::Y * 3.0, Vec3::ZERO);
+    game.run(1.0);
+    move_about_in(game, false, BAD_WIFI);
+}
+
+#[test]
+fn the_hosts_map_counts_until_you_leave() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    use_the_real_map(&mut game);
+    // A change while playing.
+    let mut changed = Map::default();
+    changed.structures.truncate(3);
+    changed.floating.clear();
+    game.machines[0].insert_resource(changed);
+    game.run_until("the change", |game| game.count::<With<Built>>(1) == 3);
+
+    let mut switch = game.machines[1].world_mut().resource_mut::<Switch>();
+    switch.to(Mode::Solo);
+    game.run_until("their own map", |game| {
+        game.count::<With<Built>>(1) == 0 && game.count::<With<Player>>(1) == 7
+    });
+    assert_eq!(*game.machines[1].world().resource::<Map>(), test_map());
+}
+
+/// That's when clocks are still settling. If one jumps, the host has other inputs for a few
+/// ticks. These differ on every tick, as otherwise it wouldn't show.
+#[test]
+fn inputs_are_on_time_right_after_joining_at_any_rate() {
+    let trouble = Trouble {
+        ping_ms: 300,
+        loss: 0.0,
+    };
+    for tick_rate in [64, 96, 128] {
+        let mut game = Match::at(tick_rate, true, 1, trouble);
+        let since = game.tick(0);
+        for _ in 0..300 {
+            game.control(1, |controls| {
+                controls.look *= Quat::from_rotation_y(0.05);
+            });
+            game.step();
+        }
+        // Until the last of them had time to arrive.
+        let until = game.tick(0);
+        game.run(0.4);
+        let late = game.late_inputs(since);
+        let late = late.iter().filter(|(_, tick)| *tick < until).count();
+        println!(
+            "{late} of {} inputs late at {tick_rate} ticks",
+            until - since
+        );
+        assert!(late < (until - since) as usize / 30);
+    }
+}
+
+#[test]
 fn any_ping_can_be_pretended() {
     for ping_ms in [1, 10, 19, 20] {
         Match::new(false, 1, Trouble { ping_ms, loss: 0.0 });
@@ -478,7 +625,7 @@ fn everyone_sees_the_same_match_on_a_server_without_a_window() {
 fn shoot_the_host(trouble: Trouble) {
     let mut game = Match::new(false, 1, trouble);
     let (host, guest) = ("Player 1", "Player 2");
-    let floor = player::spawn_point(0);
+    let floor = test_map().start(0);
     game.place(guest, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
     game.run(0.5);
 
@@ -537,11 +684,10 @@ fn a_hit_happens_once_on_every_machine_on_a_bad_connection() {
 fn the_host_sees_the_shots_of_others_and_they_see_the_hosts() {
     let mut game = Match::new(false, 1, BAD_WIFI);
     for shooter in 0..2 {
+        game.control(shooter, |controls| controls.weapon = Weapon::Shotgun);
+        game.run(1.5);
         let before = [game.shown(0).shots, game.shown(1).shots];
-        game.control(shooter, |controls| {
-            controls.weapon = Weapon::Shotgun;
-            controls.fire = true;
-        });
+        game.control(shooter, |controls| controls.fire = true);
         game.run(1.5);
         game.control(shooter, |controls| controls.fire = false);
         game.run(0.5);
@@ -561,7 +707,7 @@ fn shoot_someone_flying_past(shooter: usize, pellet_speed: f32) {
     tuning.shotgun_speed = pellet_speed;
     let names = ["Player 1", "Player 2"];
     let (me, target) = (names[shooter], names[1 - shooter]);
-    let floor = player::spawn_point(0);
+    let floor = test_map().start(0);
     game.control(1 - shooter, |controls| controls.boots = false);
     game.control(shooter, |controls| controls.weapon = Weapon::Shotgun);
     game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
@@ -658,11 +804,82 @@ fn everyone_agrees_on_when_a_gun_is_reloaded() {
     assert!(shots[0].abs_diff(shots[1]) <= 2, "{shots:?} shots");
 }
 
+/// Rockets go in one by one, and shooting interrupts that.
+#[test]
+fn everyone_agrees_on_how_many_rockets_are_in() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    let me = "Player 2";
+    let guns = |game: &mut Match| [0, 1].map(|i| game.get::<Gun>(i, me).unwrap());
+    let left = |gun: &Gun| {
+        (gun.loaded(Weapon::RocketLauncher, &Tuning::default()))
+            .unwrap()
+            .0
+    };
+    game.aim(1, Vec3::ZERO, Vec3::Y);
+    game.control(1, |controls| controls.fire = true);
+    game.run_until("the launcher to be empty", |game| {
+        guns(game).iter().all(|gun| gun.reload.is_some())
+    });
+    game.control(1, |controls| controls.fire = false);
+    game.run_until("two rockets", |game| {
+        guns(game).iter().all(|gun| left(gun) == 2)
+    });
+    let both = guns(&mut game);
+    assert_eq!(both[0], both[1]);
+    game.control(1, |controls| controls.fire = true);
+    game.run_until("a shot", |game| left(&guns(game)[1]) == 1);
+    game.control(1, |controls| controls.fire = false);
+    game.run(1.5);
+    let both = guns(&mut game);
+    assert_eq!(both[0], both[1]);
+    assert_eq!((left(&both[0]), both[0].reload), (1, None));
+}
+
+/// Whoever stays where they are isn't sent again and again, so a machine that got it wrong
+/// can't count on being told. It has to notice that nothing changed.
+#[test]
+fn being_wrong_about_someone_who_stays_put_is_corrected() {
+    for (dedicated, floating) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut game = Match::new(dedicated, 2, BAD_WIFI);
+        let names = [game.own_name(1), game.own_name(2)];
+        if floating {
+            for machine in 1..=2 {
+                game.control(machine, |controls| controls.boots = false);
+            }
+            // Or the boots would still pull for a moment after they're put there.
+            game.run(0.3);
+            for (machine, name) in names.iter().enumerate() {
+                let at = Vec3::new(machine as f32 * 20.0, -100.0, 0.0);
+                game.place(name, at, Vec3::ZERO);
+            }
+        }
+        game.run(1.0);
+        for who in &names {
+            let player = game.find(1, who);
+            let place = game.whereabouts(0, who);
+            let world = game.machines[1].world_mut();
+            let wrong = (player, place + Vec3::splat(2.0), Vec3::ZERO);
+            world.resource_mut::<Moves>().0.push(wrong);
+            game.run_until("the mistake", |game| {
+                game.machines[1].world().resource::<Moves>().0.is_empty()
+            });
+            let off = |game: &Match| game.whereabouts(1, who).distance(place);
+            assert!(off(&game) > 1.0, "it never got {who} wrong");
+            game.run(1.0);
+            let off = off(&game);
+            assert!(
+                off < 0.05,
+                "still {off} m off about {who}, floating: {floating}"
+            );
+        }
+    }
+}
+
 /// As many as the game is made for, all holding the trigger, on a server of their own.
 #[test]
 fn four_people_shooting_do_not_flood_the_network() {
-    let measure = |(weapon, pellet_speed): (Option<Weapon>, f32)| {
-        let mut game = Match::new(true, 4, BAD_WIFI);
+    let measure = |tick_rate, (weapon, pellet_speed): (Option<Weapon>, f32)| {
+        let mut game = Match::at(tick_rate, true, 4, BAD_WIFI);
         let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
         tuning.shotgun_speed = pellet_speed;
         // The worst case: nobody ever has to stop.
@@ -671,7 +888,7 @@ fn four_people_shooting_do_not_flood_the_network() {
         for guest in 1..=4 {
             game.place(
                 &format!("Player {guest}"),
-                player::spawn_point(guest),
+                test_map().start(guest),
                 Vec3::ZERO,
             );
         }
@@ -681,7 +898,7 @@ fn four_people_shooting_do_not_flood_the_network() {
             // join in the same order.
             let who = game.own_name(guest);
             let up = game.get::<Rotation>(0, &who).unwrap().0 * Vec3::Y;
-            let out = game.whereabouts(0, &who) - orbifrag_core::arena::CENTER;
+            let out = game.whereabouts(0, &who) - test_map().middle;
             game.aim(guest, Vec3::ZERO, up + out.normalize());
             game.control(guest, |controls| {
                 controls.fire = weapon.is_some();
@@ -713,7 +930,7 @@ fn four_people_shooting_do_not_flood_the_network() {
             (bytes, packets)
         });
         println!(
-            "{weapon:?}, {in_flight} in flight, pellets at {pellet_speed} m/s: the server gets {:.1} kB/s in {:.0} \
+            "{tick_rate} ticks, {weapon:?}, {in_flight} in flight, pellets at {pellet_speed} m/s: the server gets {:.1} kB/s in {:.0} \
              packets, a player {:.1} kB/s in {:.0}. Replays and replayed ticks: {:?}",
             rates[0].0,
             rates[0].1,
@@ -721,14 +938,24 @@ fn four_people_shooting_do_not_flood_the_network() {
             rates[1].1,
             game.replays(1)
         );
+        // One for each step, and a few that the connection itself needs. Many bullets don't
+        // fit into one.
+        let packets = rates[1].1;
+        assert!(
+            weapon.is_some() || packets < STEPS as f32 * 1.2,
+            "{packets} packets a second"
+        );
         rates[1].0
     };
-    let calm = measure((None, 0.0));
+    let calm = measure(64, (None, 0.0));
+    // Nobody moves, so hardly anything changes. It was 45 when all of it was sent anyway.
+    assert!(calm < 30.0, "{calm} kB/s while nothing happens");
+    let faster = measure(128, (None, 0.0));
+    assert!(faster < 40.0, "{faster} kB/s while nothing happens");
     for case in [(Weapon::MachineGun, 0.0), (Weapon::Shotgun, 120.0)] {
-        let extra = measure((Some(case.0), case.1)) - calm;
+        let extra = measure(64, (Some(case.0), case.1)) - calm;
         println!("{extra:.1} kB/s more than when nobody shoots");
-        // Not as a multiple: how much there is without shooting depends on the frame rate.
-        // On a busy computer, this still varies by 20.
+        // On a busy computer, this varies by 20.
         assert!(extra < 120.0, "{extra} kB/s more with {case:?}");
     }
 }
@@ -742,7 +969,7 @@ fn aiming_ahead_works_on_a_bad_connection() {
         let mut game = Match::new(false, 1, BAD_WIFI);
         let names = ["Player 1", "Player 2"];
         let (me, target) = (names[shooter], names[1 - shooter]);
-        let floor = player::spawn_point(0);
+        let floor = test_map().start(0);
         game.control(1 - shooter, |controls| controls.boots = false);
         game.control(shooter, |controls| controls.weapon = Weapon::MachineGun);
         game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
@@ -833,7 +1060,10 @@ fn the_hosts_settings_count_for_everyone() {
     let mut game = Match::new(false, 1, Trouble::default());
     let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
     tuning.jump_speed = 12.5;
+    // This one only counts for the next match.
+    tuning.tick_rate = 128.0;
     game.run(0.5);
+    assert_eq!((game.ticks(0), game.ticks(1)), (64, 64));
     assert_eq!(
         game.machines[1].world().resource::<Tuning>().jump_speed,
         12.5
@@ -959,6 +1189,44 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Someone who closes the game and comes back is there twice for a few seconds.
+#[test]
+fn coming_back_alone_does_not_start_a_match() {
+    let port = free_port();
+    let host = (Ipv4Addr::LOCALHOST, port).into();
+    let mut game = Match {
+        machines: vec![server(port, None, Trouble::default())],
+    };
+    let phase = |game: &mut Match| {
+        let world = game.machines[0].world_mut();
+        *world.query::<&Phase>().single(world).unwrap()
+    };
+    let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+    tuning.lives = 20.0;
+    game.step();
+    game.machines.push(player(join(host), Trouble::default()));
+    game.run_until("the first to join", |game| {
+        game.count::<With<Player>>(1) == 1
+    });
+    game.run(2.0);
+    assert_eq!(phase(&mut game), Phase::Waiting);
+
+    // Without saying goodbye.
+    game.machines.pop();
+    game.machines.push(player(join(host), Trouble::default()));
+    game.run_until("them to be there twice", |game| {
+        game.count::<With<Player>>(0) == 2
+    });
+    game.run_until("the old one to be gone", |game| {
+        assert_eq!(phase(game), Phase::Waiting);
+        game.count::<With<Player>>(0) == 1
+    });
+    game.machines.push(player(join(host), Trouble::default()));
+    game.run_until("the match to begin with two", |game| {
+        matches!(phase(game), Phase::Countdown { .. })
+    });
+}
+
 #[test]
 fn joining_nobody_says_so() {
     let host = (Ipv4Addr::LOCALHOST, 9).into();
@@ -976,22 +1244,29 @@ fn joining_nobody_says_so() {
 #[test]
 #[ignore = "takes 45 seconds"]
 fn a_long_fight_stays_fair_and_fast() {
-    fight_for_long(0.0);
+    fight_for_long(64, 0.0);
 }
 
 #[test]
 #[ignore = "takes 45 seconds"]
 fn a_long_fight_with_flying_pellets_does_too() {
-    fight_for_long(120.0);
+    fight_for_long(64, 120.0);
 }
 
-fn fight_for_long(pellet_speed: f32) {
+#[test]
+#[ignore = "takes 45 seconds"]
+fn a_long_fight_at_128_ticks_does_too() {
+    fight_for_long(128, 120.0);
+}
+
+fn fight_for_long(tick_rate: u32, pellet_speed: f32) {
     const ROUNDS: usize = 150;
-    let mut game = Match::new(false, 2, BAD_WIFI);
+    let mut game = Match::at(tick_rate, false, 2, BAD_WIFI);
     let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
     tuning.shotgun_speed = pellet_speed;
-    // They switch weapons every second and a half. If that cancelled every reload, everyone
-    // would soon stand there with nothing to shoot.
+    // They switch weapons every second and a half. If that took up most of the time and
+    // cancelled every reload, everyone would soon stand there with nothing to shoot.
+    tuning.weapon_switch = 0.2;
     tuning.rocket_reload = 0.5;
     tuning.shotgun_reload = 0.5;
     tuning.machine_gun_reload = 0.5;
@@ -1122,9 +1397,9 @@ fn fight_for_long(pellet_speed: f32) {
 /// How far apart two machines were about anyone, over the last second and a half.
 fn apart(game: &Match, a: usize, b: usize) -> f32 {
     let trace = |i: usize| &game.machines[i].world().resource::<Trace>().0;
-    let newest = game.tick(a).min(game.tick(b)) - TICK_RATE as u32 / 2;
+    let newest = game.tick(a).min(game.tick(b)) - game.ticks(a) / 2;
     let mut worst: f32 = 0.0;
-    for tick in newest - TICK_RATE as u32..newest {
+    for tick in newest - game.ticks(a)..newest {
         let (there, here) = (&trace(a)[&tick], &trace(b)[&tick]);
         assert_eq!(there.len(), here.len(), "on tick {tick}");
         for (name, place) in there {
@@ -1151,6 +1426,7 @@ fn one_game_can_play_many_matches() {
     let own = endless();
     let theirs = Tuning {
         run_speed: 12.0,
+        tick_rate: 128.0,
         ..endless()
     };
     game.machines[0].insert_resource(theirs.clone());
@@ -1183,6 +1459,7 @@ fn one_game_can_play_many_matches() {
         });
         game.run(1.0);
         assert_eq!(tuning(&game), theirs);
+        assert_eq!((game.ticks(0), game.ticks(1)), (128, 128));
         assert_eq!(game.count::<With<LocalPlayer>>(1), 1);
         run_about(&mut game);
         let off = apart(&game, 0, 1);
@@ -1192,6 +1469,7 @@ fn one_game_can_play_many_matches() {
         go(&mut game, Mode::Menu);
         assert_eq!(game.count::<With<Player>>(1), 0, "after leaving");
         assert_eq!(tuning(&game), own);
+        assert_eq!(game.ticks(1), 64);
         game.run(0.5);
         assert_eq!(game.count::<With<Player>>(0), 1, "still on the server");
     }
@@ -1208,6 +1486,7 @@ fn one_game_can_play_many_matches() {
     run_about(&mut game);
     let off = apart(&game, 1, 2);
     assert!(off < 0.05, "{off} m apart when hosting");
+    assert_eq!((game.ticks(1), game.ticks(2)), (64, 64));
     assert_eq!(game.count::<With<Player>>(0), 0, "on the empty server");
 
     // The host leaves. The same port can be used again right away.
@@ -1257,7 +1536,7 @@ fn a_whole_match_goes_the_same_for_everyone() {
                 trace[&tick][name]
             };
             let place = at(0, began_at);
-            let nearest = (0..player::PLACES).map(|n| player::spawn_point(n).distance(place));
+            let nearest = (0..8).map(|n| test_map().start(n).distance(place));
             assert!(nearest.fold(f32::MAX, f32::min) < 0.3, "{name} at {place}");
             for i in 1..3 {
                 let (before, then) = (at(i, began_at - 1), at(i, began_at));

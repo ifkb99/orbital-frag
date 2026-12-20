@@ -10,11 +10,12 @@ Controls
   WASD              move
   Space             jump (hold it to keep hopping)
   Shift             jump pak: a burst where the movement keys point
-  Middle click, C   grapple: hold it to hook on to the asteroid you aim at
+  Middle click, C   grapple: hold it to hook on to what you aim at
   Right click, F    mag boots on/off
   Left click        shoot
-  1, 2, 3           rocket launcher, shotgun, machine gun
-  R                 reload (an empty weapon does it by itself)
+  1, 2, 3           rocket launcher, shotgun, machine gun. Switching takes a second
+  R                 reload (an empty weapon does it by itself). Rockets go in one
+                    at a time, and you can shoot before they're all in
   Q, E              roll, with the boots off
   Tab               scores
   Esc               menu
@@ -27,4 +28,6 @@ Playing on your own network
 
 Files
   server.toml       the rules for matches you host, with an explanation for each
+  map.toml          the map for matches you host. Change it while you play: it updates
+                    as soon as you save it
   logs              if something goes wrong, the newest file in here says why

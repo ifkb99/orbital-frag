@@ -228,7 +228,7 @@ The question it answers: do lives and a clock make each fight matter? Not in it:
 
 **How a match goes**
 
-1. Waiting: with fewer than two players, you can move, shoot and respawn freely. Nothing counts.
+1. Waiting: with fewer than two players, you can move, shoot and respawn freely. Nothing counts. Someone who closed the game or reloaded the page doesn't count as a second player, although the server only drops them after five seconds.
 2. Countdown: 5 seconds, still warming up.
 3. Playing: everyone starts in a place of their own, with 20 lives, for at most 10 minutes. At 0 lives you're out, and you watch the others.
 4. Results: 12 seconds in which nobody can hurt each other. Then the next match begins by itself.
@@ -335,7 +335,7 @@ Phase 3.7 made it possible to play in a browser. This makes it good. Nothing her
 
 **p2p later:** browsers can't accept connections, so p2p needs WebRTC, which lightyear 0.31 doesn't include, plus a small server to introduce players to each other. Revisit it if lightyear gains WebRTC, or if running a server becomes a burden.
 
-## Phases 7 to 11: fun with two to four players
+## Phases 7 to 12: fun with two to four players
 
 | | |
 |---|---|
@@ -425,8 +425,10 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 - Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 120 m/s and end after 160 m. So at 30 m, you aim 5 m ahead of someone who drifts by at 20 m/s.
 - `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 120 now, like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
-- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 30 bullets. Reloading takes 2 seconds, or 1 for the shotgun. R starts it, and an empty weapon does it by itself. Switching weapons cancels it, so when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
-- Others hear it when you start to reload close to them.
+- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 30 bullets. Reloading takes 2 seconds for the machine gun and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
+- Switching weapons takes a second (`weapon_switch`) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
+- While you reload, boxes above the crosshair show how far along it is: one for each rocket, or a single one for the whole magazine of the other weapons. The gun jerks and clicks with every rocket that goes in, a bit higher each time.
+- Others hear it when you start to reload close to them, and more quietly every rocket after the first.
 - So every gun is still an engine, but one with pauses. How much ammo you have in total is unlimited until there's something to pick up (Phase 10).
 
 With perfect aim at someone who stays where they are, in damage per second:
@@ -439,7 +441,7 @@ With perfect aim at someone who stays where they are, in damage per second:
 | 15 m | 27 | 71 | 25 | 51 |
 | 30 m | 9 | 70 | 8 | 51 |
 
-Direct hits with rockets do 113 a second from any distance, or 83 with reloading, but they're the easiest to dodge.
+Direct hits with rockets do 113 a second from any distance, or 90 with reloading, but they're the easiest to dodge.
 
 | Holding the trigger, boots off | Speed after 2.7 seconds |
 |---|---|
@@ -447,32 +449,43 @@ Direct hits with rockets do 113 a second from any distance, or 83 with reloading
 | Machine gun | 16 m/s, without jerks |
 | Shotgun | 27 m/s, in three kicks |
 
-- With four people holding the trigger on a bad connection and shooting into open space, machine guns add 50 to 60 kB per second to what each one receives, which is about 45 without any shooting. The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
+- With four people holding the trigger on a bad connection and shooting into open space, machine guns add 50 to 60 kB per second to what each one receives, which is about 7 while nobody does anything (45 before Phase 11). The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
 - When someone lets go of the trigger or switches weapons, the others may see one or two bullets more than were really fired. They never hurt anyone.
 
 **What to try:** win a match with each weapon alone. Then see in the log which ones people really use.
 
 **Done when:** nobody wins with only one weapon, and nobody asks what one is for.
 
-## Phase 10: The map
+## Phase 10: The map (first half built, needs a playtest)
 
 **The question:** how much open space, and how much to hide behind?
 
-**First, so that trying is cheap**
+**First, so that trying is cheap** (built)
 
 - The map moves out of the code into a file, which the host sends to everyone. The host can change it while people play, like `server.toml`. Otherwise, everyone would need a new version for every idea.
 - What now depends on the three asteroids has to come from the file: where you appear, where you look first, the middle of the arena and the practice dummies.
 
-**Two more asteroids**
+**Two more asteroids** (built)
 
 - Both small, and inside the space we have instead of around it. With two players, a bigger arena mostly means looking for each other.
 - The emptiest part is between the medium and the small asteroid, 93 m apart, while the other gaps are about 50 m. A first guess is one of 9 m radius at (30, 62, -20) and one of 11 m at (35, 20, -85). Then every asteroid has another one about 50 m away or closer, and no gap is below 30 m.
 
-**Structures, in three steps**
+**Structures, in three steps** (built)
 
 1. **Cover:** walls, pillars and arches on the surface. Down stays the middle of the asteroid.
 2. **Things to stand on:** platforms, ramps and roofs. Now the game only counts you as standing when you're on the asteroid itself, so a roof would be like ice. It has to look at what's really under your feet.
 3. **In between:** a few pieces that float in open space, as cover on the way and something to grapple. The boots don't pull towards them.
+
+**How it turned out**
+
+- The map is `map.toml`. Save it during a match, and everyone has the new map within a second. The menu shows where you're standing the way the file puts it, and what's wrong with the file if it has a mistake.
+- All three versions are in that one file: everything says from which `cover` on it's there. That's a setting, so the host's slider switches between them while people play.
+- On a curved surface, a straight ramp with a gentle slope never gets to the ground, which falls away faster than the ramp does. A `deck` is a platform with a ramp that always gets there.
+- The horizon is cover too. On the big asteroid, two people standing on the ground lose sight of each other after about 20 m, so height is worth a lot: a roof shows you more, and shows you to more people.
+- Walls stop blasts as well as shots.
+- Floating pieces can't be exactly halfway between two asteroids, or down changes while you walk across them. A test checks it for our map.
+- Boots as a slingshot: the drag that stops endless orbits used to slow you down on the way in, too. Now it only works on the way out. Falling past the big asteroid from 25 m/s gives 43 instead of 28, if you turn the boots off at the closest point.
+- Places to look at first when you play: is the middle version (2) too crowded or too open, are the roofs too strong, and does anyone use the floating pieces?
 
 **A reason to move**
 
@@ -487,7 +500,49 @@ Direct hits with rockets do 113 a second from any distance, or 83 with reloading
 
 **Done when:** in a 1v1, you meet within seconds, you can get away but not hide, and every asteroid gets used.
 
-## Phase 11: Bots
+## Phase 11: Networking (built, needs a playtest)
+
+**The question:** what do we send that nobody needs, and can we run at 128 ticks a second?
+
+Built:
+
+- **Inputs go out once per tick.** Before, every frame sent them again, so one fast computer made more traffic for everyone.
+- **What stayed the same stays home.** Positions and speeds were sent 64 times a second even when everyone stood still, because the simulation overwrites them with the same values. Someone who's wrong about a player who stays put gets corrected anyway, and a test checks it.
+- **Inputs take 8 bytes instead of 31.** Your own machine rounds your aim the same way before using it, by at most 2 cm at 100 m, so that everyone works with exactly the same one.
+
+What each of four players downloads and uploads while everyone runs, turns and shoots, in kB per second, with everything below:
+
+| Everyone at | Before | Now |
+|---|---|---|
+| 60 fps | 56 down, 12 up | 27 down, 5 up |
+| 144 fps | 101 down, 28 up | 29 down, 6 up |
+| 240 fps | 146 down, 45 up | 29 down, 6 up |
+| 60 fps, standing still | 33 down, 5 up | 9 down, 4 up |
+
+General compression (LZ4) saved only 1 or 2 more on top of packed inputs.
+
+After that:
+
+- **Replays come out right.** When your computer replays the last ticks to correct something, it now also goes back to what the physics knew about who touches what. Before, replays while running ended up to 3 cm off.
+- **Replays go back three quarters of a second** instead of a third. With 300 ms of ping, others used to be metres away from where they should be. Now they're in the right place, except for a few moments in the first second after joining.
+- **Replays cost less,** because each tick runs on one thread. Handing out so little work took longer than doing it.
+- **One packet 64 times a second,** instead of one for every little piece of news. That's 64 a second instead of about 160, and 5 kB per second less, plus what each packet costs on top.
+- **The server sets the tick rate.** `tick_rate` in `server.toml` can be 64, 96 or 128. It's read when the server starts or someone opens a match, and everyone who joins goes along. However fast it ticks, messages still go out 64 times a second.
+- **Every rate plays the same.** A test does the same things at all three, and nothing differs by more than 5%: running, jumping, the jump pak, how quickly guns fire and reload, and bunny hopping. The last one needed work: steering in the air happens 64 times a second at every rate, because otherwise 128 ticks would need another way of turning.
+
+With four people running and shooting at 144 fps and 60 ms ping:
+
+| Ticks a second | Download | Upload | Work for each frame |
+|---|---|---|---|
+| 64 | 29 kB/s | 6 kB/s | 0.6 ms |
+| 96 | 34 kB/s | 8 kB/s | 0.7 ms |
+| 128 | 37 kB/s | 9 kB/s | 0.8 ms |
+
+All of this was measured on one fast computer, with players who have no window. **64 stays the default until 128 has been tried** in a browser, on a slow computer and on the real server.
+
+**What to try:** play a few rounds at 64, then at 128, without telling the others which is which.
+
+## Phase 12: Bots
 
 **The question:** can you playtest a change without calling a friend?
 

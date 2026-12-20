@@ -9,8 +9,9 @@ use bevy::{
 use bevy_egui::input::egui_wants_any_pointer_input;
 
 use orbifrag_core::{
-    arena::{ASTEROIDS, AsteroidField, Attraction},
+    arena::AsteroidField,
     controls::Controls,
+    map::Map,
     player::{Appeared, LocalPlayer, Player, RADIUS, SpawnPoint},
     simulation::CurrentTick,
     weapons::Weapon,
@@ -105,11 +106,9 @@ fn axis(keys: &ButtonInput<KeyCode>, negative: KeyCode, positive: KeyCode) -> f3
 }
 
 /// Level, and facing the middle of things.
-fn towards_the_arena(place: Vec3, here: &Attraction) -> Quat {
-    let on_medium = here.radius == ASTEROIDS[1].radius;
-    let target = ASTEROIDS[if on_medium { 0 } else { 1 }].position;
-    let ahead = (target - place).reject_from(here.up);
-    Transform::default().looking_to(ahead, here.up).rotation
+fn towards_the_middle(place: Vec3, up: Vec3, middle: Vec3) -> Quat {
+    let ahead = (middle - place).reject_from(up);
+    Transform::default().looking_to(ahead, up).rotation
 }
 
 pub fn read_keys(
@@ -167,6 +166,7 @@ fn look_around(
     mut input: ResMut<Controls>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     field: AsteroidField,
+    map: Res<Map>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse_motion: Res<AccumulatedMouseMotion>,
     settings: Res<LocalSettings>,
@@ -184,7 +184,7 @@ fn look_around(
         *last_appeared = Some((player, *appeared));
         *last_up = None;
         if let Some(here) = field.attraction(spawn.0) {
-            input.look = towards_the_arena(spawn.0, &here);
+            input.look = towards_the_middle(spawn.0, here.up, map.middle);
         }
         return;
     }

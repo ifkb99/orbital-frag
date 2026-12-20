@@ -1,61 +1,149 @@
-//! The asteroids as the simulation sees them. How they look is up to the client.
+//! The [`Map`] as the simulation sees it: what's solid, what pulls, and what you can stand
+//! on. How it looks is up to the client.
 
 use avian3d::prelude::*;
 use bevy::{ecs::system::SystemParam, prelude::*};
 
+use crate::{
+    grapple::Grapple,
+    map::{AsteroidSpec, Built, MOST_COVER, Map, MapTrouble},
+    player::{Footing, Player, RADIUS, SpawnPoint},
+    rules, shapes,
+    tuning::Tuning,
+};
+
 pub fn plugin(app: &mut App) {
     // Space has no "down". Boots pull each player individually.
     app.insert_resource(Gravity::ZERO)
-        .add_systems(Startup, spawn_asteroids);
+        .init_resource::<Map>()
+        .init_resource::<MapTrouble>()
+        .init_resource::<Rebuilt>()
+        .add_systems(Startup, build)
+        // Not in a tick, because replays of old ticks shouldn't build anything.
+        .add_systems(PreUpdate, build);
 }
 
-/// The middle of the arena, for judging how far away something has drifted.
-pub const CENTER: Vec3 = Vec3::new(15.0, 25.0, -35.0);
-
-/// A sphere you can stand on.
-#[derive(Component, Debug)]
+/// A sphere you can stand on, and the only thing that boots pull towards.
+#[derive(Component, Debug, Clone, PartialEq)]
 pub struct Asteroid {
     pub radius: f32,
+    pub color: [f32; 3],
 }
 
-pub struct AsteroidSpec {
-    pub name: &'static str,
-    pub position: Vec3,
-    pub radius: f32,
+/// Everything that never moves: asteroids and [`Built`] things.
+#[derive(Component)]
+pub struct Solid;
+
+/// Marked as changed when there's something new to bump into.
+#[derive(Resource, Default)]
+pub struct Rebuilt;
+
+fn solid(name: String, collider: Collider, position: Vec3, rotation: Quat) -> impl Bundle {
+    (
+        Name::new(name),
+        Solid,
+        RigidBody::Static,
+        collider,
+        Friction::ZERO,
+        Restitution::ZERO,
+        Position(position),
+        Rotation(rotation),
+        Transform::from_translation(position).with_rotation(rotation),
+    )
 }
 
-pub const ASTEROIDS: [AsteroidSpec; 3] = [
-    AsteroidSpec {
-        name: "Big asteroid",
-        position: Vec3::ZERO,
-        radius: 30.0,
-    },
-    AsteroidSpec {
-        name: "Medium asteroid",
-        position: Vec3::new(85.0, 25.0, -40.0),
-        radius: 20.0,
-    },
-    AsteroidSpec {
-        name: "Small asteroid",
-        position: Vec3::new(-35.0, 60.0, -65.0),
-        radius: 14.0,
-    },
-];
-
-fn spawn_asteroids(mut commands: Commands) {
-    for spec in &ASTEROIDS {
+/// Asteroids take a while to draw, so they stay when only other things change.
+fn build(
+    mut commands: Commands,
+    map: Res<Map>,
+    tuning: Res<Tuning>,
+    asteroids: Query<Entity, With<Asteroid>>,
+    structures: Query<Entity, With<Built>>,
+    mut grapples: Query<&mut Grapple>,
+    mut rebuilt: ResMut<Rebuilt>,
+    mut last_asteroids: Local<Vec<AsteroidSpec>>,
+    mut last_built: Local<Vec<Built>>,
+) {
+    if !map.is_changed() && !tuning.is_changed() {
+        return;
+    }
+    let cover = tuning.cover.round().clamp(0.0, MOST_COVER.into()) as u8;
+    let built: Vec<_> = map.built(cover).collect();
+    if *last_asteroids == map.asteroids && *last_built == built {
+        return;
+    }
+    if *last_asteroids != map.asteroids {
+        for old in &asteroids {
+            commands.entity(old).despawn();
+        }
+        for spec in &map.asteroids {
+            let &AsteroidSpec {
+                position,
+                radius,
+                color,
+                ..
+            } = spec;
+            commands.spawn((
+                Asteroid { radius, color },
+                solid(
+                    spec.name.clone(),
+                    Collider::sphere(radius),
+                    position,
+                    Quat::IDENTITY,
+                ),
+            ));
+        }
+    }
+    for old in &structures {
+        commands.entity(old).despawn();
+    }
+    for it in &built {
         commands.spawn((
-            Name::new(spec.name),
-            Asteroid {
-                radius: spec.radius,
-            },
-            RigidBody::Static,
-            Collider::sphere(spec.radius),
-            Friction::ZERO,
-            Restitution::ZERO,
-            Position(spec.position),
-            Transform::from_translation(spec.position),
+            it.clone(),
+            solid(
+                format!("{:?}", it.kind),
+                shapes::collider(&it.parts),
+                it.position,
+                it.rotation,
+            ),
         ));
+    }
+    // What they were hooked on to may be gone.
+    for mut grapple in &mut grapples {
+        grapple.set_if_neq(Grapple::default());
+    }
+    last_asteroids.clone_from(&map.asteroids);
+    *last_built = built;
+    rebuilt.set_changed();
+}
+
+/// Moves whoever is inside something that was just built, and forgets about places to
+/// start that are gone. Only on the host.
+pub fn make_room(
+    rebuilt: Res<Rebuilt>,
+    map: Res<Map>,
+    solids: Query<(&Position, &Rotation, &Collider), (With<Solid>, Without<Player>)>,
+    mut players: Query<(&mut Position, &mut LinearVelocity, &mut SpawnPoint), With<Player>>,
+) {
+    if !rebuilt.is_changed() {
+        return;
+    }
+    let is_start = |place: Vec3| (0..map.starts.len()).any(|n| map.start(n) == place);
+    let mut taken: Vec<Vec3> = players.iter().map(|(position, ..)| position.0).collect();
+    for (i, (mut position, mut velocity, mut spawn)) in players.iter_mut().enumerate() {
+        if !is_start(spawn.0) {
+            spawn.0 = map.start(i);
+        }
+        let stuck = solids.iter().any(|(at, rotation, collider)| {
+            collider.distance_to_point(at.0, *rotation, position.0, true) < RADIUS / 2.0
+        });
+        if stuck {
+            let others = (taken.iter().enumerate()).filter(|(other, _)| *other != i);
+            let place = rules::safest_place(&map, others.map(|(_, place)| *place));
+            position.0 = place.unwrap_or(map.start(i));
+            velocity.0 = Vec3::ZERO;
+            taken[i] = position.0;
+        }
     }
 }
 
@@ -80,7 +168,7 @@ impl AsteroidField<'_, '_> {
     pub fn attraction(&self, from: Vec3) -> Option<Attraction> {
         self.asteroids
             .iter()
-            .map(|(asteroid, position, &Asteroid { radius })| {
+            .map(|(asteroid, position, &Asteroid { radius, .. })| {
                 let offset = from - position.0;
                 Attraction {
                     asteroid,
@@ -93,17 +181,43 @@ impl AsteroidField<'_, '_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Finds out what everyone is standing on. It has to run in every tick before anything
+/// that reads [`Footing`], so that there's nothing to rewind.
+pub fn find_footing(
+    mut players: Query<(&Position, &mut Footing), With<Player>>,
+    field: AsteroidField,
+    structures: Query<(), With<Built>>,
+    space: SpatialQuery,
+) {
+    /// Feet closer than this to the ground, in m, count as standing on it.
+    const REACH: f32 = 0.1;
+    /// Anything steeper is a wall. The cosine of 46 degrees.
+    const FLAT_ENOUGH: f32 = 0.695;
+    /// A little smaller than the body, so that it doesn't start out touching the ground, or
+    /// the wall next to it.
+    const SMALLER: f32 = 0.05;
 
-    #[test]
-    fn asteroids_have_room_to_fly_between_them() {
-        for (i, a) in ASTEROIDS.iter().enumerate() {
-            for b in &ASTEROIDS[i + 1..] {
-                let gap = a.position.distance(b.position) - a.radius - b.radius;
-                assert!(gap > 30.0, "{} and {} are {gap} m apart", a.name, b.name);
+    let feet = Collider::sphere(RADIUS - SMALLER);
+    let reach = ShapeCastConfig::from_max_distance(REACH + SMALLER);
+    let anyone = SpatialQueryFilter::default();
+    for (position, mut footing) in &mut players {
+        footing.0 = field.attraction(position.0).and_then(|attraction| {
+            let up = attraction.up;
+            if attraction.height - RADIUS < REACH {
+                return Some(up);
             }
-        }
+            let down = Dir3::new(-up).ok()?;
+            let built = |entity| structures.contains(entity);
+            let hit = space.cast_shape_predicate(
+                &feet,
+                position.0,
+                Quat::IDENTITY,
+                down,
+                &reach,
+                &anyone,
+                &built,
+            )?;
+            (hit.normal1.dot(up) > FLAT_ENOUGH).then_some(hit.normal1)
+        });
     }
 }

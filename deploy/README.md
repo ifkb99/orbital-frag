@@ -103,7 +103,7 @@ Optional: a name instead of the number. In Cloudflare's DNS settings, add an A r
 
 ## Day to day
 
-- **Change the settings** (gravity, weapons, ...): edit `server.toml`, commit, push.
+- **Change the settings** (gravity, weapons, ...): edit `server.toml`, commit, push. The same goes for the map, in `map.toml`.
 - **Look at the logs**: `cd ~/orbifrag-deploy && docker compose logs -f server`
 - **Roll back**: Actions → the Deploy run of the commit you want → re-run the **deploy** job. Or on the VPS:
   `~/orbifrag-deploy/deploy.sh <commit sha>`, with all 64 characters (`git rev-parse HEAD`).

@@ -12,7 +12,12 @@ use bevy_egui::{
 
 #[cfg(not(target_family = "wasm"))]
 use orbifrag_core::config;
-use orbifrag_core::{rules::Phase, tuning::Tuning};
+use orbifrag_core::{
+    map::{Map, MapTrouble},
+    player::LocalPlayer,
+    rules::Phase,
+    tuning::Tuning,
+};
 
 use crate::{input::is_captured, play::Mode};
 
@@ -38,6 +43,9 @@ pub fn show(
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     mode: Res<Mode>,
     playing: Option<Single<(), With<Phase>>>,
+    map: Res<Map>,
+    trouble: Res<MapTrouble>,
+    player: Option<Single<&Transform, With<LocalPlayer>>>,
     mut message: Local<String>,
 ) -> Result {
     if is_captured(&cursor) || playing.is_none() {
@@ -51,6 +59,26 @@ pub fn show(
         .auto_sized()
         .show(contexts.ctx_mut()?, |ui| {
             scroll_if_needed(ui, |ui| {
+                if let Some(body) = &player {
+                    // As you would write it in the file, for whoever edits it.
+                    let place = map.describe(body.translation);
+                    let [latitude, longitude] = place.at;
+                    let mut line = format!(
+                        "on = \"{}\", at = [{latitude:.0}, {longitude:.0}]",
+                        place.on
+                    );
+                    if place.height > 0.2 {
+                        line += &format!(", height = {:.1}", place.height);
+                    }
+                    ui.label("You're here, as map.toml puts it:");
+                    ui.monospace(line);
+                }
+                if mode.decides() && !trouble.0.is_empty() {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_RED,
+                        format!("Can't use map.toml:\n{}", trouble.0),
+                    );
+                }
                 if !mode.decides() {
                     ui.label("The host decides these.");
                     ui.disable();

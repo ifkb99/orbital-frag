@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     combat::{Dead, Health, Hit, Hits},
     controls::PlayerInput,
+    map::Built,
     player::{self, EYE_OFFSET, Player},
     simulation::CurrentTick,
     tuning::Tuning,
@@ -43,6 +44,8 @@ struct Stats {
     knockback: f32,
     /// How often it can shoot before it has to be reloaded. 0 never has to.
     magazine: f32,
+    /// Seconds for the whole magazine, or for each shot if it [loads one by
+    /// one](Weapon::loads_one_by_one).
     reload: f32,
 }
 
@@ -99,6 +102,15 @@ impl Weapon {
         }
     }
 
+    /// Whether each shot goes into the magazine on its own, instead of all at once. Then
+    /// you can shoot as soon as there's one in.
+    pub fn loads_one_by_one(self) -> bool {
+        match self {
+            Self::RocketLauncher => true,
+            Self::Shotgun | Self::MachineGun => false,
+        }
+    }
+
     fn projectiles(self) -> usize {
         match self {
             Self::Shotgun => PELLETS,
@@ -122,15 +134,42 @@ pub struct Gun {
     ready_at_tick: u32,
     /// Shots missing from each weapon's magazine, in the order of [`Weapon::ALL`].
     used: [u16; Weapon::ALL.len()],
+    /// The weapon in hand. None in a new life, so that the first one is ready at once.
+    held: Option<Weapon>,
+    /// Until it's done, the weapon in hand can't shoot or be reloaded.
+    switch: Option<Switch>,
     pub reload: Option<Reload>,
 }
 
-/// Fills the whole magazine when it's done. Switching weapons cancels it.
+/// Taking another weapon in hand.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Switch {
+    began_at: u32,
+    done_at: u32,
+}
+
+/// How much of the time from one tick to another has passed, from 0 to 1.
+fn part_done(began_at: u32, done_at: u32, now: u32) -> f32 {
+    let takes = done_at.saturating_sub(began_at).max(1);
+    (now.saturating_sub(began_at) as f32 / takes as f32).min(1.0)
+}
+
+/// Fills the whole magazine when it's done. If the weapon loads one by one, it adds a single
+/// shot, and the next reload begins on the same tick until the magazine is full.
+///
+/// Switching weapons cancels it, and so does shooting what's already in.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Reload {
     pub weapon: Weapon,
     pub began_at: u32,
     pub done_at: u32,
+}
+
+impl Reload {
+    /// From 0 to 1.
+    pub fn progress(&self, now: u32) -> f32 {
+        part_done(self.began_at, self.done_at, now)
+    }
 }
 
 impl Gun {
@@ -142,7 +181,28 @@ impl Gun {
         (fit > 0).then_some((fit.saturating_sub(used), fit))
     }
 
-    /// Finishes, cancels or starts reloading.
+    /// How far a weapon has been brought up, from 0 to 1. Only at 1 can it shoot.
+    pub fn raised(&self, weapon: Weapon, now: u32) -> f32 {
+        if self.held.is_some_and(|held| held != weapon) {
+            return 0.0;
+        }
+        (self.switch).map_or(1.0, |it| part_done(it.began_at, it.done_at, now))
+    }
+
+    /// Starts or finishes switching weapons. Switching back takes just as long.
+    fn take_in_hand(&mut self, weapon: Weapon, now: CurrentTick, tuning: &Tuning) {
+        if self.held.is_some_and(|held| held != weapon) {
+            self.reload = None;
+            self.switch = Some(Switch {
+                began_at: now.0,
+                done_at: now.after(tuning.weapon_switch),
+            });
+        }
+        self.held = Some(weapon);
+        self.switch = self.switch.filter(|it| now.0 < it.done_at);
+    }
+
+    /// Finishes or starts reloading.
     fn handle_magazine(
         &mut self,
         wanted: bool,
@@ -151,17 +211,19 @@ impl Gun {
         dt: f32,
         tuning: &Tuning,
     ) {
-        if let Some(reload) = self.reload {
-            if reload.weapon != weapon {
-                self.reload = None;
-            } else if now >= reload.done_at {
-                self.used[weapon as usize] = 0;
-                self.reload = None;
-            }
+        let mut goes_on = false;
+        if self.reload.is_some_and(|reload| now >= reload.done_at) {
+            let missing = (self.loaded(weapon, tuning)).map_or(0, |(left, fit)| fit - left);
+            goes_on = weapon.loads_one_by_one();
+            self.used[weapon as usize] = match goes_on {
+                true => missing.saturating_sub(1) as u16,
+                false => 0,
+            };
+            self.reload = None;
         }
         if self.reload.is_none()
             && let Some((left, fit)) = self.loaded(weapon, tuning)
-            && (left == 0 || (wanted && left < fit))
+            && (left == 0 || ((wanted || goes_on) && left < fit))
         {
             let takes = (weapon.stats(tuning).reload / dt).round().max(1.0) as u32;
             self.reload = Some(Reload {
@@ -170,6 +232,13 @@ impl Gun {
                 done_at: now + takes,
             });
         }
+    }
+
+    fn can_shoot(&self, weapon: Weapon, now: u32, tuning: &Tuning) -> bool {
+        let any_in = || (self.loaded(weapon, tuning)).is_none_or(|(left, _)| left > 0);
+        now >= self.ready_at_tick
+            && self.switch.is_none()
+            && (self.reload.is_none() || (weapon.loads_one_by_one() && any_in()))
     }
 }
 
@@ -283,8 +352,8 @@ pub struct Announced {
 }
 
 impl Announced {
-    /// Longer than anything flies and any replay goes back.
-    const REMEMBER_TICKS: u32 = 1000;
+    /// Longer than anything flies and any replay goes back, at every rate.
+    const REMEMBER_TICKS: u32 = 2000;
 
     /// Whether this is news. It isn't anymore the next time.
     pub fn is_new_shot(&mut self, shot: &Shot, now: u32) -> bool {
@@ -399,11 +468,15 @@ pub fn fire(
     for (shooter, input, position, rotation, mut velocity, mut gun, mut in_flight) in &mut players {
         let weapon = input.weapon;
         let mut handled = *gun;
-        handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
+        handled.take_in_hand(weapon, *tick, &tuning);
+        if handled.switch.is_none() {
+            handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
+        }
         gun.set_if_neq(handled);
-        if !input.fire || tick.0 < gun.ready_at_tick || gun.reload.is_some() {
+        if !input.fire || !gun.can_shoot(weapon, tick.0, &tuning) {
             continue;
         }
+        gun.reload = None;
         let eye = position.0 + rotation.0 * Vec3::Y * EYE_OFFSET;
         let stats = weapon.stats(&tuning);
         let mut ends = Vec::new();
@@ -461,6 +534,7 @@ fn pellet_direction(look: Quat, pellet: usize, spread_degrees: f32) -> Vec3 {
 pub fn fly(
     mut shooters: Query<(Entity, &mut InFlight)>,
     players: Query<(Entity, &Position), (With<Health>, Without<Dead>)>,
+    structures: Query<(), With<Built>>,
     space: SpatialQuery,
     mut hits: ResMut<Hits>,
     mut explosions: MessageWriter<Exploded>,
@@ -524,6 +598,10 @@ pub fn fly(
                     if strength <= 0.0 {
                         continue;
                     }
+                    let sheltered = |entity| structures.contains(entity);
+                    if !reaches(&space, &sheltered, at - direction * 0.05, position.0) {
+                        continue;
+                    }
                     let own = if victim == owner {
                         tuning.rocket_self_damage
                     } else {
@@ -548,6 +626,27 @@ pub fn fly(
             in_flight.0 = left;
         }
     }
+}
+
+/// Whether a blast gets to any part of someone's body past everything that shelters them.
+/// The ground never does: it's too curved to say where the shelter ends.
+fn reaches(
+    space: &SpatialQuery,
+    shelters: &dyn Fn(Entity) -> bool,
+    from: Vec3,
+    body: Vec3,
+) -> bool {
+    let Ok(towards) = Dir3::new(body - from) else {
+        return true;
+    };
+    let (a, b) = towards.any_orthonormal_pair();
+    let filter = SpatialQueryFilter::default();
+    [Vec3::ZERO, a, -a, b, -b].into_iter().any(|side| {
+        let part = body + side * player::RADIUS * 0.8;
+        Dir3::new_and_length(part - from).is_ok_and(|(direction, distance)| {
+            (space.cast_ray_predicate(from, direction, distance, true, &filter, shelters)).is_none()
+        })
+    })
 }
 
 #[cfg(test)]

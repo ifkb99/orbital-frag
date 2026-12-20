@@ -7,8 +7,9 @@ use crate::{
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
     controls::PlayerInput,
     player::{self, Number},
-    rules::{NO_END, Phase, Practice, Score, ticks},
-    simulation_tests::windowless,
+    rules::{NO_END, Phase, Practice, Score},
+    simulation::CurrentTick,
+    simulation_tests::{test_map, windowless},
     tally::Tallies,
     tuning::Tuning,
     weapons::Weapon,
@@ -47,7 +48,7 @@ impl Match {
         let player = self.app.world_mut().spawn((
             Name::new(format!("Player {}", number + 1)),
             Number(number),
-            player::body(player::spawn_point(number)),
+            player::body(test_map().start(number)),
         ));
         self.players.push(player.id());
     }
@@ -61,7 +62,8 @@ impl Match {
     }
 
     fn run(&mut self, seconds: f32) {
-        for _ in 0..ticks(seconds) {
+        let ticks = self.app.world().resource::<CurrentTick>().count(seconds);
+        for _ in 0..ticks {
             self.app.update();
         }
     }
@@ -202,11 +204,11 @@ fn you_come_back_far_from_everyone_else() {
         let here = game.place(2);
         assert!(game.get::<Dead>(2).is_none());
         let room = |place: Vec3| place.distance(a).min(place.distance(b));
-        let best = (0..8).map(|n| room(player::spawn_point(n)));
+        let best = (0..8).map(|n| room(test_map().start(n)));
         let best = best.max_by(f32::total_cmp).unwrap();
         assert!(room(here) > best - 1.0, "{} of {best} m", room(here));
         // Follow them.
-        let close = Position(here + (here - player::spawn_point(0)).normalize() * 8.0);
+        let close = Position(here + (here - test_map().start(0)).normalize() * 8.0);
         let player = game.players[0];
         game.app.world_mut().entity_mut(player).insert(close);
     }
