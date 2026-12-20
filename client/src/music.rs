@@ -11,9 +11,10 @@
 //! 4. Everything at once.
 //!
 //! The parts are written out bar by bar in [`notation`], which reads like LilyPond, and
-//! each repeats with the meter of its [`Score`]. There are a few takes to compare, each a
-//! [`Style`]. Not in the game yet: for now `cargo test -p orbifrag write_music -- --ignored`
-//! writes each to `target/sounds`.
+//! each repeats with the meter of its [`Score`]. Each take is a [`Style`], and the
+//! [`Conductor`] goes from one to another as the fight changes: the map's own while it's
+//! calm, Forge in a fight, Frenzy at the worst of it. All of them are in A, at related
+//! tempos. `cargo test -p orbifrag write_music -- --ignored` writes them to `target/sounds`.
 
 use std::f32::consts::{PI, TAU};
 
@@ -27,28 +28,50 @@ const SR: f32 = RATE as f32;
 /// One take on the music.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
-    /// Dreamy and sad: soft chords, bells and a fast, cut-up break. After Sewerslvt.
+    /// Dreamy and sad: soft chords, bells and a fast, cut-up break. After Sewerslvt. A minor,
+    /// 174 to the minute.
     Drift,
     /// Harsh and digital: a hard, busy break, distorted kicks on every beat and a screaming
-    /// arpeggio. After Machine Girl.
+    /// arpeggio. After Machine Girl. In E, as first written.
+    #[cfg(test)]
     Frenzy,
     /// Heavy: low, tight guitars, a half-time groove, double kicks and a heroic tune.
-    /// After the DOOM soundtracks.
+    /// After the DOOM soundtracks. In C minor at 144, as first written.
+    #[cfg(test)]
     Forge,
     /// Forge, with every fourth bar in 7/8: each phrase ends an eighth early and lurches
     /// into the next.
+    #[cfg(test)]
     ForgeSevens,
+    /// Frenzy in A at Drift's 174, so one can follow the other: the guitars and bass a fifth
+    /// lower, in drop A, and the rest a fourth higher.
+    FrenzyInA,
+    /// Forge in A, a minor third lower, at 116: two of its beats are three of Drift's.
+    ForgeInA,
 }
 
 impl Style {
-    pub const ALL: [Self; 4] = [Self::Drift, Self::Frenzy, Self::Forge, Self::ForgeSevens];
+    #[cfg(test)]
+    pub const ALL: [Self; 6] = [
+        Self::Drift,
+        Self::Frenzy,
+        Self::Forge,
+        Self::ForgeSevens,
+        Self::FrenzyInA,
+        Self::ForgeInA,
+    ];
 
     fn score(self) -> &'static Score {
         match self {
             Self::Drift => &DRIFT,
+            #[cfg(test)]
             Self::Frenzy => &FRENZY,
+            #[cfg(test)]
             Self::Forge => &FORGE,
+            #[cfg(test)]
             Self::ForgeSevens => &FORGE_SEVENS,
+            Self::FrenzyInA => &FRENZY_IN_A,
+            Self::ForgeInA => &FORGE_IN_A,
         }
     }
 }
@@ -66,7 +89,11 @@ struct Score {
     tempo: f32,
     /// The time signature of every bar, which the parts are checked against and repeat with.
     meter: &'static str,
-    /// The note the drone holds.
+    /// Semitones up for the chords and the lead, to put a take in another key.
+    transpose: i8,
+    /// The same for the riffs and the bass, which can go the other way to stay low.
+    low_transpose: i8,
+    /// The note the drone holds, never transposed: every take shares it.
     drone: &'static str,
     /// What the pads play, four notes at a time. The bells pick from them too.
     chords: &'static str,
@@ -122,6 +149,8 @@ enum LeadSound {
 
 /// A minor: Fmaj7, Gadd9, Em7, Am(add9).
 const DRIFT: Score = Score {
+    transpose: 0,
+    low_transpose: 0,
     tempo: 174.0,
     meter: "\\time 4/4 s1*8",
     drone: "a,",
@@ -161,6 +190,8 @@ const DRIFT: Score = Score {
 
 /// E, a little Phrygian: Em, F, D, Cmaj7.
 const FRENZY: Score = Score {
+    transpose: 0,
+    low_transpose: 0,
     tempo: 182.0,
     meter: "\\time 4/4 s1*8",
     drone: "e,",
@@ -209,6 +240,8 @@ const FRENZY: Score = Score {
 
 /// C minor: Cm, Ab, Bb, G.
 const FORGE: Score = Score {
+    transpose: 0,
+    low_transpose: 0,
     tempo: 144.0,
     meter: "\\time 4/4 s1*8",
     drone: "c,",
@@ -260,8 +293,25 @@ const FORGE: Score = Score {
     loudness: 0.94,
 };
 
+const FRENZY_IN_A: Score = Score {
+    tempo: 174.0,
+    transpose: 5,
+    low_transpose: -7,
+    drone: "a,",
+    ..FRENZY
+};
+
+const FORGE_IN_A: Score = Score {
+    tempo: 116.0,
+    transpose: -3,
+    low_transpose: -3,
+    drone: "a,",
+    ..FORGE
+};
+
 /// Forge in 4/4 and 7/8. The 7/8 bars end each chord's second bar an eighth early: the
 /// riffs drop a chug, the tune shortens its last note, and the beat's loop is cut short.
+#[cfg(test)]
 const FORGE_SEVENS: Score = Score {
     meter: "\\time 4/4 s1*3 \\time 7/8 s8*7 \\time 4/4 s1*3 \\time 7/8 s8*7",
     chords: "<c g c' ees'>1 | q | <aes, ees aes c'> | q2.. | <bes, f bes d'>1 | q | <g, d g b> | q2.. |",
@@ -303,6 +353,7 @@ fn semitones(count: f32) -> f32 {
 const BASS_LOWEST: f32 = 40.0;
 
 /// The parts, for listening to one at a time.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Drone,
@@ -314,6 +365,7 @@ pub enum Part {
     Bells,
 }
 
+#[cfg(test)]
 impl Part {
     pub const ALL: [Self; 7] = [
         Self::Drone,
@@ -343,8 +395,20 @@ impl Read {
     /// What's wrong says which part and which bar.
     fn new(score: &Score) -> Result<Self, String> {
         let meter = Meter::read(score.meter).map_err(|it| format!("meter: {it}"))?;
-        let part = |name: &str, text: &str| {
-            let notes = notation::part(text, &meter).map_err(|it| format!("{name}: {it}"))?;
+        let part = |name: &str, text: &str, by: i8| {
+            let mut notes = notation::part(text, &meter).map_err(|it| format!("{name}: {it}"))?;
+            for pitch in notes.iter_mut().flat_map(|it| &mut it.pitches) {
+                if let Pitch::Note(midi) = pitch {
+                    *midi = u8::try_from(i16::from(*midi) + i16::from(by))
+                        .map_err(|_| format!("{name}: transposed out of range"))?;
+                    // Lower than the bass goes, it goes up an octave.
+                    if name == "bass" {
+                        while notation::hertz(*midi) < BASS_LOWEST {
+                            *midi += 12;
+                        }
+                    }
+                }
+            }
             Ok::<_, String>(Track::new(&notes, meter.length))
         };
         let beat_meter = Meter::read(score.beat_meter).map_err(|it| format!("beat meter: {it}"))?;
@@ -376,13 +440,13 @@ impl Read {
         };
         Ok(Self {
             drone,
-            chords: part("chords", score.chords)?,
-            bass: part("bass", score.bass)?,
+            chords: part("chords", score.chords, score.transpose)?,
+            bass: part("bass", score.bass, score.low_transpose)?,
             riffs: [
-                part("first riff", score.riffs[0])?,
-                part("second riff", score.riffs[1])?,
+                part("first riff", score.riffs[0], score.low_transpose)?,
+                part("second riff", score.riffs[1], score.low_transpose)?,
             ],
-            lead: part("lead", score.lead)?,
+            lead: part("lead", score.lead, score.transpose)?,
             meter,
             beat_meter,
             beat,
@@ -442,6 +506,179 @@ impl Track {
     }
 }
 
+/// How much is going on, from 0 to 1, and how far away the music should sound, as if through
+/// a helmet, from 0 to 1. Both follow what's wanted gradually.
+#[derive(Clone, Copy, Default)]
+struct Mood {
+    level: f32,
+    muffle: f32,
+}
+
+impl Mood {
+    fn follow(&mut self, wanted: f32, muffled: f32) {
+        /// Seconds to get most of the way there: fights start suddenly, but calm takes a
+        /// while to believe.
+        const RISE: f32 = 0.5;
+        const FALL: f32 = 6.0;
+        const MUFFLING: f32 = 0.4;
+
+        let wanted = wanted.clamp(0.0, 1.0);
+        let rate = if wanted > self.level { RISE } else { FALL };
+        self.level += (wanted - self.level) / (rate * SR);
+        self.muffle += (muffled.clamp(0.0, 1.0) - self.muffle) / (MUFFLING * SR);
+    }
+}
+
+/// What the music is about, each with its own take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    /// Nobody around, or only from afar: the map's own take, up to its third tier.
+    Calm,
+    /// Forge's guitars.
+    Fight,
+    /// Frenzy: low on health in a fight, kill after kill, or the last minute.
+    Peak,
+}
+
+impl State {
+    /// Above these it goes up a state. It goes down a little lower, so it doesn't flap.
+    const FIGHT: f32 = TIERS[2];
+    const PEAK: f32 = 0.9;
+
+    fn wanted(level: f32, now: Self) -> Self {
+        let line = |state: Self, at: f32| if now >= state { at - HYSTERESIS } else { at };
+        if level >= line(Self::Peak, Self::PEAK) {
+            Self::Peak
+        } else if level >= line(Self::Fight, Self::FIGHT) {
+            Self::Fight
+        } else {
+            Self::Calm
+        }
+    }
+}
+
+/// Plays the takes of the [`State`]s, and goes from one to the next on a bar line: up at the
+/// next one, with a cymbal swelling into it, and down only where a phrase ends. Everything
+/// is made ahead, so it never allocates once it's made.
+pub struct Conductor {
+    bands: Vec<Band>,
+    /// Which band plays each state.
+    takes: [usize; 3],
+    state: State,
+    playing: usize,
+    /// Fades out while it rings, with how loud it still is.
+    leaving: Option<(usize, f32)>,
+    /// How loud the band that just came in is, to start it without a click.
+    entering: f32,
+    /// Where it goes at the next bar line.
+    next: Option<State>,
+    mood: Mood,
+    /// A cymbal backwards, and how far into it.
+    swell: Vec<f32>,
+    swelling: Option<usize>,
+}
+
+impl Conductor {
+    /// `calm` is the map's own take.
+    pub fn new(calm: Style) -> Self {
+        let styles = [calm, Style::ForgeInA, Style::FrenzyInA];
+        let mut bands: Vec<Band> = Vec::new();
+        let mut made: Vec<Style> = Vec::new();
+        let takes = styles.map(|style| {
+            if let Some(i) = made.iter().position(|it| *it == style) {
+                return i;
+            }
+            made.push(style);
+            bands.push(Band::new(style));
+            bands.len() - 1
+        });
+        let swell = Kit::new().0[Kit::CRASH].iter().rev().copied().collect();
+        Self {
+            bands,
+            takes,
+            state: State::Calm,
+            playing: takes[0],
+            leaving: None,
+            entering: 1.0,
+            next: None,
+            mood: Mood::default(),
+            swell,
+            swelling: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn state(&self) -> State {
+        self.state
+    }
+
+    /// The next sample for each ear, like [`Band::next`].
+    pub fn next(&mut self, wanted: f32, muffled: f32) -> [f32; 2] {
+        /// In seconds.
+        const RING_OUT: f32 = 1.5;
+        const CLICKLESS: f32 = 0.005;
+
+        self.mood.follow(wanted, muffled);
+        let band = &self.bands[self.playing];
+        // Decided a beat ahead, so that the cymbal can swell into it.
+        let beat = band.tick_length() * (WHOLE / 4) as f32;
+        let left = band.left_in_bar();
+        if self.next.is_none() && left <= beat {
+            let wanted = State::wanted(self.mood.level, self.state);
+            if wanted > self.state || (wanted < self.state && band.ends_phrase()) {
+                self.next = Some(wanted);
+                if wanted > self.state {
+                    self.swelling = Some(self.swell.len().saturating_sub(left as usize));
+                }
+            }
+        }
+        if let Some(state) = self.next
+            && self.bands[self.playing].at_bar_line()
+        {
+            self.next = None;
+            self.state = state;
+            let take = self.takes[state as usize];
+            if take != self.playing {
+                self.bands[self.playing].hush();
+                self.leaving = Some((self.playing, 1.0));
+                self.playing = take;
+                self.bands[take].enter(self.mood);
+                self.entering = 0.0;
+            }
+        }
+
+        let mood = self.mood;
+        let band = &mut self.bands[self.playing];
+        band.mood = mood;
+        self.entering = (self.entering + 1.0 / (CLICKLESS * SR)).min(1.0);
+        let mut out = band.step().map(|it| it * self.entering);
+        if let Some((i, loudness)) = &mut self.leaving {
+            let band = &mut self.bands[*i];
+            band.mood = mood;
+            let [left, right] = band.step();
+            out[0] += left * *loudness;
+            out[1] += right * *loudness;
+            *loudness -= 1.0 / (RING_OUT * SR);
+            if *loudness <= 0.0 {
+                self.leaving = None;
+            }
+        }
+        if let Some(at) = &mut self.swelling {
+            match self.swell.get(*at) {
+                Some(sample) => {
+                    // A little to each side, like the crash that follows it.
+                    let sample = sample * 0.12 * (1.0 - 0.35 * mood.muffle);
+                    out[0] += sample;
+                    out[1] += sample;
+                    *at += 1;
+                }
+                None => self.swelling = None,
+            }
+        }
+        out
+    }
+}
+
 /// Plays one [`Style`], one sample at a time. Never allocates once it's made, so the
 /// sound card's thread can call it.
 pub struct Band {
@@ -454,10 +691,10 @@ pub struct Band {
     meter: Meter,
     /// The bar that's playing, in the meter.
     bar: usize,
-    /// How much is going on, from 0 to 1, following what's wanted.
-    level: f32,
+    mood: Mood,
     tier: u8,
-    muffle: f32,
+    /// Going quiet for another take: nothing new starts.
+    hushed: bool,
     /// What the pads play, in Hz.
     chord: [f32; 4],
     /// Whether the end of this bar is a drum roll.
@@ -544,9 +781,9 @@ impl Band {
             tick: 0,
             meter: read.meter,
             bar: 0,
-            level: 0.0,
+            mood: Mood::default(),
             tier: 0,
-            muffle: 0.0,
+            hushed: false,
             chord: [0.0; 4],
             roll: false,
             chords: read.chords,
@@ -579,6 +816,7 @@ impl Band {
     }
 
     /// Only this part from now on, or all of them.
+    #[cfg(test)]
     pub fn solo(&mut self, part: Option<Part>) {
         for (i, gain) in self.mix.iter_mut().enumerate() {
             *gain = if part.is_none_or(|it| it as usize == i) {
@@ -589,27 +827,22 @@ impl Band {
         }
     }
 
+    #[cfg(test)]
     pub fn tier(&self) -> u8 {
         self.tier
     }
 
     /// The next sample for each ear. `wanted` is how much is going on, from 0 to 1, and
     /// `muffled` how far away it should sound, as if through a helmet, from 0 to 1.
+    #[cfg(test)]
     pub fn next(&mut self, wanted: f32, muffled: f32) -> [f32; 2] {
-        /// Seconds to get most of the way there: fights start suddenly, but calm takes a
-        /// while to believe.
-        const RISE: f32 = 0.5;
-        const FALL: f32 = 6.0;
-        const MUFFLING: f32 = 0.4;
+        self.mood.follow(wanted, muffled);
+        self.step()
+    }
 
-        let wanted = wanted.clamp(0.0, 1.0);
-        let rate = if wanted > self.level { RISE } else { FALL };
-        self.level += (wanted - self.level) / (rate * SR);
-        self.muffle += (muffled.clamp(0.0, 1.0) - self.muffle) / (MUFFLING * SR);
-        // Both sides are whole numbers for a whole tempo, so no tick ever lands a sample
-        // early or late from rounding.
-        let tempo = f64::from(self.score.tempo) * f64::from(WHOLE / 4);
-        while self.tick as f64 * 60.0 * f64::from(RATE) <= self.clock as f64 * tempo {
+    /// The next sample, in the mood it was given.
+    fn step(&mut self) -> [f32; 2] {
+        while self.is_due() {
             self.start_tick();
             self.tick += 1;
         }
@@ -617,7 +850,66 @@ impl Band {
         self.play()
     }
 
+    /// Whether the next tick starts with the next sample. Both sides are whole numbers for a
+    /// whole tempo, so no tick ever lands a sample early or late from rounding.
+    fn is_due(&self) -> bool {
+        let tempo = f64::from(self.score.tempo) * f64::from(WHOLE / 4);
+        self.tick as f64 * 60.0 * f64::from(RATE) <= self.clock as f64 * tempo
+    }
+
+    /// Whether the next sample starts a bar.
+    fn at_bar_line(&self) -> bool {
+        let tick = (self.tick % u64::from(self.meter.length)) as u32;
+        self.is_due() && self.meter.bars.iter().any(|it| it.start == tick)
+    }
+
+    /// In samples, until the next bar starts.
+    fn left_in_bar(&self) -> f32 {
+        let tick = (self.tick % u64::from(self.meter.length)) as u32;
+        let bar = (self.meter.bars.iter().rev())
+            .find(|it| it.start <= tick)
+            .expect("the first bar starts at 0");
+        let ticks = bar.start + bar.length - tick;
+        f32::from(u16::try_from(ticks).unwrap_or(u16::MAX)) * self.tick_length()
+    }
+
+    fn tick_length(&self) -> f32 {
+        SR * 60.0 / self.score.tempo / (WHOLE / 4) as f32
+    }
+
+    /// Whether the bar that's playing ends a phrase of four.
+    fn ends_phrase(&self) -> bool {
+        self.bar % 4 == 3
+    }
+
+    /// Lets everything ring out, and starts nothing new.
+    fn hush(&mut self) {
+        self.hushed = true;
+        for guitar in &mut self.guitars {
+            guitar.strum(Some(Strum::Choke));
+        }
+        self.lead.release();
+        self.bass.release();
+        self.beat.play(Slice::SILENT);
+    }
+
+    /// From the top, already as busy as the mood.
+    fn enter(&mut self, mood: Mood) {
+        self.mood = mood;
+        self.tier = TIERS.iter().filter(|it| mood.level >= **it).count() as u8;
+        self.hushed = false;
+        self.clock = 0;
+        self.tick = 0;
+        self.bar = 0;
+        self.roll = false;
+        self.beat_cutoff = if self.tier >= 2 { 16_000.0 } else { 500.0 };
+        self.beat.play(Slice::SILENT);
+    }
+
     fn start_tick(&mut self) {
+        if self.hushed {
+            return;
+        }
         let tick = (self.tick % u64::from(self.meter.length)) as u32;
         if tick == 0 {
             self.bar = 0;
@@ -658,10 +950,10 @@ impl Band {
         self.bars_started.push(self.clock);
         let before = self.tier;
         let mut tier = before;
-        while tier < 4 && self.level >= TIERS[usize::from(tier)] {
+        while tier < 4 && self.mood.level >= TIERS[usize::from(tier)] {
             tier += 1;
         }
-        while tier > 0 && self.level < TIERS[usize::from(tier) - 1] - HYSTERESIS {
+        while tier > 0 && self.mood.level < TIERS[usize::from(tier) - 1] - HYSTERESIS {
             tier -= 1;
         }
         self.tier = tier;
@@ -849,7 +1141,8 @@ impl Band {
             .next(&mut self.rng)
             .map(|it| it * 0.1 * back * drone);
         add(space);
-        let chords = self.pads.next(score.pads[tier]).map(|it| it * 0.05 * pads);
+        let pads_level = if self.hushed { 0.0 } else { score.pads[tier] };
+        let chords = self.pads.next(pads_level).map(|it| it * 0.05 * pads);
         add(chords);
 
         let cutoff = if tier >= 2 { 16_000.0 } else { 500.0 };
@@ -880,7 +1173,7 @@ impl Band {
         add(self.room.next(room));
 
         // As if through a helmet.
-        let muffle = self.muffle;
+        let muffle = self.mood.muffle;
         let cutoff = 250.0 + 19_000.0 * (1.0 - muffle).powi(3);
         let gain = 0.7 * score.loudness * (1.0 - 0.35 * muffle);
         let mut out = [0.0; 2];
@@ -1880,6 +2173,37 @@ mod tests {
         assert_eq!(band.tier(), 0);
     }
 
+    #[test]
+    fn a_fight_brings_in_forge_and_the_worst_of_it_frenzy() {
+        let mut conductor = Conductor::new(Style::Drift);
+        let mut heard = Vec::new();
+        let mut hear = |conductor: &mut Conductor, wanted: f32, seconds: f32| {
+            for _ in 0..(seconds * SR) as usize {
+                heard.push(conductor.next(wanted, 0.0));
+            }
+            conductor.state()
+        };
+        assert_eq!(hear(&mut conductor, 0.4, 6.0), State::Calm);
+        assert_eq!(hear(&mut conductor, 0.7, 6.0), State::Fight);
+        assert_eq!(hear(&mut conductor, 1.0, 6.0), State::Peak);
+        // It falls slowly, and only where a phrase ends.
+        assert_eq!(hear(&mut conductor, 0.0, 2.0), State::Peak);
+        assert_eq!(hear(&mut conductor, 0.0, 40.0), State::Calm);
+        assert!(
+            heard
+                .iter()
+                .flatten()
+                .all(|it| it.is_finite() && it.abs() < 1.0)
+        );
+    }
+
+    /// Two takes that are the same band don't play twice.
+    #[test]
+    fn a_map_that_fights_anyway_has_one_band_less() {
+        assert_eq!(Conductor::new(Style::ForgeInA).bands.len(), 2);
+        assert_eq!(Conductor::new(Style::Drift).bands.len(), 3);
+    }
+
     /// For listening: `cargo test -p orbifrag write_music -- --ignored`. A made-up match,
     /// from waiting to a fight, a death and calm again.
     #[test]
@@ -1894,6 +2218,18 @@ mod tests {
             (5.0, 0.6, 1.0, "you're dead"),
             (10.0, 0.3, 0.0, "back in"),
             (10.0, 0.0, 0.0, "nobody around"),
+        ];
+        const GAME: [(f32, f32, f32, &str); 10] = [
+            (10.0, 0.2, 0.0, "in the menu"),
+            (8.0, 0.4, 0.0, "someone in sight"),
+            (14.0, 0.65, 0.0, "a fight"),
+            (10.0, 0.82, 0.0, "a hard fight"),
+            (12.0, 0.95, 0.0, "low on health"),
+            (5.0, 0.6, 1.0, "you're dead"),
+            (8.0, 0.7, 0.0, "back in the fight"),
+            (10.0, 0.95, 0.0, "the last minute"),
+            (14.0, 0.15, 0.0, "results"),
+            (8.0, 0.0, 0.0, "nobody around"),
         ];
         let folder = std::path::Path::new("../target/sounds");
         std::fs::create_dir_all(folder).unwrap();
@@ -1946,6 +2282,34 @@ mod tests {
                 std::fs::write(parts.join(name), crate::synth::wave_file(&flat, 2)).unwrap();
             }
         }
+        // The game's: the takes one after another as the fight changes.
+        let started = std::time::Instant::now();
+        let mut conductor = Conductor::new(Style::Drift);
+        let mut samples = Vec::new();
+        list += "\nmusic-game.wav\n";
+        let mut state = None;
+        for (seconds, wanted, muffled, what) in GAME {
+            list += &format!("{:5.1} s  {what}\n", samples.len() as f32 / SR);
+            for _ in 0..(seconds * SR) as usize {
+                samples.push(conductor.next(wanted, muffled));
+                if state != Some(conductor.state()) {
+                    state = Some(conductor.state());
+                    let at = samples.len() as f32 / SR;
+                    list += &format!("{at:5.1} s    {:?}\n", conductor.state());
+                }
+            }
+        }
+        println!(
+            "Game: {:.0} s in {:.1} s",
+            samples.len() as f32 / SR,
+            started.elapsed().as_secs_f32()
+        );
+        let flat: Vec<f32> = samples.iter().flatten().copied().collect();
+        std::fs::write(
+            folder.join("music-game.wav"),
+            crate::synth::wave_file(&flat, 2),
+        )
+        .unwrap();
         std::fs::write(folder.join("music.txt"), &list).unwrap();
         println!("{list}");
     }

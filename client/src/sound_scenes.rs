@@ -20,9 +20,11 @@ use orbifrag_core::{
 
 use crate::{
     effects::RocketModel,
-    music,
+    music::{Conductor, Style},
+    play::Mode,
     settings::LocalSettings,
     sound::{self, Played},
+    soundtrack,
     synth::{self, Sound},
     voice::{Desk, Mixing},
 };
@@ -43,6 +45,15 @@ const TICK_RATE: f64 = STEPS as f64;
 
 impl Scene {
     fn new(places: &[Vec3]) -> Self {
+        Self::build(places, None)
+    }
+
+    /// With the game's music under it, which starts calm.
+    fn with_music(places: &[Vec3], calm: Style) -> Self {
+        Self::build(places, Some(calm))
+    }
+
+    fn build(places: &[Vec3], music: Option<Style>) -> Self {
         let mut app = App::new();
         app.add_plugins((
             windowless::plugin,
@@ -61,6 +72,13 @@ impl Scene {
         .insert_resource(TimeUpdateStrategy::ManualDuration(
             TickRate::default().tick_length(),
         ));
+        if let Some(calm) = music {
+            app.add_plugins(soundtrack::listening)
+                .insert_resource(Mode::Solo);
+            app.world()
+                .resource::<Desk>()
+                .start_music(Conductor::new(calm));
+        }
         app.finish();
         app.cleanup();
         app.world_mut()
@@ -258,7 +276,14 @@ fn floating(scene: &mut Scene, who: usize) {
 
 /// Someone above you attacks with everything, and you shoot back.
 fn duel() -> Scene {
-    let mut scene = Scene::new(&[around(0.0, 0.0), around(35.0, 14.0)]);
+    play_duel(Scene::new(&duelists()))
+}
+
+fn duelists() -> [Vec3; 2] {
+    [around(0.0, 0.0), around(35.0, 14.0)]
+}
+
+fn play_duel(mut scene: Scene) -> Scene {
     floating(&mut scene, 1);
     scene.run(0.5);
     for (weapon, name, hold) in [
@@ -457,31 +482,23 @@ fn write_scenes_to_files() {
     println!("{list}");
 }
 
-/// The duel with each take on the music under it, simply added at 40% of its loudness:
+/// The duel as the game plays it, music and all, after a while of looking at each other:
 /// `cargo test -p orbifrag write_duel_with_music -- --ignored`
 #[test]
 #[ignore = "writes files"]
 fn write_duel_with_music() {
-    let duel = duel();
-    for style in music::Style::ALL {
-        let mut band = music::Band::new(style);
-        // Already in the fight when it starts.
-        for _ in 0..synth::RATE * 6 {
-            band.next(1.0, 0.0);
-        }
-        let mixed: Vec<[f32; 2]> = (duel.heard.iter())
-            .map(|[left, right]| {
-                let [music_left, music_right] = band.next(1.0, 0.0);
-                [left + music_left * 0.4, right + music_right * 0.4]
-            })
-            .collect();
-        let name = format!("duel-{style:?}").to_lowercase();
-        Scene {
-            heard: mixed,
-            ..Scene::new(&[])
-        }
-        .save(&name);
-    }
+    let mut scene = Scene::with_music(&duelists(), Style::Drift);
+    scene.note("someone's near, out of sight");
+    scene.run(6.0);
+    scene.aim_at(0, 1);
+    scene.note("they're in sight");
+    scene.run(6.0);
+    let mut scene = play_duel(scene);
+    scene.note("quiet again");
+    scene.run(12.0);
+    scene.save("duel-with-music");
+    std::fs::write("../target/sounds/duel-with-music.txt", scene.list()).unwrap();
+    println!("{}", scene.list());
 }
 
 fn rocket_model(shooter: Entity) -> RocketModel {

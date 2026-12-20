@@ -237,7 +237,7 @@ fn vary(tick: u32) -> f32 {
 }
 
 /// How much someone who looks this way means you, from 0 to 1.
-fn aimed_at(from: Vec3, look: Quat, target: Vec3) -> f32 {
+pub fn aimed_at(from: Vec3, look: Quat, target: Vec3) -> f32 {
     /// In degrees. Nobody aims exactly, and everyone aims ahead.
     const SURELY: f32 = 8.0;
     const HARDLY: f32 = 30.0;
@@ -306,7 +306,7 @@ fn hear_explosions(mut explosions: MessageReader<Exploded>, mut speakers: Speake
 
 /// How much a rocket is about to hit you, from 0 to 1, and how much higher it sounds because
 /// it's coming closer.
-fn coming(rocket: &Transform, speed: f32, me: Vec3) -> (f32, f32) {
+pub fn coming(rocket: &Transform, speed: f32, me: Vec3) -> (f32, f32) {
     /// In m. Passing by this close can still hurt.
     const CLOSE: f32 = 7.0;
     /// In seconds.
@@ -861,6 +861,9 @@ fn hear_the_volume(
     let volume = speakers.settings.volume;
     // Half on the slider should sound like half, and hearing doesn't work in a straight line.
     speakers.desk.set_volume(volume * volume);
+    // The music is heard anyway, so it needs no shot to show how loud it is.
+    let music = speakers.settings.music;
+    speakers.desk.set_music_volume(music * music);
     if heard.is_none() {
         *heard = Some(volume);
     } else if *heard != Some(volume) && *quiet_for > APART {

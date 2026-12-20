@@ -447,6 +447,9 @@ fn show_settings(
         ui.label("Volume");
         ui.add(Slider::new(&mut settings.volume, VOLUMES).custom_formatter(percent));
         ui.end_row();
+        ui.label("Music");
+        ui.add(Slider::new(&mut settings.music, VOLUMES).custom_formatter(percent));
+        ui.end_row();
         if in_browser {
             ui.label("Sharpness");
             ui.add(Slider::new(&mut settings.sharpness, SHARPNESSES).custom_formatter(percent));

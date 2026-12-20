@@ -15,11 +15,9 @@ mod input;
 mod join;
 mod look;
 mod menu;
-#[cfg(test)]
 mod music;
 #[cfg(test)]
 mod net_tests;
-#[cfg(test)]
 mod notation;
 #[cfg(not(target_family = "wasm"))]
 mod pacing;
@@ -31,6 +29,7 @@ mod settings;
 mod sound;
 #[cfg(test)]
 mod sound_scenes;
+mod soundtrack;
 mod structures;
 mod synth;
 mod update;
@@ -109,6 +108,7 @@ fn presentation(app: &mut App) {
         health_packs::plugin,
         effects::plugin,
         sound::plugin,
+        soundtrack::plugin,
         hud::plugin,
         panel::plugin,
         update::plugin,

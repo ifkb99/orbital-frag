@@ -2,7 +2,7 @@
 //!
 //! Mixing it ourselves lets direction, distance and speed change while something plays. It
 //! also means that news about you is never lost in a fight, and that many guns at once
-//! don't crackle.
+//! don't crackle. The music is made here too, under everything else.
 
 use std::sync::{
     Arc, Mutex, PoisonError,
@@ -14,7 +14,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::synth::RATE;
+use crate::{music::Conductor, synth::RATE};
 
 /// What a sound is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +79,12 @@ struct Shared {
     /// Not playing yet.
     new: Mutex<Vec<Voice>>,
     volume: AtomicU32,
+    /// Until the sound card's thread takes it.
+    music: Mutex<Option<Box<Conductor>>>,
+    music_volume: AtomicU32,
+    /// How much is going on, and how muffled the music is, each from 0 to 1.
+    mood: AtomicU32,
+    muffled: AtomicU32,
 }
 
 impl Desk {
@@ -96,6 +102,23 @@ impl Desk {
     pub fn set_volume(&self, volume: f32) {
         self.0.volume.store(volume.to_bits(), Relaxed);
     }
+
+    /// Made ahead, because making it takes a while and the sound card can't wait.
+    pub fn start_music(&self, conductor: Conductor) {
+        let mut music = self.0.music.lock().unwrap_or_else(PoisonError::into_inner);
+        *music = Some(Box::new(conductor));
+    }
+
+    /// Of the music, from 0 to 1, before the volume of everything.
+    pub fn set_music_volume(&self, volume: f32) {
+        self.0.music_volume.store(volume.to_bits(), Relaxed);
+    }
+
+    /// See [`Conductor::next`].
+    pub fn set_mood(&self, wanted: f32, muffled: f32) {
+        self.0.mood.store(wanted.to_bits(), Relaxed);
+        self.0.muffled.store(muffled.to_bits(), Relaxed);
+    }
 }
 
 impl Decodable for Desk {
@@ -109,6 +132,8 @@ impl Decodable for Desk {
             news: 0.0,
             world: 0.0,
             volume: f32::from_bits(self.0.volume.load(Relaxed)),
+            music: None,
+            music_volume: f32::from_bits(self.0.music_volume.load(Relaxed)),
             right: None,
         }
     }
@@ -124,6 +149,8 @@ pub struct Mixing {
     news: f32,
     world: f32,
     volume: f32,
+    music: Option<Box<Conductor>>,
+    music_volume: f32,
     right: Option<f32>,
 }
 
@@ -131,6 +158,9 @@ pub struct Mixing {
 const WORLD_CEILING: f32 = 0.7;
 /// How much of the world is left while there's loud news.
 const MAKE_WAY: f32 = 0.45;
+/// How much of the music is left while the world is as loud as it gets. It's what you need
+/// to hear least, but it shouldn't pump.
+const MUSIC_MAKES_WAY: f32 = 0.7;
 
 impl Mixing {
     pub fn both_ears(&mut self) -> [f32; 2] {
@@ -149,6 +179,11 @@ impl Mixing {
                 // Browsers stay silent until the first click. What was over by then is gone.
                 let current = new.drain(..).filter(|it| Arc::strong_count(&it.levels) > 1);
                 self.playing.extend(current.map(Playing::new));
+            }
+            if self.music.is_none()
+                && let Ok(mut music) = self.shared.music.try_lock()
+            {
+                self.music = music.take();
             }
         }
         self.until_next_look -= 1;
@@ -175,7 +210,27 @@ impl Mixing {
 
         let wanted = f32::from_bits(self.shared.volume.load(Relaxed));
         self.volume += (wanted - self.volume) * FOLLOW;
-        [0, 1].map(|ear| round_off(world[ear] * squeeze + news[ear]) * self.volume)
+        let music = self.music();
+        // Out of the way of the news like the world, and a little out of the world's way.
+        let under_world = 1.0 - (1.0 - MUSIC_MAKES_WAY) * (self.world / WORLD_CEILING).min(1.0);
+        let music = music.map(|side| side * way * under_world);
+        [0, 1].map(|ear| round_off(world[ear] * squeeze + news[ear] + music[ear]) * self.volume)
+    }
+
+    /// Silence costs nothing: it waits where it was until it's heard again.
+    fn music(&mut self) -> [f32; 2] {
+        const FOLLOW: f32 = 0.004;
+        let wanted = f32::from_bits(self.shared.music_volume.load(Relaxed));
+        self.music_volume += (wanted - self.music_volume) * FOLLOW;
+        let Some(conductor) = &mut self.music else {
+            return [0.0; 2];
+        };
+        if self.music_volume < 1e-4 {
+            return [0.0; 2];
+        }
+        let mood = f32::from_bits(self.shared.mood.load(Relaxed));
+        let muffled = f32::from_bits(self.shared.muffled.load(Relaxed));
+        (conductor.next(mood, muffled)).map(|it| it * self.music_volume)
     }
 }
 

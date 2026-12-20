@@ -23,6 +23,8 @@ pub struct LocalSettings {
     pub sharpness: f32,
     /// From 0, silent, to 1.
     pub volume: f32,
+    /// Of the music, from 0 to 1, under the volume of everything.
+    pub music: f32,
     /// Where to join, as last typed.
     pub address: String,
     /// What others see. Without one, the host picks one.
@@ -48,6 +50,7 @@ impl Default for LocalSettings {
             resolution: None,
             sharpness: 1.0,
             volume: 0.7,
+            music: 0.6,
             // The public server.
             address: "72.62.114.183".into(),
             name: String::new(),
@@ -74,6 +77,7 @@ impl LocalSettings {
             (&mut self.max_fps, FRAME_RATES, normal.max_fps),
             (&mut self.sharpness, SHARPNESSES, normal.sharpness),
             (&mut self.volume, VOLUMES, normal.volume),
+            (&mut self.music, VOLUMES, normal.music),
         ] {
             *value = if value.is_finite() {
                 value.clamp(*range.start(), *range.end())
