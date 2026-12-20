@@ -266,7 +266,7 @@ fn duel() -> Scene {
         (Weapon::Shotgun, "their shotgun", 0.1),
         (Weapon::MachineGun, "their machine gun", 0.8),
     ] {
-        // They take a second to switch, which you don't hear.
+        // They take a moment to switch, which you don't hear.
         scene.set(0, Health(FULL_HEALTH));
         scene.input(1, |input| input.weapon = weapon);
         scene.run(1.1);

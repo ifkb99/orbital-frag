@@ -181,6 +181,10 @@ fn look_around(
     let (player, body, spawn, appeared) = *player;
     let settling = (appeared.0..=appeared.0 + SETTLED).contains(&tick.0);
     if settling || *last_appeared != Some((player, *appeared)) {
+        if *last_appeared != Some((player, *appeared)) {
+            // Everyone comes back with the boots on, whatever they had when they died.
+            input.boots = true;
+        }
         *last_appeared = Some((player, *appeared));
         *last_up = None;
         if let Some(here) = field.attraction(spawn.0) {
@@ -259,5 +263,43 @@ mod tests {
             // The next one does.
             assert!(frame(&mut app, true, quick));
         }
+    }
+
+    #[test]
+    fn players_come_back_with_their_boots_on() {
+        let mut app = App::new();
+        app.init_resource::<Controls>()
+            .init_resource::<Watched>()
+            .init_resource::<Map>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<LocalSettings>()
+            .init_resource::<Time>()
+            .init_resource::<CurrentTick>()
+            .add_systems(Update, look_around);
+        app.world_mut()
+            .spawn((PrimaryWindow, CursorOptions::default()));
+        let player = app
+            .world_mut()
+            .spawn((
+                LocalPlayer,
+                Transform::default(),
+                SpawnPoint(Vec3::ZERO),
+                Appeared(0),
+            ))
+            .id();
+        let boots = |app: &mut App, tick: u32| {
+            app.world_mut().resource_mut::<CurrentTick>().0 = tick;
+            app.update();
+            app.world().resource::<Controls>().boots
+        };
+
+        assert!(boots(&mut app, 0));
+        app.world_mut().resource_mut::<Controls>().boots = false;
+        // Turning them off sticks while alive.
+        assert!(!boots(&mut app, 10));
+        assert!(!boots(&mut app, 20));
+        app.world_mut().entity_mut(player).insert(Appeared(30));
+        assert!(boots(&mut app, 30));
     }
 }
