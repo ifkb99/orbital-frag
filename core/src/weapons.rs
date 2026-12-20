@@ -1,4 +1,4 @@
-//! The rocket launcher and the shotgun.
+//! The weapons, and what they fire.
 
 use std::f32::consts::PI;
 
@@ -20,64 +20,284 @@ use crate::{
 pub fn plugin(app: &mut App) {
     app.init_resource::<Announced>()
         .add_message::<Shot>()
+        .add_message::<Struck>()
         .add_message::<Exploded>();
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Reflect)]
 pub enum Weapon {
     #[default]
     RocketLauncher,
     Shotgun,
+    MachineGun,
 }
 
-/// When the player can shoot again. Both weapons share it, so switching back and
-/// forth is never a way to shoot faster.
+/// The numbers of one weapon, from the settings.
+struct Stats {
+    /// Of what it fires. 0 hits at once, except for rockets.
+    speed: f32,
+    delay: f32,
+    recoil: f32,
+    /// Of each projectile. Rockets have their own rules.
+    damage: f32,
+    knockback: f32,
+    /// How often it can shoot before it has to be reloaded. 0 never has to.
+    magazine: f32,
+    reload: f32,
+}
+
+impl Weapon {
+    pub const ALL: [Self; 3] = [Self::RocketLauncher, Self::Shotgun, Self::MachineGun];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::RocketLauncher => "Rocket launcher",
+            Self::Shotgun => "Shotgun",
+            Self::MachineGun => "Machine gun",
+        }
+    }
+
+    fn stats(self, tuning: &Tuning) -> Stats {
+        match self {
+            Self::RocketLauncher => Stats {
+                speed: tuning.rocket_speed,
+                delay: tuning.rocket_delay,
+                recoil: tuning.rocket_recoil,
+                damage: tuning.rocket_damage,
+                knockback: tuning.rocket_knockback,
+                magazine: tuning.rocket_magazine,
+                reload: tuning.rocket_reload,
+            },
+            Self::Shotgun => Stats {
+                speed: tuning.shotgun_speed,
+                delay: tuning.shotgun_delay,
+                recoil: tuning.shotgun_recoil,
+                damage: tuning.shotgun_damage,
+                knockback: tuning.shotgun_knockback,
+                magazine: tuning.shotgun_magazine,
+                reload: tuning.shotgun_reload,
+            },
+            Self::MachineGun => Stats {
+                speed: tuning.machine_gun_speed,
+                delay: tuning.machine_gun_delay,
+                recoil: tuning.machine_gun_recoil,
+                damage: tuning.machine_gun_damage,
+                knockback: tuning.machine_gun_knockback,
+                magazine: tuning.machine_gun_magazine,
+                reload: tuning.machine_gun_reload,
+            },
+        }
+    }
+
+    /// Of its pellets or bullets in flight, in m. The shorter, the fewer there are to keep
+    /// track of. Rockets have none.
+    fn range(self) -> f32 {
+        match self {
+            Self::RocketLauncher => f32::INFINITY,
+            Self::Shotgun => 80.0,
+            Self::MachineGun => 160.0,
+        }
+    }
+
+    fn projectiles(self) -> usize {
+        match self {
+            Self::Shotgun => PELLETS,
+            Self::RocketLauncher | Self::MachineGun => 1,
+        }
+    }
+
+    /// Where the given one of its projectiles goes.
+    fn direction(self, look: Quat, projectile: usize, tuning: &Tuning) -> Vec3 {
+        match self {
+            Self::Shotgun => pellet_direction(look, projectile, tuning.shotgun_spread),
+            Self::RocketLauncher | Self::MachineGun => look * Vec3::NEG_Z,
+        }
+    }
+}
+
+/// What a player's weapons are doing. The default is ready to shoot, with everything loaded.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Gun {
+    /// All weapons share it, so switching back and forth is never a way to shoot faster.
     ready_at_tick: u32,
+    /// Shots missing from each weapon's magazine, in the order of [`Weapon::ALL`].
+    used: [u16; Weapon::ALL.len()],
+    pub reload: Option<Reload>,
 }
 
-/// A player's rockets in flight. They are notes on the player rather than things of
-/// their own, so rewinding a player for networking rewinds their rockets too.
-#[derive(Component, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Rockets(pub Vec<Rocket>);
-
-/// Never changes in flight: where it is follows from when it was fired.
+/// Fills the whole magazine when it's done. Switching weapons cancels it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Rocket {
+pub struct Reload {
+    pub weapon: Weapon,
+    pub began_at: u32,
+    pub done_at: u32,
+}
+
+impl Gun {
+    /// How many shots are left in a weapon's magazine, and how many fit. None if it never
+    /// has to be reloaded.
+    pub fn loaded(&self, weapon: Weapon, tuning: &Tuning) -> Option<(u32, u32)> {
+        let fit = weapon.stats(tuning).magazine.round() as u32;
+        let used = u32::from(self.used[weapon as usize]);
+        (fit > 0).then_some((fit.saturating_sub(used), fit))
+    }
+
+    /// Finishes, cancels or starts reloading.
+    fn handle_magazine(
+        &mut self,
+        wanted: bool,
+        weapon: Weapon,
+        now: u32,
+        dt: f32,
+        tuning: &Tuning,
+    ) {
+        if let Some(reload) = self.reload {
+            if reload.weapon != weapon {
+                self.reload = None;
+            } else if now >= reload.done_at {
+                self.used[weapon as usize] = 0;
+                self.reload = None;
+            }
+        }
+        if self.reload.is_none()
+            && let Some((left, fit)) = self.loaded(weapon, tuning)
+            && (left == 0 || (wanted && left < fit))
+        {
+            let takes = (weapon.stats(tuning).reload / dt).round().max(1.0) as u32;
+            self.reload = Some(Reload {
+                weapon,
+                began_at: now,
+                done_at: now + takes,
+            });
+        }
+    }
+}
+
+/// A player's shots that are still in flight. They are notes on the player rather than
+/// things of their own, so rewinding a player for networking rewinds their shots too.
+#[derive(Component, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InFlight(pub Vec<Volley>);
+
+/// Everything that left the gun at once: one rocket, one bullet, or all pellets.
+///
+/// Only `flying` ever changes: where the rest is follows from when it was fired.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Packed", into = "Packed")]
+pub struct Volley {
+    pub weapon: Weapon,
     pub start: Vec3,
     /// The way the player was looking.
     pub aim: Quat,
     pub speed: f32,
-    /// Also tells a player's rockets apart, as nobody fires two in one tick.
+    /// Also tells a player's volleys apart, as nobody fires twice in one tick.
     pub fired_at: u32,
+    /// One bit for each projectile that hasn't hit anything yet.
+    pub flying: u16,
 }
 
-impl Rocket {
-    pub fn position_after(&self, seconds: f32) -> Vec3 {
-        self.start + self.aim * Vec3::NEG_Z * self.speed * seconds
+/// How machines send a [`Volley`]. With everyone shooting, the same few dozen go around
+/// up to 64 times a second, so every byte counts. Whole numbers take fewer, the smaller
+/// they are.
+#[derive(Serialize, Deserialize)]
+struct Packed {
+    weapon: Weapon,
+    /// In 1/256 m.
+    start: [i32; 3],
+    /// In 1/32767. As bytes, because numbers this large would take three each.
+    aim: [[u8; 2]; 4],
+    /// In 1/16 m/s.
+    speed: u32,
+    fired_at: u32,
+    flying: u16,
+}
+
+impl From<Volley> for Packed {
+    fn from(volley: Volley) -> Self {
+        Self {
+            weapon: volley.weapon,
+            start: (volley.start.to_array()).map(|it| (it * 256.0).round() as i32),
+            aim: (volley.aim.to_array()).map(|it| ((it * 32767.0).round() as i16).to_le_bytes()),
+            speed: (volley.speed * 16.0).round() as u32,
+            fired_at: volley.fired_at,
+            flying: volley.flying,
+        }
     }
 }
 
-/// Which shots and explosions were already shown, by who fired and when. Networking
+impl From<Packed> for Volley {
+    fn from(packed: Packed) -> Self {
+        let aim = (packed.aim).map(|it| f32::from(i16::from_le_bytes(it)) / 32767.0);
+        Self {
+            weapon: packed.weapon,
+            start: Vec3::from_array(packed.start.map(|it| it as f32 / 256.0)),
+            aim: Quat::from_array(aim),
+            speed: packed.speed as f32 / 16.0,
+            fired_at: packed.fired_at,
+            flying: packed.flying,
+        }
+    }
+}
+
+impl Volley {
+    pub fn new(weapon: Weapon, start: Vec3, aim: Quat, speed: f32, fired_at: u32) -> Self {
+        let exact = Self {
+            weapon,
+            start,
+            aim,
+            speed,
+            fired_at,
+            flying: (1 << weapon.projectiles()) - 1,
+        };
+        // Rounded like the ones that are sent, or no two machines would agree on it.
+        Packed::from(exact).into()
+    }
+
+    /// The ones that are still flying, by number, and which way each one goes.
+    pub fn projectiles(&self, tuning: &Tuning) -> impl Iterator<Item = (usize, Vec3)> {
+        (0..self.weapon.projectiles())
+            .filter(|i| self.is_flying(*i))
+            .map(|i| (i, self.weapon.direction(self.aim, i, tuning)))
+    }
+
+    pub fn is_flying(&self, projectile: usize) -> bool {
+        self.flying & (1 << projectile) != 0
+    }
+
+    pub fn position_after(&self, direction: Vec3, seconds: f32) -> Vec3 {
+        self.start + direction * self.speed * seconds
+    }
+}
+
+/// Which shots and explosions were already shown, by who fired what and when. Networking
 /// replays recent ticks to correct mistakes, and that shouldn't flash and bang all over
 /// again.
 #[derive(Resource, Default)]
 pub struct Announced {
-    shots: HashSet<(Entity, u32)>,
+    /// With the weapon: if others guessed that you'd go on with the last one, they still
+    /// have to see the real shot.
+    shots: HashSet<(Entity, Weapon, u32)>,
     /// And where they were.
     explosions: HashMap<(Entity, u32), Vec3>,
+    /// Of pellets and bullets, with the number of the projectile.
+    strikes: HashSet<(Entity, u32, usize)>,
 }
 
 impl Announced {
-    /// Longer than any rocket flies and any replay goes back.
+    /// Longer than anything flies and any replay goes back.
     const REMEMBER_TICKS: u32 = 1000;
 
     /// Whether this is news. It isn't anymore the next time.
-    pub fn is_new_shot(&mut self, shooter: Entity, fired_at: u32, now: u32) -> bool {
+    pub fn is_new_shot(&mut self, shot: &Shot, now: u32) -> bool {
         self.shots
-            .retain(|(_, fired_at)| now.saturating_sub(*fired_at) < Self::REMEMBER_TICKS);
-        self.shots.insert((shooter, fired_at))
+            .retain(|(.., fired_at)| now.saturating_sub(*fired_at) < Self::REMEMBER_TICKS);
+        self.shots
+            .insert((shot.shooter, shot.weapon, shot.fired_at))
+    }
+
+    fn is_new_strike(&mut self, shooter: Entity, fired_at: u32, which: usize, now: u32) -> bool {
+        self.strikes
+            .retain(|(_, fired_at, _)| now.saturating_sub(*fired_at) < Self::REMEMBER_TICKS);
+        self.strikes.insert((shooter, fired_at, which))
     }
 
     /// Whether this is news. If it turns out that a rocket didn't go off where it was shown
@@ -101,10 +321,19 @@ impl Announced {
 #[derive(Message, Debug, Clone, Serialize, Deserialize)]
 pub struct Shot {
     pub shooter: Entity,
+    pub weapon: Weapon,
     pub fired_at: u32,
     pub from: Vec3,
-    /// Where each pellet ended up. Empty for a rocket.
-    pub pellets: Vec<Vec3>,
+    /// Where each projectile ended up, if they hit at once. Otherwise they're
+    /// [`InFlight`], and this is empty.
+    pub ends: Vec<Vec3>,
+}
+
+/// A pellet or bullet in flight hit something. Every machine finds out for itself, as
+/// there are too many of them to send messages about.
+#[derive(Message, Debug, Clone)]
+pub struct Struck {
+    pub at: Vec3,
 }
 
 /// A rocket went off. Also only for showing it.
@@ -116,8 +345,34 @@ pub struct Exploded {
 }
 
 const PELLETS: usize = 12;
-const PELLET_RANGE: f32 = 200.0;
-const ROCKET_LIFETIME: f32 = 8.0;
+/// Of pellets and bullets that hit at once, in m.
+const INSTANT_RANGE: f32 = 200.0;
+/// Of anything in flight, in seconds.
+const LIFETIME: f32 = 8.0;
+
+/// What someone gets from all projectiles that hit them in the same tick: damage and push.
+type Victims = HashMap<Entity, (f32, Vec3)>;
+
+fn strike(victims: &mut Victims, victim: Entity, direction: Vec3, stats: &Stats) {
+    let (damage, push) = victims.entry(victim).or_default();
+    *damage += stats.damage;
+    *push += direction * stats.knockback;
+}
+
+fn add_hits(hits: &mut Hits, victims: Victims, shooter: Entity, weapon: Weapon) {
+    // A fixed order, so that every machine gets the same result.
+    let mut victims: Vec<_> = victims.into_iter().collect();
+    victims.sort_by_key(|(victim, _)| *victim);
+    for (victim, (damage, push)) in victims {
+        hits.0.push(Hit {
+            victim,
+            attacker: Some(shooter),
+            weapon: Some(weapon),
+            damage,
+            push,
+        });
+    }
+}
 
 pub fn fire(
     mut players: Query<
@@ -128,7 +383,7 @@ pub fn fire(
             &Rotation,
             &mut LinearVelocity,
             &mut Gun,
-            &mut Rockets,
+            &mut InFlight,
         ),
         (With<Player>, Without<Dead>),
     >,
@@ -141,147 +396,156 @@ pub fn fire(
     tuning: Res<Tuning>,
     time: Res<Time>,
 ) {
-    for (shooter, input, position, rotation, mut velocity, mut gun, mut rockets) in &mut players {
-        if !input.fire || tick.0 < gun.ready_at_tick {
+    for (shooter, input, position, rotation, mut velocity, mut gun, mut in_flight) in &mut players {
+        let weapon = input.weapon;
+        let mut handled = *gun;
+        handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
+        gun.set_if_neq(handled);
+        if !input.fire || tick.0 < gun.ready_at_tick || gun.reload.is_some() {
             continue;
         }
         let eye = position.0 + rotation.0 * Vec3::Y * EYE_OFFSET;
-        let aim = input.look * Vec3::NEG_Z;
-        let mut pellets = Vec::new();
+        let stats = weapon.stats(&tuning);
+        let mut ends = Vec::new();
 
-        let (recoil, delay) = match input.weapon {
-            Weapon::RocketLauncher => {
-                // Rockets go exactly where you aim, whatever your own speed, as in Quake.
-                rockets.0.push(Rocket {
-                    start: eye,
-                    aim: input.look,
-                    speed: tuning.rocket_speed,
-                    fired_at: tick.0,
-                });
-                (tuning.rocket_recoil, tuning.rocket_delay)
-            }
-            Weapon::Shotgun => {
-                let filter = SpatialQueryFilter::from_excluded_entities([shooter]);
-                let mut victims = HashMap::<Entity, (f32, Vec3)>::default();
-                for direction in pellet_directions(input.look, tuning.shotgun_spread) {
-                    let hit = space.cast_ray(eye, direction, PELLET_RANGE, true, &filter);
-                    let distance = hit.map_or(PELLET_RANGE, |hit| hit.distance);
-                    pellets.push(eye + direction * distance);
-                    if let Some(hit) = hit
-                        && targets.contains(hit.entity)
-                    {
-                        let (damage, push) = victims.entry(hit.entity).or_default();
-                        *damage += tuning.shotgun_damage;
-                        *push += direction * tuning.shotgun_knockback;
-                    }
+        if weapon == Weapon::RocketLauncher || stats.speed > 0.0 {
+            // They go exactly where you aim, whatever your own speed, as in Quake.
+            let volley = Volley::new(weapon, eye, input.look, stats.speed, tick.0);
+            in_flight.0.push(volley);
+        } else {
+            let filter = SpatialQueryFilter::from_excluded_entities([shooter]);
+            let mut victims = Victims::default();
+            for i in 0..weapon.projectiles() {
+                let Ok(direction) = Dir3::new(weapon.direction(input.look, i, &tuning)) else {
+                    continue;
+                };
+                let hit = space.cast_ray(eye, direction, INSTANT_RANGE, true, &filter);
+                let distance = hit.map_or(INSTANT_RANGE, |hit| hit.distance);
+                ends.push(eye + direction * distance);
+                if let Some(hit) = hit
+                    && targets.contains(hit.entity)
+                {
+                    strike(&mut victims, hit.entity, *direction, &stats);
                 }
-                // A fixed order, so that every machine gets the same result.
-                let mut victims: Vec<_> = victims.into_iter().collect();
-                victims.sort_by_key(|(victim, _)| *victim);
-                for (victim, (damage, push)) in victims {
-                    hits.0.push(Hit {
-                        victim,
-                        attacker: Some(shooter),
-                        weapon: Some(Weapon::Shotgun),
-                        damage,
-                        push,
-                    });
-                }
-                (tuning.shotgun_recoil, tuning.shotgun_delay)
             }
+            add_hits(&mut hits, victims, shooter, weapon);
+        }
+
+        velocity.0 -= input.look * Vec3::NEG_Z * stats.recoil;
+        let used = &mut gun.used[weapon as usize];
+        *used = used.saturating_add(1);
+        gun.ready_at_tick = tick.0 + (stats.delay / time.delta_secs()).round().max(1.0) as u32;
+        let shot = Shot {
+            shooter,
+            weapon,
+            fired_at: tick.0,
+            from: eye,
+            ends,
         };
-
-        velocity.0 -= aim * recoil;
-        gun.ready_at_tick = tick.0 + (delay / time.delta_secs()).round().max(1.0) as u32;
-        if announced.is_new_shot(shooter, tick.0, tick.0) {
-            shots.write(Shot {
-                shooter,
-                fired_at: tick.0,
-                from: eye,
-                pellets,
-            });
+        if announced.is_new_shot(&shot, tick.0) {
+            shots.write(shot);
         }
     }
 }
 
 /// The same even pattern every time, so a good aim is always rewarded.
-fn pellet_directions(look: Quat, spread_degrees: f32) -> impl Iterator<Item = Dir3> {
+fn pellet_direction(look: Quat, pellet: usize, spread_degrees: f32) -> Vec3 {
     let widest = spread_degrees.clamp(0.0, 80.0).to_radians().tan();
     // Turning by the golden angle each time spreads points evenly over a disc.
     let golden_angle = PI * (3.0 - 5.0_f32.sqrt());
-    (0..PELLETS).filter_map(move |i| {
-        let out = widest * ((i as f32 + 0.5) / PELLETS as f32).sqrt();
-        let (sin, cos) = (i as f32 * golden_angle).sin_cos();
-        Dir3::new(look * Vec3::new(out * cos, out * sin, -1.0)).ok()
-    })
+    let out = widest * ((pellet as f32 + 0.5) / PELLETS as f32).sqrt();
+    let (sin, cos) = (pellet as f32 * golden_angle).sin_cos();
+    (look * Vec3::new(out * cos, out * sin, -1.0)).normalize_or_zero()
 }
 
-pub fn fly_rockets(
-    mut shooters: Query<(Entity, &mut Rockets)>,
+pub fn fly(
+    mut shooters: Query<(Entity, &mut InFlight)>,
     players: Query<(Entity, &Position), (With<Health>, Without<Dead>)>,
     space: SpatialQuery,
     mut hits: ResMut<Hits>,
     mut explosions: MessageWriter<Exploded>,
+    mut strikes: MessageWriter<Struck>,
     mut announced: ResMut<Announced>,
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
-    for (owner, mut rockets) in &mut shooters {
-        let mut gone = Vec::new();
-        for rocket in &rockets.0 {
-            let age = tick.0.saturating_sub(rocket.fired_at) as f32 * dt;
-            let from = rocket.position_after(age);
-            let step = rocket.position_after(age + dt) - from;
-            let Ok((direction, distance)) = Dir3::new_and_length(step) else {
-                gone.push(rocket.fired_at);
-                continue;
-            };
-            // Check the whole path, so that a fast rocket can't skip through anything.
-            let filter = SpatialQueryFilter::from_excluded_entities([owner]);
-            let Some(hit) = space.cast_ray(from, direction, distance, true, &filter) else {
-                if age > ROCKET_LIFETIME {
-                    gone.push(rocket.fired_at);
-                }
-                continue;
-            };
+    for (owner, mut in_flight) in &mut shooters {
+        let filter = SpatialQueryFilter::from_excluded_entities([owner]);
+        let mut left = Vec::new();
+        for volley in &in_flight.0 {
+            let weapon = volley.weapon;
+            let stats = weapon.stats(&tuning);
+            let age = tick.0.saturating_sub(volley.fired_at) as f32 * dt;
+            let spent = age > LIFETIME || age * volley.speed > weapon.range();
+            let mut flying = volley.flying;
+            let mut victims = Victims::default();
+            for (which, course) in volley.projectiles(&tuning) {
+                let from = volley.position_after(course, age);
+                let step = volley.position_after(course, age + dt) - from;
+                let Ok((direction, distance)) = Dir3::new_and_length(step) else {
+                    flying &= !(1 << which);
+                    continue;
+                };
+                // Check the whole path, so that nothing fast can skip through anything.
+                let Some(hit) = space.cast_ray(from, direction, distance, true, &filter) else {
+                    if spent {
+                        flying &= !(1 << which);
+                    }
+                    continue;
+                };
+                flying &= !(1 << which);
+                let at = from + direction * hit.distance;
 
-            let at = from + direction * hit.distance;
-            gone.push(rocket.fired_at);
-            let explosion = Exploded {
-                shooter: owner,
-                fired_at: rocket.fired_at,
-                at,
-            };
-            if announced.is_new_explosion(&explosion, tick.0) {
-                explosions.write(explosion);
-            }
-            for (victim, position) in &players {
-                let away = position.0 - at;
-                // Measured to the body's surface, so a direct hit is always full strength.
-                let gap = (away.length() - player::RADIUS).max(0.0);
-                let strength = 1.0 - gap / tuning.rocket_blast_radius.max(0.01);
-                if strength <= 0.0 {
+                if weapon != Weapon::RocketLauncher {
+                    if players.contains(hit.entity) {
+                        strike(&mut victims, hit.entity, *direction, &stats);
+                    }
+                    if announced.is_new_strike(owner, volley.fired_at, which, tick.0) {
+                        strikes.write(Struck { at });
+                    }
                     continue;
                 }
-                let own = if victim == owner {
-                    tuning.rocket_self_damage
-                } else {
-                    1.0
+
+                let explosion = Exploded {
+                    shooter: owner,
+                    fired_at: volley.fired_at,
+                    at,
                 };
-                hits.0.push(Hit {
-                    victim,
-                    attacker: Some(owner),
-                    weapon: Some(Weapon::RocketLauncher),
-                    damage: tuning.rocket_damage * strength * own,
-                    push: away.normalize_or(-*direction) * tuning.rocket_knockback * strength,
-                });
+                if announced.is_new_explosion(&explosion, tick.0) {
+                    explosions.write(explosion);
+                }
+                for (victim, position) in &players {
+                    let away = position.0 - at;
+                    // Measured to the body's surface, so a direct hit is always full strength.
+                    let gap = (away.length() - player::RADIUS).max(0.0);
+                    let strength = 1.0 - gap / tuning.rocket_blast_radius.max(0.01);
+                    if strength <= 0.0 {
+                        continue;
+                    }
+                    let own = if victim == owner {
+                        tuning.rocket_self_damage
+                    } else {
+                        1.0
+                    };
+                    hits.0.push(Hit {
+                        victim,
+                        attacker: Some(owner),
+                        weapon: Some(weapon),
+                        damage: stats.damage * strength * own,
+                        push: away.normalize_or(-*direction) * stats.knockback * strength,
+                    });
+                }
+            }
+            add_hits(&mut hits, victims, owner, weapon);
+            if flying != 0 {
+                left.push(Volley { flying, ..*volley });
             }
         }
         // Only touch the list when it changes, so that it's only sent when it changes.
-        if !gone.is_empty() {
-            rockets.0.retain(|rocket| !gone.contains(&rocket.fired_at));
+        if in_flight.0 != left {
+            in_flight.0 = left;
         }
     }
 }

@@ -11,19 +11,23 @@ use std::{
 
 use avian3d::prelude::*;
 use bevy::{app::Plugins, prelude::*};
-use lightyear::prediction::diagnostics::PredictionMetrics;
+use lightyear::{
+    link::{Link, LinkSystems},
+    prediction::diagnostics::PredictionMetrics,
+    transport::plugin::TransportSystems,
+};
 use orbifrag_core::{
     browsers::Browsers,
     combat::{Dead, FULL_HEALTH, Health, Hurt},
     controls::{Controls, PlayerInput},
     grapple::Grapple,
     host::{DedicatedServer, MOST_PLAYERS, own_address},
-    net::{ConnectionStatus, Trouble, rockets_differ},
+    net::{ConnectionStatus, Trouble, shots_differ},
     player::{self, LocalPlayer, Player, SpawnPoint},
     rules::{Phase, Score},
     simulation::{CurrentTick, Simulation, TICK_RATE},
     tuning::Tuning,
-    weapons::{Exploded, Rocket, Rockets, Shot, Weapon},
+    weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
 };
 
@@ -39,6 +43,8 @@ struct Trace(HashMap<u32, HashMap<String, Vec3>>);
 /// What would have been shown on screen.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 struct Shown {
+    /// Who, when and with what.
+    fired: Vec<(String, u32, Weapon)>,
     shots: usize,
     /// Who fired it, when, and where it went off.
     explosions: Vec<(String, u32, Vec3)>,
@@ -84,7 +90,10 @@ fn watch(
     let name = |who| names.get(who).map_or("?".into(), Name::to_string);
     for shot in shots.read() {
         shown.shots += 1;
-        shown.pellets = shot.pellets.clone();
+        shown
+            .fired
+            .push((name(shot.shooter), shot.fired_at, shot.weapon));
+        shown.pellets = shot.ends.clone();
     }
     for it in explosions.read() {
         shown
@@ -94,6 +103,24 @@ fn watch(
     for hurt in hurt.read() {
         let attacker = hurt.attacker.map_or("nobody".into(), name);
         shown.hurt.push((attacker, name(hurt.victim), hurt.killed));
+    }
+}
+
+/// Bytes and packets that arrived.
+#[derive(Resource, Default, Clone, Copy)]
+struct Traffic {
+    bytes: usize,
+    packets: usize,
+}
+
+fn count_traffic(mut links: Query<&mut Link>, mut traffic: ResMut<Traffic>) {
+    for mut link in &mut links {
+        let packets: Vec<_> = link.recv.drain().collect();
+        for packet in packets {
+            traffic.bytes += packet.len();
+            traffic.packets += 1;
+            link.recv.push_raw(packet);
+        }
     }
 }
 
@@ -145,8 +172,15 @@ fn machine<M>(game: impl Plugins<M>) -> App {
         .init_resource::<Inputs>()
         .init_resource::<Shown>()
         .init_resource::<Moves>()
+        .init_resource::<Traffic>()
         .add_systems(FixedUpdate, make_moves.before(Simulation))
         .add_systems(FixedLast, record)
+        .add_systems(
+            PreUpdate,
+            count_traffic
+                .after(LinkSystems::Receive)
+                .before(TransportSystems::Receive),
+        )
         .add_systems(Update, watch);
     app.finish();
     app.cleanup();
@@ -262,9 +296,7 @@ impl Match {
         let settled = self.tick(0) - TICK_RATE as u32 / 2;
         let (mut own, mut others) = (Vec::new(), Vec::new());
         for machine in 1..self.machines.len() {
-            let world = self.machines[machine].world_mut();
-            let mut me = world.query_filtered::<&Name, With<LocalPlayer>>();
-            let me = me.single(world).unwrap().to_string();
+            let me = self.own_name(machine);
             let truth = &self.machines[0].world().resource::<Trace>().0;
             let theirs = &self.machines[machine].world().resource::<Trace>().0;
             for tick in since..settled {
@@ -304,6 +336,24 @@ impl Match {
 
     fn tick(&self, machine: usize) -> u32 {
         self.machines[machine].world().resource::<CurrentTick>().0
+    }
+
+    /// Of whoever plays at that machine.
+    fn own_name(&mut self, machine: usize) -> String {
+        let world = self.machines[machine].world_mut();
+        let mut me = world.query_filtered::<&Name, With<LocalPlayer>>();
+        me.single(world).unwrap().to_string()
+    }
+
+    /// Whether they really let go of the trigger, reloaded or switched weapons just before
+    /// that tick.
+    fn just_changed_their_mind(&self, who: &str, tick: u32) -> bool {
+        let inputs = &self.machines[0].world().resource::<Inputs>().0;
+        let did = |tick: u32| {
+            let input = inputs.get(&tick)?.get(who)?;
+            Some((input.fire, input.reload, input.weapon))
+        };
+        (tick.saturating_sub(16)..tick).any(|before| did(before) != did(tick))
     }
 
     fn replays(&self, machine: usize) -> (u32, u32) {
@@ -453,7 +503,7 @@ fn shoot_the_host(trouble: Trouble) {
         assert_eq!(shown.hurt, [(guest.into(), host.into(), false)]);
         let health = game.get::<Health>(machine, host).unwrap().0;
         assert!((health - 10.0).abs() < 1.0, "{health} on machine {machine}");
-        assert_eq!(game.get::<Rockets>(machine, guest).unwrap().0.len(), 0);
+        assert_eq!(game.get::<InFlight>(machine, guest).unwrap().0.len(), 0);
     }
 
     shoot(&mut game);
@@ -503,8 +553,12 @@ fn the_host_sees_the_shots_of_others_and_they_see_the_hosts() {
 
 /// You hit what you see, even if it's fast and the connection is bad: everyone is shown
 /// where they are now, not where they were when their last message left.
-fn shoot_someone_flying_past(shooter: usize) {
+/// With pellets that take a while, you have to aim ahead of them.
+fn shoot_someone_flying_past(shooter: usize, pellet_speed: f32) {
+    const SPEED: f32 = 30.0;
     let mut game = Match::new(false, 1, BAD_WIFI);
+    let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+    tuning.shotgun_speed = pellet_speed;
     let names = ["Player 1", "Player 2"];
     let (me, target) = (names[shooter], names[1 - shooter]);
     let floor = player::spawn_point(0);
@@ -512,7 +566,7 @@ fn shoot_someone_flying_past(shooter: usize) {
     game.control(shooter, |controls| controls.weapon = Weapon::Shotgun);
     game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
     game.run(0.5);
-    game.place(target, floor + Vec3::new(-12.0, 6.0, -6.0), Vec3::X * 30.0);
+    game.place(target, floor + Vec3::new(-12.0, 6.0, -6.0), Vec3::X * SPEED);
     game.run(0.6);
 
     let up = game.get::<Rotation>(shooter, me).unwrap().0 * Vec3::Y;
@@ -523,34 +577,205 @@ fn shoot_someone_flying_past(shooter: usize) {
         at.distance(eye),
         at.x - floor.x + 12.0
     );
-    game.aim(shooter, eye, at);
+    let ahead = if pellet_speed > 0.0 {
+        Vec3::X * SPEED * at.distance(eye) / pellet_speed
+    } else {
+        Vec3::ZERO
+    };
+    game.aim(shooter, eye, at + ahead);
     game.control(shooter, |controls| controls.fire = true);
     game.run(0.1);
     game.control(shooter, |controls| controls.fire = false);
-    game.run(0.6);
+    // Until the last pellet that missed is gone.
+    game.run(1.0);
 
     let shown = [game.shown(0).clone(), game.shown(1).clone()];
-    for shown in &shown {
-        assert_eq!(shown.hurt, [(me.into(), target.into(), false)]);
+    assert_eq!(shown[0].hurt, shown[1].hurt);
+    let hits = shown[0].hurt.len();
+    // Flying pellets don't all arrive in the same tick.
+    assert!(hits == 1 || (pellet_speed > 0.0 && hits > 1), "{hits} hits");
+    for machine in 0..2 {
+        assert!(game.get::<InFlight>(machine, me).unwrap().0.is_empty());
     }
     let apart = (shown[0].pellets.iter().zip(&shown[1].pellets))
         .map(|(a, b)| a.distance(*b))
         .filter(|apart| *apart > 0.3)
         .count();
     let health = game.get::<Health>(0, target).unwrap().0;
-    println!("{me}: {apart} of 12 pellets differ, {health} health left");
+    println!(
+        "{me}: pellets at {pellet_speed} m/s, {hits} hits, {apart} of 12 differ, {health} health left"
+    );
     assert!(health <= 60.0, "{health} health left");
     assert!(apart <= 2, "{apart} pellets ended up somewhere else");
 }
 
 #[test]
 fn you_hit_what_you_see() {
-    shoot_someone_flying_past(1);
+    shoot_someone_flying_past(1, 0.0);
+}
+
+#[test]
+fn flying_pellets_hit_on_a_bad_connection() {
+    shoot_someone_flying_past(0, 120.0);
+    shoot_someone_flying_past(1, 120.0);
 }
 
 #[test]
 fn the_host_hits_what_it_sees() {
-    shoot_someone_flying_past(0);
+    shoot_someone_flying_past(0, 0.0);
+}
+
+/// Someone who joined empties a machine gun and reloads it, and everyone counts the same.
+#[test]
+fn everyone_agrees_on_when_a_gun_is_reloaded() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    let me = "Player 2";
+    let since = game.tick(0);
+    game.aim(1, Vec3::ZERO, Vec3::NEG_Y);
+    game.control(1, |controls| {
+        controls.weapon = Weapon::MachineGun;
+        controls.fire = true;
+    });
+    game.run_until("the magazine to be empty", |game| {
+        [0, 1].iter().all(|i| {
+            let gun = game.get::<Gun>(*i, me).unwrap();
+            gun.reload.is_some()
+        })
+    });
+    let guns = [0, 1].map(|i| game.get::<Gun>(i, me).unwrap());
+    assert_eq!(guns[0], guns[1]);
+    game.run(2.5);
+    game.control(1, |controls| controls.fire = false);
+    game.run(0.5);
+    let guns = [0, 1].map(|i| game.get::<Gun>(i, me).unwrap());
+    assert_eq!(guns[0], guns[1]);
+    let shots = [0, 1].map(|i| {
+        let fired = &game.shown(i).fired;
+        fired.iter().filter(|(_, tick, _)| *tick >= since).count()
+    });
+    assert!(shots[1] > 30, "only {} shots", shots[1]);
+    // The host is told everything, so it never guesses for long.
+    assert!(shots[0].abs_diff(shots[1]) <= 2, "{shots:?} shots");
+}
+
+/// As many as the game is made for, all holding the trigger, on a server of their own.
+#[test]
+fn four_people_shooting_do_not_flood_the_network() {
+    let measure = |(weapon, pellet_speed): (Option<Weapon>, f32)| {
+        let mut game = Match::new(true, 4, BAD_WIFI);
+        let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+        tuning.shotgun_speed = pellet_speed;
+        // The worst case: nobody ever has to stop.
+        tuning.shotgun_magazine = 0.0;
+        tuning.machine_gun_magazine = 0.0;
+        for guest in 1..=4 {
+            game.place(
+                &format!("Player {guest}"),
+                player::spawn_point(guest),
+                Vec3::ZERO,
+            );
+        }
+        game.run(0.5);
+        for guest in 1..=4 {
+            // Up and away from everything else, so that nothing ends early. They don't always
+            // join in the same order.
+            let who = game.own_name(guest);
+            let up = game.get::<Rotation>(0, &who).unwrap().0 * Vec3::Y;
+            let out = game.whereabouts(0, &who) - orbifrag_core::arena::CENTER;
+            game.aim(guest, Vec3::ZERO, up + out.normalize());
+            game.control(guest, |controls| {
+                controls.fire = weapon.is_some();
+                controls.weapon = weapon.unwrap_or_default();
+            });
+        }
+        // Until as many are in flight as there can be.
+        game.run(2.5);
+        let count = |game: &Match, i: usize| *game.machines[i].world().resource::<Traffic>();
+        let before = [0, 1, 2, 3, 4].map(|i| count(&game, i));
+        let start = Instant::now();
+        game.run(3.0);
+        let seconds = start.elapsed().as_secs_f32();
+        let in_flight: usize = (1..=4)
+            .map(|guest| format!("Player {guest}"))
+            .map(|who| game.get::<InFlight>(0, &who).unwrap().0.len())
+            .sum();
+        if weapon == Some(Weapon::MachineGun) {
+            let names = [1, 2, 3, 4].map(|guest| game.own_name(guest));
+            assert!(
+                in_flight > 30,
+                "only {in_flight} bullets in flight from {names:?}"
+            );
+        }
+        let rates = [0, 1, 2, 3, 4].map(|i| {
+            let after = count(&game, i);
+            let bytes = (after.bytes - before[i].bytes) as f32 / seconds / 1000.0;
+            let packets = (after.packets - before[i].packets) as f32 / seconds;
+            (bytes, packets)
+        });
+        println!(
+            "{weapon:?}, {in_flight} in flight, pellets at {pellet_speed} m/s: the server gets {:.1} kB/s in {:.0} \
+             packets, a player {:.1} kB/s in {:.0}. Replays and replayed ticks: {:?}",
+            rates[0].0,
+            rates[0].1,
+            rates[1].0,
+            rates[1].1,
+            game.replays(1)
+        );
+        rates[1].0
+    };
+    let calm = measure((None, 0.0));
+    for case in [(Weapon::MachineGun, 0.0), (Weapon::Shotgun, 120.0)] {
+        let extra = measure((Some(case.0), case.1)) - calm;
+        println!("{extra:.1} kB/s more than when nobody shoots");
+        // Not as a multiple: how much there is without shooting depends on the frame rate.
+        // On a busy computer, this still varies by 20.
+        assert!(extra < 120.0, "{extra} kB/s more with {case:?}");
+    }
+}
+
+/// Bullets take a while to arrive, so whoever fires them has to aim ahead. What they see
+/// has to be good enough for that.
+#[test]
+fn aiming_ahead_works_on_a_bad_connection() {
+    const SPEED: f32 = 20.0;
+    for shooter in 0..2 {
+        let mut game = Match::new(false, 1, BAD_WIFI);
+        let names = ["Player 1", "Player 2"];
+        let (me, target) = (names[shooter], names[1 - shooter]);
+        let floor = player::spawn_point(0);
+        game.control(1 - shooter, |controls| controls.boots = false);
+        game.control(shooter, |controls| controls.weapon = Weapon::MachineGun);
+        game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
+        game.run(0.5);
+        game.place(
+            target,
+            floor + Vec3::new(-14.0, 8.0, -22.0),
+            Vec3::X * SPEED,
+        );
+        game.run(0.6);
+
+        let up = game.get::<Rotation>(shooter, me).unwrap().0 * Vec3::Y;
+        game.control(shooter, |controls| controls.fire = true);
+        // A few bullets, with the aim corrected all the time, like a person would.
+        for _ in 0..40 {
+            let eye = game.whereabouts(shooter, me) + up * player::EYE_OFFSET;
+            let at = game.whereabouts(shooter, target);
+            let flight = at.distance(eye) / Tuning::default().machine_gun_speed;
+            game.aim(shooter, eye, at + Vec3::X * SPEED * flight);
+            game.run(0.02);
+        }
+        game.control(shooter, |controls| controls.fire = false);
+        game.run(0.8);
+        let shown = [game.shown(0).clone(), game.shown(1).clone()];
+        println!(
+            "{me}: {} bullets, {} hits, {} health left",
+            shown[0].shots,
+            shown[0].hurt.len(),
+            game.get::<Health>(0, target).unwrap().0
+        );
+        assert_eq!(shown[0].hurt, shown[1].hurt);
+        assert!(shown[0].hurt.len() * 4 >= shown[0].shots * 3);
+    }
 }
 
 /// Once as the host, and once as someone who joined.
@@ -590,17 +815,16 @@ fn everyone_sees_the_same_swing_on_a_bad_connection() {
 }
 
 #[test]
-fn identical_rockets_never_cause_a_replay() {
+fn identical_shots_never_cause_a_replay() {
     for step in 0..1000 {
         let turn = step as f32 * 0.37;
-        let rocket = Rocket {
-            start: Vec3::splat(turn),
-            aim: Quat::from_euler(EulerRot::YXZ, turn, turn * 0.3, turn * 0.7),
-            speed: 50.0,
-            fired_at: step,
-        };
-        let rockets = Rockets(vec![rocket]);
-        assert!(!rockets_differ(&rockets, &rockets.clone()), "{rocket:?}");
+        let aim = Quat::from_euler(EulerRot::YXZ, turn, turn * 0.3, turn * 0.7);
+        let rocket = Volley::new(Weapon::RocketLauncher, Vec3::splat(turn), aim, 50.0, step);
+        // What arrives on the other side gets rounded once more.
+        let sent = Volley::new(rocket.weapon, rocket.start, rocket.aim, rocket.speed, step);
+        assert_eq!(rocket, sent);
+        let shots = InFlight(vec![rocket]);
+        assert!(!shots_differ(&shots, &shots.clone()), "{rocket:?}");
     }
 }
 
@@ -752,8 +976,25 @@ fn joining_nobody_says_so() {
 #[test]
 #[ignore = "takes 45 seconds"]
 fn a_long_fight_stays_fair_and_fast() {
+    fight_for_long(0.0);
+}
+
+#[test]
+#[ignore = "takes 45 seconds"]
+fn a_long_fight_with_flying_pellets_does_too() {
+    fight_for_long(120.0);
+}
+
+fn fight_for_long(pellet_speed: f32) {
     const ROUNDS: usize = 150;
     let mut game = Match::new(false, 2, BAD_WIFI);
+    let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+    tuning.shotgun_speed = pellet_speed;
+    // They switch weapons every second and a half. If that cancelled every reload, everyone
+    // would soon stand there with nothing to shoot.
+    tuning.rocket_reload = 0.5;
+    tuning.shotgun_reload = 0.5;
+    tuning.machine_gun_reload = 0.5;
     let names = ["Player 1", "Player 2", "Player 3"];
     let since = game.tick(0);
     let mut costs = Vec::new();
@@ -773,7 +1014,8 @@ fn a_long_fight_stays_fair_and_fast() {
                 controls.boots = !n.is_multiple_of(11);
                 controls.pak = n % 6 == 1;
                 controls.grapple = n % 7 > 3;
-                controls.weapon = [Weapon::RocketLauncher, Weapon::Shotgun][n / 5 % 2];
+                controls.reload = n % 17 == 5;
+                controls.weapon = Weapon::ALL[n / 5 % 3];
                 controls.fire = true;
             });
         }
@@ -856,9 +1098,22 @@ fn a_long_fight_stays_fair_and_fast() {
     assert_eq!(game.shown(0).hurt, game.shown(1).hurt);
     assert_eq!(game.shown(0).hurt, game.shown(2).hurt);
     assert!(at(&own, 0.5) < 0.02 && at(&others, 0.5) < 0.1);
-    let shots = [0, 1, 2].map(|i| game.shown(i).shots);
-    let difference = shots.iter().max().unwrap() - shots.iter().min().unwrap();
-    assert!(difference <= shots[0] / 50, "{shots:?} shots shown");
+    for i in 1..3 {
+        let (truth, shown) = (&game.shown(0).fired, &game.shown(i).fired);
+        let missed = truth.iter().filter(|it| !shown.contains(it)).count();
+        let extra = shown.iter().filter(|it| !truth.contains(it));
+        // Until others hear that someone let go of the trigger, reloaded or switched
+        // weapons, they can only guess that nothing changed. That's one or two bullets of the machine gun.
+        let (guessed, wrong): (Vec<_>, Vec<_>) =
+            extra.partition(|(who, tick, _)| game.just_changed_their_mind(who, *tick));
+        println!(
+            "machine {i}: {} shots guessed wrong, {wrong:?} for no reason, {missed} never seen",
+            guessed.len()
+        );
+        assert!(wrong.len().max(missed) <= truth.len() / 50);
+        // Each of the three switches every fifth round, and it can take two bullets to hear.
+        assert!(guessed.len() <= ROUNDS / 5 * 3 * 2);
+    }
     // Corrections should come from surprises, not from a check that's never satisfied.
     let replays = game.replays(1).0 as f32 / (ROUNDS as f32 * 0.3);
     assert!(replays < 20.0, "{replays} replays per second");

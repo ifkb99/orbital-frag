@@ -30,14 +30,14 @@ use crate::{
     rules::{Phase, Score},
     simulation::{CurrentTick, Simulation},
     tuning::Tuning,
-    weapons::{Exploded, Gun, Rockets, Shot},
+    weapons::{Exploded, Gun, InFlight, Shot},
 };
 
 pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0006;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0009;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -146,10 +146,10 @@ fn protocol(app: &mut App) {
         .predict()
         .with_rollback_condition(grapples_differ);
     app.component::<Dead>().replicate().predict();
-    app.component::<Rockets>()
+    app.component::<InFlight>()
         .replicate()
         .predict()
-        .with_rollback_condition(rockets_differ);
+        .with_rollback_condition(shots_differ);
 
     app.add_channel::<NewsChannel>(ChannelSettings {
         mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
@@ -163,10 +163,14 @@ fn protocol(app: &mut App) {
 
 /// Players' places are allowed to differ a little, so where they shoot from is too. The
 /// rest comes from their inputs, which are exact.
-pub fn rockets_differ(confirmed: &Rockets, predicted: &Rockets) -> bool {
+pub fn shots_differ(confirmed: &InFlight, predicted: &InFlight) -> bool {
     confirmed.0.len() != predicted.0.len()
         || confirmed.0.iter().zip(&predicted.0).any(|(a, b)| {
-            a.fired_at != b.fired_at || a.start.distance(b.start) > 0.02 || a.aim != b.aim
+            a.fired_at != b.fired_at
+                || a.weapon != b.weapon
+                || a.flying != b.flying
+                || a.start.distance(b.start) > 0.02
+                || a.aim != b.aim
         })
 }
 

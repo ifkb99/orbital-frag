@@ -1,7 +1,11 @@
-//! Shows what happened in the simulation: bodies, guns, rockets, flashes and blasts.
+//! Shows what happened in the simulation: bodies, guns, shots, flashes and blasts.
 //! Nothing here affects the game.
 
-use bevy::{light::NotShadowCaster, platform::collections::HashSet, prelude::*};
+use bevy::{
+    light::NotShadowCaster,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 use orbifrag_core::{
     combat::Dead,
     controls::{Controls, PlayerInput},
@@ -10,7 +14,7 @@ use orbifrag_core::{
     player::{LocalPlayer, Player, RADIUS},
     simulation::CurrentTick,
     tuning::Tuning,
-    weapons::{Exploded, Rockets, Shot, Weapon},
+    weapons::{Exploded, Gun, InFlight, Shot, Struck, Weapon},
 };
 
 pub fn plugin(app: &mut App) {
@@ -19,14 +23,20 @@ pub fn plugin(app: &mut App) {
         (
             (
                 dress_players,
-                show_rockets,
+                show_projectiles,
                 give_camera_guns,
                 turn_visors,
                 hide_bodies,
                 show_held_gun,
                 show_ropes,
             ),
-            (show_shots, show_explosions, leave_trails, show_bursts),
+            (
+                show_shots,
+                show_strikes,
+                show_explosions,
+                leave_trails,
+                show_bursts,
+            ),
             fade_puffs,
             fade_blasts,
             fade_flashes,
@@ -201,29 +211,55 @@ fn give_camera_guns(
                     part(Vec3::new(0.0, -0.025, 0.08), Vec3::new(0.06, 0.06, 0.28)),
                 ],
             ),
+            (
+                held(Weapon::MachineGun),
+                children![
+                    part(Vec3::new(0.0, 0.02, -0.12), Vec3::new(0.03, 0.03, 0.5)),
+                    part(Vec3::new(0.0, 0.0, 0.1), Vec3::new(0.06, 0.08, 0.34)),
+                    part(Vec3::new(-0.05, -0.03, 0.04), Vec3::new(0.06, 0.07, 0.1)),
+                ],
+            ),
         ]);
     }
 }
 
 fn show_held_gun(
     mut guns: Query<(&mut HeldGun, &mut Transform, &mut Visibility)>,
-    player: Option<Single<(Entity, Has<Dead>), With<LocalPlayer>>>,
+    player: Option<Single<(Entity, &Gun, Has<Dead>), With<LocalPlayer>>>,
     controls: Res<Controls>,
+    tick: Res<CurrentTick>,
     mut shots: MessageReader<Shot>,
     time: Res<Time>,
 ) {
+    /// In ticks.
+    const LOWERING: f32 = 16.0;
+
     // There's nobody to hold one in the menu.
-    let (player, dead) = player.map_or((None, true), |player| (Some(player.0), player.1));
+    let reload = player.as_ref().and_then(|player| player.1.reload);
+    let (player, dead) = player.map_or((None, true), |player| (Some(player.0), player.2));
     let fired = shots.read().any(|shot| Some(shot.shooter) == player);
     for (mut gun, mut transform, mut visibility) in &mut guns {
         let held = gun.weapon == controls.weapon;
         gun.kick = if fired && held {
-            1.0
+            match gun.weapon {
+                Weapon::MachineGun => 0.3,
+                Weapon::RocketLauncher | Weapon::Shotgun => 1.0,
+            }
         } else {
             gun.kick * (-9.0 * time.delta_secs()).exp()
         };
-        transform.translation = GRIP + Vec3::new(0.0, 0.03, 0.2) * gun.kick;
-        transform.rotation = Quat::from_rotation_x(0.35 * gun.kick);
+        // Down at the start of reloading, and up again just in time.
+        let lowered = reload
+            .filter(|reload| reload.weapon == gun.weapon)
+            .map_or(0.0, |reload| {
+                let since = tick.0.saturating_sub(reload.began_at);
+                let left = reload.done_at.saturating_sub(tick.0);
+                let part = (since.min(left) as f32 / LOWERING).min(1.0);
+                part * part * (3.0 - 2.0 * part)
+            });
+        transform.translation =
+            GRIP + Vec3::new(0.0, 0.03, 0.2) * gun.kick + Vec3::new(0.0, -0.22, 0.1) * lowered;
+        transform.rotation = Quat::from_rotation_x(0.35 * gun.kick - 0.7 * lowered);
         visibility.set_if_neq(if held && !dead {
             Visibility::Inherited
         } else {
@@ -376,14 +412,18 @@ fn show_shots(
             (shot.from, input.look)
         };
         let muzzle = eye + look * MUZZLE;
-        commands.spawn(flash(muzzle, 400_000.0, 0.08, 15.0));
+        let brightness = match shot.weapon {
+            Weapon::MachineGun => 120_000.0,
+            Weapon::RocketLauncher | Weapon::Shotgun => 400_000.0,
+        };
+        commands.spawn(flash(muzzle, brightness, 0.08, 15.0));
         commands.spawn(puff(
             &looks.ball,
             &looks.spark,
             Transform::from_translation(muzzle).with_scale(Vec3::splat(0.07)),
             0.06,
         ));
-        for &end in &shot.pellets {
+        for &end in &shot.ends {
             let length = muzzle.distance(end);
             let Ok(direction) = Dir3::new(end - muzzle) else {
                 continue;
@@ -392,70 +432,120 @@ fn show_shots(
                 .looking_to(direction, direction.any_orthonormal_vector())
                 .with_scale(Vec3::new(0.012, 0.012, length));
             commands.spawn(puff(&looks.streak, &looks.spark, streak, 0.09));
-            let mark = Transform::from_translation(end).with_scale(Vec3::splat(0.12));
-            commands.spawn(puff(&looks.ball, &looks.spark, mark, 0.2));
+            commands.spawn(mark(&looks, end));
         }
     }
 }
 
-/// Shows one of a player's [`Rockets`].
+fn show_strikes(mut commands: Commands, mut strikes: MessageReader<Struck>, looks: Res<Looks>) {
+    for strike in strikes.read() {
+        commands.spawn(mark(&looks, strike.at));
+    }
+}
+
+/// Where a pellet or bullet hit.
+fn mark(looks: &Looks, at: Vec3) -> impl Bundle + use<> {
+    let shape = Transform::from_translation(at).with_scale(Vec3::splat(0.12));
+    puff(&looks.ball, &looks.spark, shape, 0.2)
+}
+
+/// Shows one of the projectiles a player has [`InFlight`].
 #[derive(Component)]
-pub struct RocketModel {
+struct ProjectileModel {
     shooter: Entity,
     fired_at: u32,
+    which: usize,
     age: f32,
 }
 
-/// Keeps one model for every rocket in flight.
-fn show_rockets(
+/// Rockets also leave a trail, and can be heard.
+#[derive(Component)]
+pub struct RocketModel;
+
+/// Keeps one model for everything in flight.
+fn show_projectiles(
     mut commands: Commands,
-    shooters: Query<(Entity, &Rockets)>,
-    mut models: Query<(Entity, &mut RocketModel, &mut Transform)>,
+    shooters: Query<(Entity, &InFlight)>,
+    mut models: Query<(
+        Entity,
+        &mut ProjectileModel,
+        &mut Transform,
+        Has<RocketModel>,
+    )>,
+    camera: Single<&Transform, (With<Camera3d>, Without<ProjectileModel>)>,
     looks: Res<Looks>,
+    tuning: Res<Tuning>,
     tick: Res<CurrentTick>,
     ticks: Res<Time<Fixed>>,
     time: Res<Time>,
 ) {
-    /// Rockets really start at the eyes, so that they hit what you aim at. They are
+    /// Shots really start at the eyes, so that they hit what you aim at. They are
     /// shown leaving the gun, and joining the real path this many seconds later.
     const JOIN_AFTER: f32 = 0.25;
+    const BULLET_LENGTH: f32 = 1.6;
 
-    let mut shown = HashSet::new();
-    for (entity, mut model, mut transform) in &mut models {
-        let rocket = shooters.get(model.shooter).ok().and_then(|(_, rockets)| {
-            let mut rockets = rockets.0.iter();
-            rockets.find(|rocket| rocket.fired_at == model.fired_at)
-        });
-        let Some(rocket) = rocket else {
-            commands.entity(entity).despawn();
-            continue;
-        };
-        shown.insert((model.shooter, model.fired_at));
-        model.age += time.delta_secs();
-        // Between the last two ticks, like everything else on screen.
-        let since = tick.0.saturating_sub(rocket.fired_at) as f32 + ticks.overstep_fraction();
-        let left = (1.0 - model.age / JOIN_AFTER).max(0.0);
-        transform.translation = rocket.position_after(since * ticks.timestep().as_secs_f32())
-            + rocket.aim * MUZZLE * left;
-    }
-    for (shooter, rockets) in &shooters {
-        for rocket in &rockets.0 {
-            if shown.contains(&(shooter, rocket.fired_at)) {
-                continue;
+    // Thicker with distance, so that you see them coming, and where your own ones go.
+    let bullet = |at: Vec3| {
+        let width = (camera.translation.distance(at) * 0.006).clamp(0.04, 0.8);
+        Vec3::new(width, width, BULLET_LENGTH.max(width * 4.0))
+    };
+
+    let mut gone: HashMap<(Entity, u32, usize), Entity> = (models.iter())
+        .map(|(entity, model, ..)| ((model.shooter, model.fired_at, model.which), entity))
+        .collect();
+    for (shooter, in_flight) in &shooters {
+        for volley in &in_flight.0 {
+            // Between the last two ticks, like everything else on screen.
+            let since = tick.0.saturating_sub(volley.fired_at) as f32 + ticks.overstep_fraction();
+            let since = since * ticks.timestep().as_secs_f32();
+            for (which, course) in volley.projectiles(&tuning) {
+                let place = |age: f32| {
+                    let left = (1.0 - age / JOIN_AFTER).max(0.0);
+                    volley.position_after(course, since) + volley.aim * MUZZLE * left
+                };
+                if let Some(entity) = gone.remove(&(shooter, volley.fired_at, which)) {
+                    if let Ok((_, mut model, mut transform, is_rocket)) = models.get_mut(entity) {
+                        model.age += time.delta_secs();
+                        transform.translation = place(model.age);
+                        if !is_rocket {
+                            transform.scale = bullet(transform.translation);
+                        }
+                    }
+                    continue;
+                }
+                let Ok(direction) = Dir3::new(course) else {
+                    continue;
+                };
+                let mut model = commands.spawn((
+                    ProjectileModel {
+                        shooter,
+                        fired_at: volley.fired_at,
+                        which,
+                        age: 0.0,
+                    },
+                    NotShadowCaster,
+                ));
+                let shape = Transform::from_translation(place(0.0))
+                    .looking_to(direction, volley.aim * Vec3::Y);
+                if volley.weapon == Weapon::RocketLauncher {
+                    model.insert((
+                        RocketModel,
+                        Mesh3d(looks.rocket.clone()),
+                        MeshMaterial3d(looks.glow.clone()),
+                        shape,
+                    ));
+                } else {
+                    model.insert((
+                        Mesh3d(looks.streak.clone()),
+                        MeshMaterial3d(looks.spark.clone()),
+                        shape.with_scale(bullet(shape.translation)),
+                    ));
+                }
             }
-            commands.spawn((
-                RocketModel {
-                    shooter,
-                    fired_at: rocket.fired_at,
-                    age: 0.0,
-                },
-                Mesh3d(looks.rocket.clone()),
-                MeshMaterial3d(looks.glow.clone()),
-                Transform::from_translation(rocket.start + rocket.aim * MUZZLE)
-                    .with_rotation(rocket.aim),
-                NotShadowCaster,
-            ));
         }
+    }
+    for model in gone.into_values() {
+        commands.entity(model).despawn();
     }
 }
 

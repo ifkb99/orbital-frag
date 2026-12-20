@@ -208,7 +208,7 @@ fn hear_news(
                 hurt.write(news);
             }
             News::Shot(news) => {
-                if announced.is_new_shot(news.shooter, news.fired_at, tick.0) {
+                if announced.is_new_shot(&news, tick.0) {
                     shots.write(news);
                 }
             }

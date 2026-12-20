@@ -17,7 +17,7 @@ use orbifrag_core::{
     rules::{self, Phase, Score},
     simulation::{CurrentTick, TICK_RATE},
     tuning::Tuning,
-    weapons::Weapon,
+    weapons::Gun,
 };
 
 use crate::{input::is_captured, play::Mode, view::Watched};
@@ -370,6 +370,7 @@ fn update_status(
                 &LinearVelocity,
                 &Grounded,
                 &Grapple,
+                &Gun,
                 &Health,
                 &Score,
             ),
@@ -381,20 +382,23 @@ fn update_status(
     input: Res<Controls>,
     field: AsteroidField,
     names: Query<&Name>,
+    tuning: Res<Tuning>,
 ) {
     let Some(player) = player.filter(|_| watched.0.is_none()) else {
         text.set_if_neq(Text::default());
         return;
     };
-    let (body, velocity, grounded, grapple, health, score) = *player;
+    let (body, velocity, grounded, grapple, gun, health, score) = *player;
     let lives = match phase.as_deref() {
         Some(Phase::Playing { .. }) => format!("\nLives {}  Kills {}", score.lives, score.kills),
         Some(Phase::Endless) => format!("\nKills {}", score.kills),
         _ => String::new(),
     };
-    let weapon = match input.weapon {
-        Weapon::RocketLauncher => "Rocket launcher",
-        Weapon::Shotgun => "Shotgun",
+    let weapon = input.weapon.name();
+    let loaded = match (gun.reload, gun.loaded(input.weapon, &tuning)) {
+        (Some(reload), _) if reload.weapon == input.weapon => "  reloading".into(),
+        (_, Some((left, fit))) => format!("  {left} / {fit}"),
+        (_, None) => String::new(),
     };
     let boots = match (input.boots, grounded.0) {
         (false, _) => "off",
@@ -412,7 +416,7 @@ fn update_status(
             format!("{name}: {height:.0} m")
         });
     text.set_if_neq(Text(format!(
-        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}{lives}\n{weapon}",
+        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}{lives}\n{weapon}{loaded}",
         velocity.length(),
         health.0.ceil()
     )));

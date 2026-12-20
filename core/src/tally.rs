@@ -41,6 +41,7 @@ pub struct Tally {
     pub on_the_rope: f32,
     pub rockets: Used,
     pub shotgun: Used,
+    pub machine_gun: Used,
     /// Hit by their own rocket, and lived.
     pub rocket_jumps: u32,
     pub blew_themselves_up: u32,
@@ -61,6 +62,7 @@ impl Tally {
         match weapon {
             Weapon::RocketLauncher => &mut self.rockets,
             Weapon::Shotgun => &mut self.shotgun,
+            Weapon::MachineGun => &mut self.machine_gun,
         }
     }
 }
@@ -81,7 +83,11 @@ impl std::fmt::Display for Tally {
             self.hooks,
             self.on_the_rope / alive * 100.0,
         )?;
-        for (name, used) in [("Rockets", self.rockets), ("Shotgun", self.shotgun)] {
+        for (name, used) in [
+            ("Rockets", self.rockets),
+            ("Shotgun", self.shotgun),
+            ("Machine gun", self.machine_gun),
+        ] {
             let Used {
                 shots,
                 damage,
@@ -156,12 +162,8 @@ fn count(
         }
     }
     for shot in shots.read() {
-        let weapon = match shot.pellets.is_empty() {
-            true => Weapon::RocketLauncher,
-            false => Weapon::Shotgun,
-        };
         if let Some(tally) = tallies.0.get_mut(&shot.shooter) {
-            tally.used(weapon).shots += 1;
+            tally.used(shot.weapon).shots += 1;
         }
     }
     for event in hurt.read() {

@@ -11,7 +11,7 @@ use crate::{
     grapple::Grapple,
     pak::Pak,
     rules::Score,
-    weapons::{Gun, Rockets},
+    weapons::{Gun, InFlight},
 };
 
 /// The body is a ball, so turning upright on a curved surface can never push part of
@@ -67,7 +67,7 @@ pub fn body(position: Vec3) -> impl Bundle {
         Player,
         Health(FULL_HEALTH),
         Gun::default(),
-        Rockets::default(),
+        InFlight::default(),
         Pak::default(),
         Grapple::default(),
         SpawnPoint(position),

@@ -14,7 +14,7 @@ use crate::{
     player::{self, Appeared, PLACES, Player, SpawnPoint},
     simulation::{CurrentTick, TICK_RATE},
     tuning::Tuning,
-    weapons::{Gun, Rockets},
+    weapons::{Gun, InFlight},
 };
 
 /// Fewer than this, and there's nobody to play against.
@@ -176,7 +176,7 @@ pub fn start_afresh(
             &mut LinearVelocity,
             &mut Health,
             &mut Gun,
-            &mut Rockets,
+            &mut InFlight,
             &mut Pak,
             &mut Grapple,
             &mut Appeared,
@@ -195,7 +195,7 @@ pub fn start_afresh(
         mut velocity,
         mut health,
         mut gun,
-        mut rockets,
+        mut in_flight,
         mut pak,
         mut grapple,
         mut seen,
@@ -205,7 +205,7 @@ pub fn start_afresh(
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
         *gun = Gun::default();
-        *rockets = Rockets::default();
+        *in_flight = InFlight::default();
         *pak = Pak::default();
         *grapple = Grapple::default();
         seen.0 = tick.0;

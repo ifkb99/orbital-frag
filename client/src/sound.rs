@@ -16,7 +16,8 @@ use orbifrag_core::{
     player::{LocalPlayer, RADIUS},
     rules::Phase,
     simulation::{CurrentTick, TICK_RATE},
-    weapons::{Exploded, Shot},
+    tuning::Tuning,
+    weapons::{Exploded, Gun, Reload, Shot, Weapon},
 };
 
 use crate::{
@@ -41,6 +42,7 @@ pub fn plugin(app: &mut App) {
                     hear_boots,
                     hear_bursts,
                     hear_grapples,
+                    hear_reloads,
                     hear_landings,
                     hear_the_match,
                     hear_the_volume,
@@ -151,10 +153,10 @@ fn hear_shots(
     mut speakers: Speakers,
 ) {
     for shot in shots.read() {
-        let (sound, loudness) = if shot.pellets.is_empty() {
-            (Sound::Rocket, 0.45)
-        } else {
-            (Sound::Shotgun, 0.5)
+        let (sound, loudness) = match shot.weapon {
+            Weapon::RocketLauncher => (Sound::Rocket, 0.45),
+            Weapon::Shotgun => (Sound::Shotgun, 0.5),
+            Weapon::MachineGun => (Sound::MachineGun, 0.28),
         };
         let speed = vary(shot.fired_at);
         if local.contains(shot.shooter) {
@@ -272,6 +274,46 @@ fn hear_grapples(
             speakers.play(Sound::Hook, 0.35, speed);
         } else {
             speakers.play_at(Sound::Hook, body.translation, 0.5, GUN_REACH, speed);
+        }
+    }
+}
+
+/// Others can hear it too, and use the moment.
+fn hear_reloads(
+    guns: Query<(Entity, &Gun, &Transform, Has<LocalPlayer>), Changed<Gun>>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+    mut heard: Local<Heard>,
+    mut own: Local<Option<Reload>>,
+    mut speakers: Speakers,
+) {
+    for (player, gun, body, is_local) in &guns {
+        if is_local {
+            let is_full = |weapon| {
+                let loaded = gun.loaded(weapon, &tuning);
+                loaded.is_none_or(|(left, fit)| left == fit)
+            };
+            // Not if it was cancelled, and not if a new life came with full magazines.
+            let in_time = |done: &Reload| tick.0.abs_diff(done.done_at) <= 8;
+            if let Some(done) = own.filter(in_time)
+                && gun.reload.is_none()
+                && is_full(done.weapon)
+            {
+                speakers.play(Sound::Reloaded, 0.35, vary(done.done_at));
+            }
+            *own = gun.reload;
+        }
+        let Some(reload) = gun.reload else {
+            continue;
+        };
+        if !heard.is_new(player, reload.began_at, tick.0) {
+            continue;
+        }
+        let speed = vary(reload.began_at);
+        if is_local {
+            speakers.play(Sound::Reload, 0.35, speed);
+        } else {
+            speakers.play_at(Sound::Reload, body.translation, 0.5, GUN_REACH / 2.0, speed);
         }
     }
 }
