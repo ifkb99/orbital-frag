@@ -268,9 +268,26 @@ The question it answers: does a group that finishes a match want another? Not in
 - They're a bit crunchy on purpose.
 - Shots, explosions and deaths come from where they happen, and far away only the rumble is left. You can hear a rocket coming.
 - A hit on someone else ticks, lower for more damage. A kill goes up at the end.
-- Boots, landings and hops only make a sound for yourself. The faster you fly, the louder the rush.
+- Your boots only make a sound for yourself.
 - Beeps for the last 3 seconds before a match, and signals for its start and end.
 - Volume is in the settings menu.
+
+**Sound design** (built, needs ears: so far it has only been measured)
+
+The question it answers: can you play better with your eyes on one enemy, because you hear the rest? It should feel dangerous and clear, not busy. Not in it: music, an announcer, and a slider for each kind of sound. That one comes with the music.
+
+What matters most, first:
+
+1. Danger. Others' guns are louder than yours, and loudest if they aim at you. A rocket gets louder the closer it's going to pass, higher as it comes, and lower once it's past. When you're hit, you hear from which side, and deeper the less health you have. An alarm sounds once below 35 health.
+2. Results: hits, kills and your own death. While they or a hit on you sound, everything else gets quieter for a moment.
+3. Your own body. Boots power up and down. They hum louder and higher the faster you fall and the closer the ground is, and end in a clunk that tells how hard you landed. Standing is silent, and so is flying fast.
+4. Your equipment. Switching weapons, the moment one is ready, a dry click if it can't shoot yet, and a quiet note when the jump pak has another burst.
+
+- The three guns differ in pitch and rhythm, even far away: a deep hollow thump, a wide crack with a pump after it, and dry metal.
+- Asteroids and structures muffle what's behind them, and what's behind you is a little duller.
+- You hear others land and jump, but only from close by.
+- All of it is mixed into one sound that never gets louder than a sound card can play (`voice.rs`). With more than 32 at once, the faintest goes.
+- `cargo test -p orbifrag write_ -- --ignored` also writes a duel, a landing and a crowd to `target/sounds`, as you'd hear them in the game (`sound_scenes.rs`).
 
 **Downloads**
 

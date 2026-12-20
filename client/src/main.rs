@@ -23,6 +23,8 @@ mod play;
 mod scenery;
 mod settings;
 mod sound;
+#[cfg(test)]
+mod sound_scenes;
 mod structures;
 mod synth;
 mod view;
