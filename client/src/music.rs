@@ -35,16 +35,20 @@ pub enum Style {
     /// Heavy: low, tight guitars, a half-time groove, double kicks and a heroic tune.
     /// After the DOOM soundtracks.
     Forge,
+    /// Forge, with every fourth bar in 7/8: each phrase ends an eighth early and lurches
+    /// into the next.
+    ForgeSevens,
 }
 
 impl Style {
-    pub const ALL: [Self; 3] = [Self::Drift, Self::Frenzy, Self::Forge];
+    pub const ALL: [Self; 4] = [Self::Drift, Self::Frenzy, Self::Forge, Self::ForgeSevens];
 
     fn score(self) -> &'static Score {
         match self {
             Self::Drift => &DRIFT,
             Self::Frenzy => &FRENZY,
             Self::Forge => &FORGE,
+            Self::ForgeSevens => &FORGE_SEVENS,
         }
     }
 }
@@ -83,7 +87,8 @@ struct Score {
     gabber: bool,
     /// From tier 2.
     bass: &'static str,
-    /// Once the guitars play, the bass plays what they do, an octave lower.
+    /// Once the guitars play, the bass plays what they do, an octave lower and just as long,
+    /// locked to them like a metal bassist.
     bass_doubles_guitar: bool,
     guitar_from: u8,
     /// Every note is the root of a power chord. The first riff is for the guitars' first
@@ -116,7 +121,7 @@ enum LeadSound {
 }
 
 /// A minor: Fmaj7, Gadd9, Em7, Am(add9).
-static DRIFT: Score = Score {
+const DRIFT: Score = Score {
     tempo: 174.0,
     meter: "\\time 4/4 s1*8",
     drone: "a,",
@@ -155,7 +160,7 @@ static DRIFT: Score = Score {
 };
 
 /// E, a little Phrygian: Em, F, D, Cmaj7.
-static FRENZY: Score = Score {
+const FRENZY: Score = Score {
     tempo: 182.0,
     meter: "\\time 4/4 s1*8",
     drone: "e,",
@@ -203,7 +208,7 @@ static FRENZY: Score = Score {
 };
 
 /// C minor: Cm, Ab, Bb, G.
-static FORGE: Score = Score {
+const FORGE: Score = Score {
     tempo: 144.0,
     meter: "\\time 4/4 s1*8",
     drone: "c,",
@@ -253,6 +258,40 @@ static FORGE: Score = Score {
     lead_sound: LeadSound::Brass,
     pads: [0.0, 0.8, 0.6, 0.5, 0.5],
     loudness: 0.94,
+};
+
+/// Forge in 4/4 and 7/8. The 7/8 bars end each chord's second bar an eighth early: the
+/// riffs drop a chug, the tune shortens its last note, and the beat's loop is cut short.
+const FORGE_SEVENS: Score = Score {
+    meter: "\\time 4/4 s1*3 \\time 7/8 s8*7 \\time 4/4 s1*3 \\time 7/8 s8*7",
+    chords: "<c g c' ees'>1 | q | <aes, ees aes c'> | q2.. | <bes, f bes d'>1 | q | <g, d g b> | q2.. |",
+    bass: "c,2 c, | c, c,4 g,,8 c, | aes,,2 aes,, | aes,, aes,,4 ees,8 | \
+           bes,,2 bes,, | bes,, bes,,4 f,,8 bes,, | g,,2 g,, | g,, g,,4 d,8 |",
+    riffs: [
+        "c,16-+-_ r c,-+-_ r8 c,16-+-_ r c,-+-_ r8 c,16-+-_ r c,4 | \
+         c,16-+-_ r c,-+-_ r8 c,16-+-_ r c,-+-_ r8 c,16-+-_ r ees,8 des, | \
+         aes,,16-+-_ r aes,,-+-_ r8 aes,,16-+-_ r aes,,-+-_ r8 aes,,16-+-_ r aes,,4 | \
+         aes,,16-+-_ r aes,,-+-_ r8 aes,,16-+-_ r aes,,-+-_ r8 b,,8 a,, | \
+         bes,,16-+-_ r bes,,-+-_ r8 bes,,16-+-_ r bes,,-+-_ r8 bes,,16-+-_ r bes,,4 | \
+         bes,,16-+-_ r bes,,-+-_ r8 bes,,16-+-_ r bes,,-+-_ r8 bes,,16-+-_ r des,8 b,, | \
+         g,,16-+-_ r g,,-+-_ r8 g,,16-+-_ r g,,-+-_ r8 g,,16-+-_ r g,,4 | \
+         g,,16-+-_ r g,,-+-_ r8 g,,16-+-_ r g,,-+-_ r8 bes,,8 aes,, |",
+        "c,16-+-_ c,-+-_ c,-+-_ r c,-+-_ c,-+-_ r c,-+-_ c,-+-_ c,-+-_ r c,-+-_ fis,8 f, | \
+         c,16-+-_ c,-+-_ c,-+-_ r c,-+-_ c,-+-_ r c,-+-_ c,-+-_ c,-+-_ r c,-+-_ c,8 des, | \
+         aes,,16-+-_ aes,,-+-_ aes,,-+-_ r aes,,-+-_ aes,,-+-_ r aes,,-+-_ \
+         aes,,-+-_ aes,,-+-_ r aes,,-+-_ d,8 des, | \
+         aes,,16-+-_ aes,,-+-_ aes,,-+-_ r aes,,-+-_ aes,,-+-_ r \
+         aes,,-+-_ aes,,-+-_ r aes,,8 a,, | \
+         bes,,16-+-_ bes,,-+-_ bes,,-+-_ r bes,,-+-_ bes,,-+-_ r bes,,-+-_ \
+         bes,,-+-_ bes,,-+-_ r bes,,-+-_ e,8 ees, | \
+         bes,,16-+-_ bes,,-+-_ bes,,-+-_ r bes,,-+-_ bes,,-+-_ r bes,,-+-_ \
+         bes,,-+-_ bes,,-+-_ r bes,,-+-_ bes,,8 b,, | \
+         g,,16-+-_ g,,-+-_ g,,-+-_ r g,,-+-_ g,,-+-_ r g,,-+-_ g,,-+-_ g,,-+-_ r g,,-+-_ des,8 c, | \
+         g,,16-+-_ g,,-+-_ g,,-+-_ r g,,-+-_ g,,-+-_ r g,,-+-_ g,,-+-_ r g,,8 aes,, |",
+    ],
+    lead: "g'2 c'' | ees''4 d''8 c'' bes'4 c'' | ees''2 c''4 aes' | bes' c'' ees''8 f''4 | \
+           f''2 d''4 bes' | c'' d'' ees''8 f'' g''4 | g''2. b''4 | d'''2 c'''4. |",
+    ..FORGE
 };
 
 fn semitones(count: f32) -> f32 {
@@ -688,16 +727,14 @@ impl Band {
                 }
                 if doubled {
                     match act {
-                        Act::Play { pitches, muted } => {
+                        Act::Play { pitches, .. } => {
                             let pitch = pitches[0] / 2.0;
                             let pitch = if pitch < BASS_LOWEST {
                                 pitch * 2.0
                             } else {
                                 pitch
                             };
-                            // A muted chug is short on the bass, whatever the guitar does.
-                            let short = (0.6 * self.beat.step_length) as u32;
-                            self.bass.play(pitch, muted.then_some(short));
+                            self.bass.play(pitch);
                         }
                         Act::Stop => self.bass.release(),
                     }
@@ -709,7 +746,7 @@ impl Band {
                 continue;
             }
             match act {
-                Act::Play { pitches, .. } => self.bass.play(pitches[0], None),
+                Act::Play { pitches, .. } => self.bass.play(pitches[0]),
                 Act::Stop => self.bass.release(),
             }
         }
@@ -1284,19 +1321,15 @@ struct Bass {
     filter: Svf,
     pitch: f32,
     gate: bool,
-    /// Samples until a short note lets go.
-    left: Option<u32>,
     loudness: f32,
     /// Opens the filter at the start of a note.
     pluck: f32,
 }
 
 impl Bass {
-    /// For as long as it's held, or this many samples.
-    fn play(&mut self, pitch: f32, length: Option<u32>) {
+    fn play(&mut self, pitch: f32) {
         self.pitch = pitch;
         self.gate = true;
-        self.left = length;
         self.pluck = 1.0;
     }
 
@@ -1305,14 +1338,6 @@ impl Bass {
     }
 
     fn next(&mut self) -> f32 {
-        if let Some(left) = &mut self.left {
-            if *left == 0 {
-                self.gate = false;
-                self.left = None;
-            } else {
-                *left -= 1;
-            }
-        }
         let (target, speed) = if self.gate { (1.0, 0.02) } else { (0.0, 0.003) };
         self.loudness += (target - self.loudness) * speed;
         if self.loudness < 1e-4 && !self.gate {
