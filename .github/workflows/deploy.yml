@@ -89,9 +89,12 @@ jobs:
           push: ${{ matrix.target != 'tests' }}
           tags: ${{ env.IMAGE }}:${{ matrix.target }}-${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          # Pull requests can't share theirs with main, so it would only take up space.
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,scope={0},mode=max', matrix.target) || '' }}
+          # In the registry, next to the images: GitHub's own cache holds 10 GB, less than the
+          # engine in all its builds, and pull requests can't share theirs with anyone. Here
+          # they can, so the next pull request starts from the last one's tests. A pull request
+          # from a fork can't write, and builds without saving.
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.target }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.target }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
 
   downloads:
     if: github.event_name != 'pull_request'
@@ -101,16 +104,23 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
-      # Without a cache, because GitHub has no room for two more copies of the engine.
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v7
         with:
           context: .
           target: ${{ matrix.target }}
           platforms: linux/amd64
           outputs: type=local,dest=out
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.target }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.target }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}

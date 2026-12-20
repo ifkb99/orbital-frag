@@ -22,6 +22,11 @@ images, pushes them to ghcr.io, and if all of that worked, has the VPS run them 
 doesn't answer, `deploy.sh` puts the previous one back. Tests that passed in the pull request don't run again, as long
 as the files are exactly the same.
 
+Builds keep what they compiled in the same package on ghcr.io, under the tags `cache-server`, `cache-web`,
+`cache-tests`, `cache-linux` and `cache-windows`, so the engine is only compiled again when the dependencies
+change. Pull requests use and update `cache-tests` too. Deleting those tags in the package settings makes the next
+build start from nothing, which is safe.
+
 **A deploy ends the match that's being played.** Everyone has to join again. If something about the messages between
 game and server changed, desktop players also need the new version.
 
