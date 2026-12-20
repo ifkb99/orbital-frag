@@ -36,6 +36,7 @@
     <div id="start">
       <h1>Orbifrag</h1>
       <input id="name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="nickname" />
+      <small id="verdict"></small>
       <button id="online" disabled>Play online</button>
       <button id="alone" disabled>Practice alone</button>
       <p id="problem"></p>
@@ -48,12 +49,27 @@
     <div id="status" hidden>Loading…</div>
     <script type="module">
       import init from "./pkg/orbifrag.js";
-      const [game, start, problem, status, online, alone, name] =
-        ["game", "start", "problem", "status", "online", "alone", "name"].map((id) => document.getElementById(id));
+      const [game, start, problem, status, online, alone, name, verdict] =
+        ["game", "start", "problem", "status", "online", "alone", "name", "verdict"]
+          .map((id) => document.getElementById(id));
       // The game saves it here too, when it's changed in its menu. src/web_page.rs reads it from the canvas.
       const NAME = "orbifrag-name";
       try { name.value = localStorage.getItem(NAME) ?? ""; } catch {}
       name.addEventListener("keydown", (event) => { if (event.key === "Enter") online.click(); });
+      // The same rules as clean_name in core/src/host.rs. The server applies them anyway.
+      const ALLOWED = "- _ . ' ! ? # & + * ( ) [ ]";
+      function judgeName() {
+        const typed = name.value.trim().split(/\s+/).join(" ");
+        const kept = name.value.slice(0, 200).replace(/[\s\p{Cc}]/gu, " ").replace(/[^A-Za-z0-9\-_.'!?#&+*()\[\] ]/g, "")
+          .trim().split(/\s+/).join(" ").slice(0, 20).trim();
+        verdict.style.color = typed === kept ? "#96c88c" : "#e0b080";
+        verdict.textContent = !typed ? ""
+          : typed === kept ? "Fine. If someone has it already, a number is added."
+          : kept ? `Others will see "${kept}": only A to Z, digits and ${ALLOWED} work.`
+          : `None of this works, so you get a name. Only A to Z, digits and ${ALLOWED}.`;
+      }
+      name.addEventListener("input", judgeName);
+      judgeName();
       // Download it while the player is still choosing.
       const download = fetch("./pkg/orbifrag_bg.wasm");
       download.catch(() => {}); // Noticed below.

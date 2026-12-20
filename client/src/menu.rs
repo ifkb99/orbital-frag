@@ -230,8 +230,42 @@ fn ask_for_name(ui: &mut Ui, settings: &mut LocalSettings) {
             .hint_text("Chosen for you if empty")
             .desired_width(f32::INFINITY),
     );
+    if let Some((verdict, accepted)) = name_verdict(&settings.name) {
+        let color = if accepted {
+            Color32::from_rgb(150, 200, 140)
+        } else {
+            Color32::from_rgb(224, 176, 128)
+        };
+        ui.label(RichText::new(verdict).size(13.0).color(color));
+    }
     ui.add_space(6.0);
 }
+
+/// What the server will make of a name, by the same rules. Whether it's taken only the
+/// server knows. None while nothing is typed.
+fn name_verdict(typed: &str) -> Option<(String, bool)> {
+    if typed.trim().is_empty() {
+        return None;
+    }
+    let as_typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(match host::clean_name(typed) {
+        Some(name) if name == as_typed => (
+            "Fine. If someone has it already, a number is added.".into(),
+            true,
+        ),
+        Some(name) => (
+            format!("Others will see \"{name}\": only A to Z, digits and {ALLOWED} work."),
+            false,
+        ),
+        None => (
+            format!("None of this works, so you get a name. Only A to Z, digits and {ALLOWED}."),
+            false,
+        ),
+    })
+}
+
+/// The punctuation that names can have, as [`host::clean_name`] decides.
+const ALLOWED: &str = "- _ . ' ! ? # & + * ( ) [ ]";
 
 /// The first time, the page around the game has these buttons instead.
 #[cfg(target_family = "wasm")]
@@ -455,4 +489,24 @@ fn resolutions(monitors: &Query<&Monitor>, fullscreen: bool) -> Vec<Option<(u32,
     std::iter::once(None)
         .chain(sizes.into_iter().map(Some))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_says_what_will_become_of_a_name() {
+        assert_eq!(name_verdict("  "), None);
+        assert!(name_verdict(" Ana  the  rocket ").unwrap().1);
+        let (verdict, accepted) = name_verdict("Zoë").unwrap();
+        assert!(!accepted && verdict.contains("\"Zo\""), "{verdict}");
+        assert!(!name_verdict("東京").unwrap().1);
+        // Every character it names works.
+        let allowed: String = ALLOWED.split(' ').collect();
+        assert_eq!(
+            host::clean_name(&allowed).as_deref(),
+            Some(allowed.as_str())
+        );
+    }
 }
