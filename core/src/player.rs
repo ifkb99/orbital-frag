@@ -8,6 +8,7 @@ use crate::{
     arena::ASTEROIDS,
     combat::{FULL_HEALTH, Health},
     controls::PlayerInput,
+    pak::Pak,
     rules::Score,
     weapons::{Gun, Rockets},
 };
@@ -66,6 +67,7 @@ pub fn body(position: Vec3) -> impl Bundle {
         Health(FULL_HEALTH),
         Gun::default(),
         Rockets::default(),
+        Pak::default(),
         SpawnPoint(position),
         Score::default(),
         Position(position),

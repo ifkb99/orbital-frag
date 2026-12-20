@@ -22,6 +22,8 @@ pub enum Sound {
     Death,
     BootsOn,
     BootsOff,
+    /// The jump pak.
+    Burst,
     Land,
     /// Going fast. Repeats.
     Rush,
@@ -31,7 +33,7 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Rocket,
         Self::Shotgun,
         Self::Explosion,
@@ -42,6 +44,7 @@ impl Sound {
         Self::Death,
         Self::BootsOn,
         Self::BootsOff,
+        Self::Burst,
         Self::Land,
         Self::Rush,
         Self::CountdownBeep,
@@ -131,6 +134,16 @@ impl Sound {
                 let hum = tone.saw(60.0 + 260.0 * fade(t, 14.0)) * 0.5;
                 let ring = second.sine(410.0) * 0.4 * fade(t, 30.0);
                 click + duller.pass(hum, 1500.0) * fade(t, 11.0) + ring
+            }),
+            // Gas under pressure, all of it at once.
+            Self::Burst => render(0.4, |t| {
+                let swell = 1.0 - fade(t, 90.0);
+                let jet = dull.pass(noise.next(), 900.0 + 5000.0 * fade(t, 10.0));
+                let body = tone.saw(70.0 + 60.0 * fade(t, 12.0)) * 0.3;
+                crunch(
+                    (jet * 1.6 + body) * swell * fade((t - 0.14).max(0.0), 16.0),
+                    32.0,
+                )
             }),
             Self::Land => render(0.16, |t| {
                 let thud = tone.sine(48.0 + 70.0 * fade(t, 35.0)) * fade(t, 22.0);

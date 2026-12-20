@@ -10,7 +10,9 @@ use crate::{
     arena::{AsteroidField, Attraction},
     combat::Dead,
     controls::PlayerInput,
+    pak::Pak,
     player::{self, Grounded, Player},
+    simulation::CurrentTick,
     tuning::Tuning,
 };
 
@@ -29,15 +31,17 @@ pub fn move_players(
             &mut Rotation,
             &mut LinearVelocity,
             &mut Grounded,
+            &Pak,
         ),
         (With<Player>, Without<Dead>),
     >,
     field: AsteroidField,
     tuning: Res<Tuning>,
+    tick: Res<CurrentTick>,
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
-    for (input, position, mut rotation, mut velocity, mut grounded) in &mut players {
+    for (input, position, mut rotation, mut velocity, mut grounded, pak) in &mut players {
         // With the boots off nothing touches your momentum.
         grounded.0 = false;
         if !input.boots {
@@ -53,8 +57,7 @@ pub fn move_players(
         let mut rising = velocity.dot(up);
         let mut sliding = velocity.0 - up * rising;
 
-        let near_ground = attraction.height - player::RADIUS < GROUND_REACH;
-        let standing = near_ground && rising < LEAVING_SPEED;
+        let standing = near_ground(&attraction) && rising < LEAVING_SPEED;
         let steer = steering(input, up);
 
         if standing && input.jump {
@@ -62,7 +65,10 @@ pub fn move_players(
             rising = tuning.jump_speed;
         } else if standing {
             grounded.0 = true;
-            sliding = slowed_by_friction(sliding, &tuning, dt);
+            // The jump pak pushes you over the ground, not against it.
+            if pak.pushing(tick.0, &tuning).is_none() {
+                sliding = slowed_by_friction(sliding, &tuning, dt);
+            }
             let top_speed = tuning.run_speed * steer.length();
             let gain = tuning.run_acceleration * tuning.run_speed * dt;
             sliding = accelerated(sliding, steer, top_speed, gain);
@@ -86,6 +92,11 @@ pub fn move_players(
         velocity.0 = sliding + up * rising;
         rotation.0 = turned_upright(rotation.0, up, UPRIGHT_SPEED * dt);
     }
+}
+
+/// Whether someone there has their feet on the ground.
+pub fn near_ground(attraction: &Attraction) -> bool {
+    attraction.height - player::RADIUS < GROUND_REACH
 }
 
 /// How hard the boots pull, in m/s².

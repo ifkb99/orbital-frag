@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     arena,
+    pak::Pak,
     player::{Appeared, Grounded, Player, SpawnPoint},
     rules::{Phase, Score, ticks},
     simulation::CurrentTick,
@@ -211,11 +212,12 @@ pub fn respawn(
         &mut LinearVelocity,
         &mut Health,
         &mut Gun,
+        &mut Pak,
         &mut Appeared,
     )>,
     tick: Res<CurrentTick>,
 ) {
-    for (player, dead, spawn, mut position, mut velocity, mut health, mut gun, mut seen) in
+    for (player, dead, spawn, mut position, mut velocity, mut health, mut gun, mut pak, mut seen) in
         &mut players
     {
         if dead.until_tick.is_none_or(|until| tick.0 <= until) {
@@ -226,6 +228,7 @@ pub fn respawn(
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
         *gun = Gun::default();
+        *pak = Pak::default();
         commands.entity(player).remove::<Dead>();
     }
 }

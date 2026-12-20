@@ -16,6 +16,8 @@ pub struct PlayerInput {
     pub movement: Vec2,
     /// Held down: jumps again on every landing.
     pub jump: bool,
+    /// Held down, but only the press counts: one burst of the jump pak.
+    pub pak: bool,
     /// Whether the mag boots are on.
     pub boots: bool,
     /// Held down: shoots as often as the weapon allows.
@@ -29,6 +31,7 @@ impl Default for PlayerInput {
             look: Quat::IDENTITY,
             movement: Vec2::ZERO,
             jump: false,
+            pak: false,
             boots: true,
             fire: false,
             weapon: Weapon::default(),

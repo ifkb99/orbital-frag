@@ -4,11 +4,14 @@
 use std::sync::Arc;
 
 use avian3d::prelude::*;
-use bevy::{audio::AddAudioSource, ecs::system::SystemParam, prelude::*};
+use bevy::{
+    audio::AddAudioSource, ecs::system::SystemParam, platform::collections::HashMap, prelude::*,
+};
 use orbifrag_core::{
     arena::AsteroidField,
     combat::{Dead, Hurt},
     controls::Controls,
+    pak::Pak,
     player::{LocalPlayer, RADIUS},
     rules::Phase,
     simulation::{CurrentTick, TICK_RATE},
@@ -35,6 +38,7 @@ pub fn plugin(app: &mut App) {
                     hear_rockets,
                     hear_hits,
                     hear_boots,
+                    hear_bursts,
                     hear_landings,
                     hear_the_match,
                     hear_the_volume,
@@ -221,6 +225,37 @@ fn hear_boots(
         _ => {}
     }
     *were_on = on;
+}
+
+fn hear_bursts(
+    paks: Query<(Entity, &Pak, &Transform, Has<LocalPlayer>), Changed<Pak>>,
+    tick: Res<CurrentTick>,
+    mut heard: Local<HashMap<Entity, u32>>,
+    mut speakers: Speakers,
+) {
+    /// In ticks. Nobody presses a key twice as quickly as that.
+    const SAME: u32 = 4;
+    /// In ticks. Later than that, it wouldn't belong to anything you see.
+    const RECENT: u32 = 32;
+
+    for (player, pak, body, is_local) in &paks {
+        let Some(burst) = pak.burst else {
+            continue;
+        };
+        // Replaying old ticks may move it a little, but doesn't make it a new one. And
+        // whoever just joined hasn't missed anything.
+        let last = heard.insert(player, burst.began_at);
+        let again = last.is_some_and(|last| last.abs_diff(burst.began_at) < SAME);
+        if again || tick.0.abs_diff(burst.began_at) > RECENT {
+            continue;
+        }
+        let speed = vary(burst.began_at);
+        if is_local {
+            speakers.play(Sound::Burst, 0.35, speed);
+        } else {
+            speakers.play_at(Sound::Burst, body.translation, 0.5, GUN_REACH, speed);
+        }
+    }
 }
 
 /// Feet on the ground: landings, jumps, and both at once while hopping. All of them are a

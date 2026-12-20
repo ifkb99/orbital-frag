@@ -10,6 +10,7 @@ use crate::{
     combat::{Dead, FULL_HEALTH, Health, Referee},
     controls::PlayerInput,
     movement,
+    pak::Pak,
     player::{self, Grounded, LocalPlayer, RADIUS},
     simulation::{CurrentTick, TICK_RATE},
     tuning::Tuning,
@@ -386,6 +387,151 @@ fn rocket_jumping_beats_jumping_and_costs_some_health() {
     assert!(top > 5.0, "only {top} m");
     let health = game.health(game.player);
     assert!((60.0..90.0).contains(&health), "{health} health left");
+}
+
+/// Presses the key for a moment, and waits until the burst is over.
+fn burst(game: &mut Game) {
+    game.input(|input| input.pak = true);
+    game.run(0.1);
+    game.input(|input| input.pak = false);
+    game.run(0.2);
+}
+
+#[test]
+fn a_burst_pushes_where_the_keys_point_by_exactly_the_set_speed() {
+    let look = Quat::from_rotation_y(0.7) * Quat::from_rotation_x(0.4);
+    let keys = [
+        (Vec2::ZERO, Vec3::NEG_Z),
+        (Vec2::Y, Vec3::NEG_Z),
+        (Vec2::NEG_Y, Vec3::Z),
+        (Vec2::X, Vec3::X),
+        (Vec2::new(-1.0, 1.0), Vec3::new(-1.0, 0.0, -1.0).normalize()),
+    ];
+    for (movement, expected) in keys {
+        let mut game = floating();
+        game.input(|input| (input.look, input.movement) = (look, movement));
+        let before = game.velocity();
+        burst(&mut game);
+        let push = game.velocity() - before;
+        let off = push.distance(look * expected * Tuning::default().pak_push);
+        assert!(off < 0.01, "{movement}: {push}");
+    }
+}
+
+#[test]
+fn charges_run_out_and_come_back() {
+    let mut game = floating();
+    // It drifts for minutes, and dying would fill up the charges.
+    game.tune(|tuning| tuning.arena_radius = 100_000.0);
+    let push = Tuning::default().pak_push;
+    let bursts = |game: &mut Game, presses: usize| {
+        let before = game.velocity();
+        for _ in 0..presses {
+            burst(game);
+        }
+        (game.velocity().distance(before) / push).round()
+    };
+    assert_eq!(bursts(&mut game, 4), 2.0);
+    game.run(f64::from(Tuning::default().pak_refill));
+    assert_eq!(bursts(&mut game, 2), 1.0);
+    // Never more than there's room for.
+    game.run(30.0);
+    assert_eq!(bursts(&mut game, 4), 2.0);
+
+    game.run(30.0);
+    let before = game.velocity();
+    game.input(|input| input.pak = true);
+    game.run(3.0);
+    assert_eq!(game.health(game.player), FULL_HEALTH);
+    let gained = game.velocity().distance(before);
+    assert!((gained - push).abs() < 0.01, "holding it gave {gained} m/s");
+    game.input(|input| input.pak = false);
+
+    game.tune(|tuning| tuning.pak_charges = 0.0);
+    game.run(30.0);
+    assert_eq!(bursts(&mut game, 3), 0.0);
+}
+
+#[test]
+fn pressing_again_during_a_burst_gives_two_whole_ones() {
+    let mut game = floating();
+    let before = game.velocity();
+    for pressed in [true, false, true] {
+        game.input(|input| input.pak = pressed);
+        game.run(0.05);
+    }
+    game.run(1.0);
+    let gained = game.velocity().distance(before);
+    let expected = 2.0 * Tuning::default().pak_push;
+    assert!((gained - expected).abs() < 0.01, "{gained} m/s");
+}
+
+#[test]
+fn holding_the_key_through_a_respawn_saves_the_charge() {
+    let mut game = floating();
+    game.input(|input| input.pak = true);
+    game.set(Position(Vec3::X * 400.0));
+    game.run(3.0);
+    let tick = game.app.world().resource::<CurrentTick>().0;
+    let charges = game.get::<Pak>().charges(tick, &Tuning::default());
+    assert_eq!((charges, game.get::<Pak>().burst), (2.0, None));
+}
+
+#[test]
+fn a_burst_on_the_ground_goes_along_it() {
+    let mut game = standing();
+    // Away from the middle of the asteroid is down here. Looking at the ground.
+    let up = game.position().normalize();
+    let ahead = Transform::default().looking_to(Vec3::X - up * 0.8, up);
+    game.input(|input| (input.look, input.movement) = (ahead.rotation, Vec2::Y));
+    game.input(|input| input.pak = true);
+    game.run(0.2);
+    let speed = game.velocity().length();
+    let least = Tuning::default().pak_push;
+    assert!(speed > least, "only {speed} m/s");
+    assert!(game.height(0) < 0.3, "{} m up", game.height(0));
+}
+
+/// Each way of moving needs a reason. The jump pak is free, so it must not be the best.
+#[test]
+fn rocket_jumps_go_higher_than_the_jump_pak() {
+    let highest = |start: fn(&mut Game)| {
+        let mut game = standing();
+        game.input(|input| input.look = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::NEG_Y));
+        game.input(|input| input.jump = true);
+        start(&mut game);
+        game.input(|input| (input.jump, input.fire) = (false, false));
+        (0..300)
+            .map(|_| {
+                game.run(1.0 / TICK_RATE);
+                game.height(0)
+            })
+            .fold(0.0, f32::max)
+    };
+    let jump = highest(|game| game.run(0.1));
+    let pak = highest(|game| {
+        game.input(|input| input.pak = true);
+        game.run(0.1);
+    });
+    let both = highest(|game| {
+        for pressed in [true, false, true] {
+            game.input(|input| input.pak = pressed);
+            game.run(0.05);
+        }
+        game.run(0.1);
+    });
+    let rocket = highest(|game| {
+        game.input(|input| {
+            input.look = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::Y);
+            input.fire = true;
+        });
+        game.run(0.1);
+    });
+    println!(
+        "jump {jump:.1} m, with a burst {pak:.1} m, with both bursts {both:.1} m, with a \
+         rocket {rocket:.1} m"
+    );
+    assert!(pak > jump * 2.0 && rocket > both * 1.3);
 }
 
 #[test]

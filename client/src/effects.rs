@@ -5,6 +5,7 @@ use bevy::{light::NotShadowCaster, platform::collections::HashSet, prelude::*};
 use orbifrag_core::{
     combat::Dead,
     controls::{Controls, PlayerInput},
+    pak::Pak,
     player::{LocalPlayer, Player, RADIUS},
     simulation::CurrentTick,
     tuning::Tuning,
@@ -23,7 +24,7 @@ pub fn plugin(app: &mut App) {
                 hide_bodies,
                 show_held_gun,
             ),
-            (show_shots, show_explosions, leave_trails),
+            (show_shots, show_explosions, leave_trails, show_bursts),
             fade_puffs,
             fade_blasts,
             fade_flashes,
@@ -407,6 +408,39 @@ fn leave_trails(
         let behind = rocket.transform_point(Vec3::Z * 0.4);
         let smoke = Transform::from_translation(behind).with_scale(Vec3::splat(0.09));
         commands.spawn(puff(&looks.ball, &looks.smoke, smoke, 0.6));
+    }
+}
+
+/// Gas, out of the side of the body that the jump pak pushes away from.
+fn show_bursts(
+    mut commands: Commands,
+    players: Query<(&Pak, &Transform, &Visibility), With<Player>>,
+    looks: Res<Looks>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+    time: Res<Time>,
+    mut since_last: Local<f32>,
+) {
+    const EVERY: f32 = 0.015;
+    *since_last += time.delta_secs();
+    if *since_last < EVERY {
+        return;
+    }
+    *since_last %= EVERY;
+    for (pak, body, visibility) in &players {
+        let Some(direction) = pak.pushing(tick.0, &tuning) else {
+            continue;
+        };
+        if *visibility == Visibility::Hidden {
+            continue;
+        }
+        let nozzle = body.translation - direction * (RADIUS + 0.15);
+        // It should catch your eye from the next asteroid, too.
+        commands.spawn(flash(nozzle, 300_000.0, 0.06, 12.0));
+        for (material, size, life) in [(&looks.glow, 0.55, 0.2), (&looks.smoke, 0.4, 0.9)] {
+            let gas = Transform::from_translation(nozzle).with_scale(Vec3::splat(size));
+            commands.spawn(puff(&looks.ball, material, gas, life));
+        }
     }
 }
 

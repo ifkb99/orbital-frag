@@ -122,6 +122,7 @@ pub fn read_keys(
     if !is_captured(&cursor) {
         input.movement = Vec2::ZERO;
         input.jump = false;
+        input.pak = false;
         input.fire = false;
         *may_fire = false;
         return;
@@ -142,6 +143,8 @@ pub fn read_keys(
         axis(&keys, KeyCode::KeyS, KeyCode::KeyW),
     );
     input.jump = keys.pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Space);
+    let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+    input.pak = keys.any_pressed(shift) || keys.any_just_pressed(shift);
     if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyF) {
         input.boots = !input.boots;
     }
