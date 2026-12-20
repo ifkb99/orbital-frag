@@ -257,6 +257,8 @@ fn show_held_gun(
             && !controls.fire
             && loaded.is_some_and(|(left, fit)| left + 1 < fit)
     });
+    // Comes up from below after switching, and arrives when it can shoot.
+    let raised = (player.as_ref()).map_or(1.0, |player| player.1.raised(controls.weapon, tick.0));
     let (player, dead) = player.map_or((None, true), |player| (Some(player.0), player.2));
     let fired = shots.read().any(|shot| Some(shot.shooter) == player);
     for (mut gun, mut transform, mut visibility) in &mut guns {
@@ -290,7 +292,8 @@ fn show_held_gun(
         } else {
             1.0
         };
-        let lowered = depth * gun.lowered * gun.lowered * (3.0 - 2.0 * gun.lowered);
+        let smooth = |part: f32| part * part * (3.0 - 2.0 * part);
+        let lowered = (depth * smooth(gun.lowered)).max(smooth(1.0 - raised));
         transform.translation = GRIP
             + Vec3::new(0.0, 0.03, 0.2) * gun.kick
             + Vec3::new(0.0, -0.22, 0.1) * lowered

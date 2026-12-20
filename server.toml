@@ -75,6 +75,12 @@ grapple_range = 25.0
 # Seconds between letting go and the next hook.
 grapple_delay = 1.0
 
+# ---- All weapons ----
+
+# Seconds before you can shoot after switching weapons. The first one in a new life
+# is ready at once.
+weapon_switch = 1.0
+
 # ---- Rocket launcher ----
 
 # How fast rockets fly, in m/s.

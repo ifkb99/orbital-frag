@@ -425,6 +425,7 @@ fn update_status(
     input: Res<Controls>,
     field: AsteroidField,
     names: Query<&Name>,
+    tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
 ) {
     let Some(player) = player.filter(|_| watched.0.is_none()) else {
@@ -441,6 +442,7 @@ fn update_status(
     let loaded = (gun.loaded(input.weapon, &tuning))
         .map_or_else(String::new, |(left, fit)| format!("  {left} / {fit}"));
     let reloading = match gun.reload {
+        _ if gun.raised(input.weapon, tick.0) < 1.0 => "  switching",
         Some(reload) if reload.weapon == input.weapon => "  reloading",
         _ => "",
     };

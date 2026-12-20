@@ -30,6 +30,7 @@ pub struct Tuning {
     pub pak_length: f32,
     pub grapple_range: f32,
     pub grapple_delay: f32,
+    pub weapon_switch: f32,
     pub rocket_speed: f32,
     pub rocket_delay: f32,
     pub rocket_damage: f32,
@@ -85,6 +86,7 @@ impl Default for Tuning {
             pak_length: 0.2,
             grapple_range: 25.0,
             grapple_delay: 1.0,
+            weapon_switch: 1.0,
             rocket_speed: 50.0,
             rocket_delay: 0.8,
             rocket_damage: 90.0,
@@ -136,6 +138,7 @@ const MAP: &str = "Map";
 const MOVEMENT: &str = "Movement";
 const PAK: &str = "Jump pak";
 const GRAPPLE: &str = "Grapple";
+const WEAPONS: &str = "All weapons";
 const ROCKETS: &str = "Rocket launcher";
 const SHOTGUN: &str = "Shotgun";
 const MACHINE_GUN: &str = "Machine gun";
@@ -198,6 +201,9 @@ impl Tuning {
                  50 m. 0 turns the grapple off."),
             setting(GRAPPLE, "grapple_delay", 0.0..=10.0, &mut self.grapple_delay,
                 "Seconds between letting go and the next hook."),
+            setting(WEAPONS, "weapon_switch", 0.0..=3.0, &mut self.weapon_switch,
+                "Seconds before you can shoot after switching weapons. The first one in a new life\n\
+                 is ready at once."),
             setting(ROCKETS, "rocket_speed", 10.0..=150.0, &mut self.rocket_speed,
                 "How fast rockets fly, in m/s."),
             setting(ROCKETS, "rocket_delay", 0.1..=3.0, &mut self.rocket_delay,

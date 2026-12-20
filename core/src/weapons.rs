@@ -14,6 +14,7 @@ use crate::{
     controls::PlayerInput,
     map::Built,
     player::{self, EYE_OFFSET, Player},
+    rules,
     simulation::CurrentTick,
     tuning::Tuning,
 };
@@ -134,7 +135,24 @@ pub struct Gun {
     ready_at_tick: u32,
     /// Shots missing from each weapon's magazine, in the order of [`Weapon::ALL`].
     used: [u16; Weapon::ALL.len()],
+    /// The weapon in hand. None in a new life, so that the first one is ready at once.
+    held: Option<Weapon>,
+    /// Until it's done, the weapon in hand can't shoot or be reloaded.
+    switch: Option<Switch>,
     pub reload: Option<Reload>,
+}
+
+/// Taking another weapon in hand.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Switch {
+    began_at: u32,
+    done_at: u32,
+}
+
+/// How much of the time from one tick to another has passed, from 0 to 1.
+fn part_done(began_at: u32, done_at: u32, now: u32) -> f32 {
+    let takes = done_at.saturating_sub(began_at).max(1);
+    (now.saturating_sub(began_at) as f32 / takes as f32).min(1.0)
 }
 
 /// Fills the whole magazine when it's done. If the weapon loads one by one, it adds a single
@@ -151,8 +169,7 @@ pub struct Reload {
 impl Reload {
     /// From 0 to 1.
     pub fn progress(&self, now: u32) -> f32 {
-        let takes = self.done_at.saturating_sub(self.began_at).max(1);
-        (now.saturating_sub(self.began_at) as f32 / takes as f32).min(1.0)
+        part_done(self.began_at, self.done_at, now)
     }
 }
 
@@ -165,7 +182,28 @@ impl Gun {
         (fit > 0).then_some((fit.saturating_sub(used), fit))
     }
 
-    /// Finishes, cancels or starts reloading.
+    /// How far a weapon has been brought up, from 0 to 1. Only at 1 can it shoot.
+    pub fn raised(&self, weapon: Weapon, now: u32) -> f32 {
+        if self.held.is_some_and(|held| held != weapon) {
+            return 0.0;
+        }
+        (self.switch).map_or(1.0, |it| part_done(it.began_at, it.done_at, now))
+    }
+
+    /// Starts or finishes switching weapons. Switching back takes just as long.
+    fn take_in_hand(&mut self, weapon: Weapon, now: u32, tuning: &Tuning) {
+        if self.held.is_some_and(|held| held != weapon) {
+            self.reload = None;
+            self.switch = Some(Switch {
+                began_at: now,
+                done_at: now + rules::ticks(tuning.weapon_switch),
+            });
+        }
+        self.held = Some(weapon);
+        self.switch = self.switch.filter(|it| now < it.done_at);
+    }
+
+    /// Finishes or starts reloading.
     fn handle_magazine(
         &mut self,
         wanted: bool,
@@ -175,18 +213,14 @@ impl Gun {
         tuning: &Tuning,
     ) {
         let mut goes_on = false;
-        if let Some(reload) = self.reload {
-            if reload.weapon != weapon {
-                self.reload = None;
-            } else if now >= reload.done_at {
-                let missing = (self.loaded(weapon, tuning)).map_or(0, |(left, fit)| fit - left);
-                goes_on = weapon.loads_one_by_one();
-                self.used[weapon as usize] = match goes_on {
-                    true => missing.saturating_sub(1) as u16,
-                    false => 0,
-                };
-                self.reload = None;
-            }
+        if self.reload.is_some_and(|reload| now >= reload.done_at) {
+            let missing = (self.loaded(weapon, tuning)).map_or(0, |(left, fit)| fit - left);
+            goes_on = weapon.loads_one_by_one();
+            self.used[weapon as usize] = match goes_on {
+                true => missing.saturating_sub(1) as u16,
+                false => 0,
+            };
+            self.reload = None;
         }
         if self.reload.is_none()
             && let Some((left, fit)) = self.loaded(weapon, tuning)
@@ -204,6 +238,7 @@ impl Gun {
     fn can_shoot(&self, weapon: Weapon, now: u32, tuning: &Tuning) -> bool {
         let any_in = || (self.loaded(weapon, tuning)).is_none_or(|(left, _)| left > 0);
         now >= self.ready_at_tick
+            && self.switch.is_none()
             && (self.reload.is_none() || (weapon.loads_one_by_one() && any_in()))
     }
 }
@@ -434,7 +469,10 @@ pub fn fire(
     for (shooter, input, position, rotation, mut velocity, mut gun, mut in_flight) in &mut players {
         let weapon = input.weapon;
         let mut handled = *gun;
-        handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
+        handled.take_in_hand(weapon, tick.0, &tuning);
+        if handled.switch.is_none() {
+            handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
+        }
         gun.set_if_neq(handled);
         if !input.fire || !gun.can_shoot(weapon, tick.0, &tuning) {
             continue;

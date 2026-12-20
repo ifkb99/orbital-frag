@@ -612,11 +612,10 @@ fn a_hit_happens_once_on_every_machine_on_a_bad_connection() {
 fn the_host_sees_the_shots_of_others_and_they_see_the_hosts() {
     let mut game = Match::new(false, 1, BAD_WIFI);
     for shooter in 0..2 {
+        game.control(shooter, |controls| controls.weapon = Weapon::Shotgun);
+        game.run(1.5);
         let before = [game.shown(0).shots, game.shown(1).shots];
-        game.control(shooter, |controls| {
-            controls.weapon = Weapon::Shotgun;
-            controls.fire = true;
-        });
+        game.control(shooter, |controls| controls.fire = true);
         game.run(1.5);
         game.control(shooter, |controls| controls.fire = false);
         game.run(0.5);
@@ -1096,8 +1095,9 @@ fn fight_for_long(pellet_speed: f32) {
     let mut game = Match::new(false, 2, BAD_WIFI);
     let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
     tuning.shotgun_speed = pellet_speed;
-    // They switch weapons every second and a half. If that cancelled every reload, everyone
-    // would soon stand there with nothing to shoot.
+    // They switch weapons every second and a half. If that took up most of the time and
+    // cancelled every reload, everyone would soon stand there with nothing to shoot.
+    tuning.weapon_switch = 0.2;
     tuning.rocket_reload = 0.5;
     tuning.shotgun_reload = 0.5;
     tuning.machine_gun_reload = 0.5;

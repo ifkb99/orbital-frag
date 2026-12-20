@@ -53,6 +53,8 @@ impl Game {
     pub fn on_map(map: Map, position: Vec3, velocity: Vec3) -> Self {
         let mut app = windowless();
         app.insert_resource(map);
+        // Most tests switch weapons just to get the one they're about.
+        app.world_mut().resource_mut::<Tuning>().weapon_switch = 0.0;
         let player = app
             .world_mut()
             .spawn((LocalPlayer, player::body(test_map().start(0))))
@@ -429,6 +431,56 @@ fn switching_weapons_does_not_skip_the_wait() {
     game.shoot(Weapon::RocketLauncher);
     assert_eq!(game.in_flight(), pellets);
     assert_eq!(game.velocity().length(), speed);
+}
+
+#[test]
+fn switching_weapons_takes_a_second() {
+    /// Seconds from now until the weapon in hand shoots.
+    fn wait(game: &mut Game) -> f64 {
+        let speed = game.velocity().length();
+        game.input(|input| input.fire = true);
+        let mut ticks = 0;
+        while game.velocity().length() == speed {
+            game.run(1.0 / TICK_RATE);
+            ticks += 1;
+            assert!(ticks < 500, "it never shoots");
+        }
+        game.input(|input| input.fire = false);
+        f64::from(ticks - 1) / TICK_RATE
+    }
+    let switch = |game: &mut Game, weapon| game.input(|input| input.weapon = weapon);
+    let mut game = floating();
+    game.tune(|tuning| tuning.weapon_switch = 1.0);
+    game.aim(Vec3::NEG_Y);
+    assert_eq!(wait(&mut game), 0.0);
+    // So that only the switching is left to wait for.
+    game.run(2.0);
+    switch(&mut game, Weapon::Shotgun);
+    assert_eq!(wait(&mut game), 1.0);
+    game.run(2.0);
+    // Changing your mind halfway doesn't make it any shorter.
+    switch(&mut game, Weapon::MachineGun);
+    game.run(0.5);
+    switch(&mut game, Weapon::Shotgun);
+    assert_eq!(wait(&mut game), 1.0);
+    game.run(2.0);
+    game.tune(|tuning| tuning.weapon_switch = 0.0);
+    switch(&mut game, Weapon::MachineGun);
+    assert_eq!(wait(&mut game), 0.0);
+}
+
+#[test]
+fn an_empty_weapon_reloads_once_it_is_in_hand() {
+    let mut game = out_of_rockets();
+    game.tune(|tuning| tuning.weapon_switch = 1.0);
+    let switch = |game: &mut Game, weapon| game.input(|input| input.weapon = weapon);
+    switch(&mut game, Weapon::Shotgun);
+    game.run(2.0);
+    switch(&mut game, Weapon::RocketLauncher);
+    game.run(1.9);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 0);
+    game.run(0.2);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
 }
 
 #[test]
