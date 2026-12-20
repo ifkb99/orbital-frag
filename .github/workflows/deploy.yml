@@ -1,4 +1,4 @@
-# Every pull request to main: test. Every push to main: test, build the two Docker images, push them to ghcr.io, then SSH to
+# Every pull request to main: test. Every push to main: test, unless a pull request already did, build the two Docker images, push them to ghcr.io, then SSH to
 # the server and have it run them. Then put the desktop versions up for download, so that
 # they always match the server. deploy/README.md has the one-time server setup.
 name: Deploy
@@ -22,12 +22,53 @@ env:
   SITE: https://orbifrag.nyaaa.fun
 
 jobs:
+  # Decides which parts of the Dockerfile to build. Tests that passed in a pull request don't
+  # run again for the same files. They do for anything else: a push straight to main, or a
+  # main that had changes which the pull request didn't.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: repos/${{ github.repository }}
+          IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: |
+          tested() {
+            local head
+            head=$(gh api "$REPO/commits/$GITHUB_SHA/pulls" \
+              --jq "[.[] | select(.merge_commit_sha == \"$GITHUB_SHA\")][0].head.sha // empty") || return 1
+            [ -n "$head" ] || return 1
+            [ "$(files "$GITHUB_SHA")" = "$(files "$head")" ] || return 1
+            gh api "$REPO/commits/$head/check-runs?check_name=image%20(tests)" \
+              --jq '.check_runs[0].conclusion' | grep -qx success
+          }
+          # The same for two commits with exactly the same files.
+          files() { gh api "$REPO/commits/$1" --jq .commit.tree.sha || echo "unknown $1"; }
+
+          if [ "$IS_PULL_REQUEST" = true ]; then
+            targets='["tests"]'
+          elif tested; then
+            echo "::notice::The tests passed in the pull request, for the same files"
+            targets='["web", "server"]'
+          else
+            targets='["web", "server", "tests"]'
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
   # Each on its own machine, because building the engine takes a while. "tests" isn't an
   # image to keep, but a build that only works if the tests pass.
   image:
+    needs: plan
     strategy:
       matrix:
-        target: ${{ fromJSON(github.event_name == 'pull_request' && '["tests"]' || '["web", "server", "tests"]') }}
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
