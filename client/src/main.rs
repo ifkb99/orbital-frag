@@ -6,6 +6,7 @@ mod hud;
 mod input;
 mod join;
 mod look;
+mod menu;
 #[cfg(test)]
 mod net_tests;
 #[cfg(not(target_family = "wasm"))]
@@ -19,10 +20,14 @@ mod view;
 #[cfg(target_family = "wasm")]
 mod web_page;
 
-use bevy::{prelude::*, window::PresentMode};
+use bevy::{
+    app::PluginGroup,
+    prelude::*,
+    window::{PresentMode, WindowResolution},
+};
 use orbifrag_core::logging;
 
-use play::Mode;
+use settings::LocalSettings;
 
 fn main() -> AppExit {
     #[cfg(not(target_family = "wasm"))]
@@ -35,24 +40,28 @@ fn main() -> AppExit {
         mode: web_page::mode(),
         trouble: default(),
     };
-    let mode = play.mode.clone();
 
+    let settings = LocalSettings::load();
     let mut app = App::new();
-    app.add_plugins((window, logging::plugin, perf::plugin, play));
-    if mode == Mode::Solo {
-        app.add_plugins(dummies::plugin);
-    }
-    app.add_plugins(presentation);
+    app.add_plugins((
+        window(&settings),
+        logging::plugin,
+        perf::plugin,
+        play,
+        presentation,
+    ))
+    .insert_resource(settings);
     #[cfg(not(target_family = "wasm"))]
-    if mode.decides() {
-        app.add_plugins(orbifrag_core::config::plugin);
-    }
+    app.add_plugins(orbifrag_core::config::plugin);
     app.run()
 }
 
-fn window(app: &mut App) {
-    app.add_plugins(DefaultPlugins.set(logging::log_plugin()).set(WindowPlugin {
+fn window(settings: &LocalSettings) -> impl PluginGroup {
+    let (width, height) = settings.resolution.unwrap_or(view::WINDOW_SIZE);
+    DefaultPlugins.set(logging::log_plugin()).set(WindowPlugin {
         primary_window: Some(Window {
+            // view.rs takes care of fullscreen.
+            resolution: WindowResolution::new(width, height),
             title: "Orbifrag".into(),
             // Smoother than vsync when the system is busy. See pacing.rs.
             present_mode: PresentMode::Mailbox,
@@ -62,7 +71,7 @@ fn window(app: &mut App) {
             ..default()
         }),
         ..default()
-    }));
+    })
 }
 
 /// Everything you see and touch.
@@ -74,6 +83,8 @@ fn presentation(app: &mut App) {
         effects::plugin,
         hud::plugin,
         panel::plugin,
+        menu::plugin,
+        settings::plugin,
         #[cfg(not(target_family = "wasm"))]
         pacing::plugin,
     ));

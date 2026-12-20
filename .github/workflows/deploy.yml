@@ -1,4 +1,4 @@
-# Every push to main: test, build the two Docker images, push them to ghcr.io, then SSH to
+# Every pull request to main: test. Every push to main: test, build the two Docker images, push them to ghcr.io, then SSH to
 # the server and have it run them. deploy/README.md has the one-time server setup.
 name: Deploy
 
@@ -6,12 +6,15 @@ on:
   push:
     branches: [main]
     paths-ignore: ["**.md"]
+  pull_request:
+    branches: [main]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
-# One deploy at a time, in push order
+# One deploy at a time, in push order. For a pull request, only its newest version matters.
 concurrency:
-  group: deploy
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/orbifrag
@@ -23,7 +26,7 @@ jobs:
   image:
     strategy:
       matrix:
-        target: [web, server, tests]
+        target: ${{ fromJSON(github.event_name == 'pull_request' && '["tests"]' || '["web", "server", "tests"]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -45,10 +48,12 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ matrix.target }}-${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,scope=${{ matrix.target }},mode=max
+          # Pull requests can't share theirs with main, so it would only take up space.
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,scope={0},mode=max', matrix.target) || '' }}
 
   deploy:
     needs: image
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
       HOST: 72.62.114.183

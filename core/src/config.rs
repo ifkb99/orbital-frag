@@ -100,6 +100,15 @@ mod tests {
     fn the_projects_own_settings_file_has_no_mistakes() {
         let problems = read(&mut Tuning::default(), include_str!("../../server.toml"));
         assert_eq!(problems, Vec::<String>::new());
+        // And nothing is missing, so it shows everything there is to change.
+        let text = include_str!("../../server.toml");
+        for setting in Tuning::default().settings() {
+            assert!(
+                text.contains(&format!("\n{} = ", setting.name)),
+                "{}",
+                setting.name
+            );
+        }
     }
 
     #[test]

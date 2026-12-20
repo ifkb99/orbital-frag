@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use avian3d::prelude::Position;
 use bevy::prelude::*;
 use lightyear::{
     connection::client_of::ClientOf,
@@ -19,14 +20,15 @@ use crate::{
     combat::{Hurt, Referee},
     controls::PlayerInput,
     net::{News, NewsChannel, PROTOCOL, SharedTuning, Trouble},
-    player::{self, SpawnPoint},
+    player::{self, Number},
+    rules::{self, Phase, Practice, Score},
     simulation::TICK_RATE,
     tuning::Tuning,
     weapons::{Exploded, Shot},
 };
 
 /// There are this many places to start from.
-pub const MOST_PLAYERS: usize = 8;
+pub const MOST_PLAYERS: usize = player::PLACES;
 
 /// A match that others can join, on a machine where nobody plays.
 #[cfg(not(target_family = "wasm"))]
@@ -45,15 +47,18 @@ impl Plugin for DedicatedServer {
             guests: MOST_PLAYERS,
             trouble: self.trouble,
         };
-        app.add_plugins((crate::windowless::plugin, host, crate::game));
+        app.add_plugins((crate::windowless::plugin, plugin, crate::game))
+            .add_systems(Startup, move |world: &mut World| {
+                open(world, host);
+            });
         if let Some(browsers) = self.browsers.clone() {
             app.add_plugins(browsers);
         }
     }
 }
 
-/// Has to be added before [`crate::game`].
-#[derive(Resource, Debug, Clone)]
+/// How to open a match.
+#[derive(Debug, Clone, Copy)]
 pub struct Host {
     /// Where others can join. Nowhere, when playing alone.
     pub port: Option<u16>,
@@ -62,26 +67,25 @@ pub struct Host {
     pub trouble: Trouble,
 }
 
-impl Plugin for Host {
-    fn build(&self, app: &mut App) {
-        app.add_plugins(ServerPlugins {
-            tick_duration: Duration::from_secs_f64(1.0 / TICK_RATE),
-        })
-        .insert_resource(self.clone())
-        .init_resource::<Referee>()
-        .add_systems(Startup, open)
-        .add_systems(Update, (share_tuning, share_news))
-        .add_observer(welcome_machine)
-        .add_observer(spawn_player);
-
-        #[cfg(not(target_family = "wasm"))]
-        app.add_systems(Startup, invite);
-    }
+/// Being able to host. Nothing happens until [`open`]. Has to be added before
+/// [`crate::game`].
+pub fn plugin(app: &mut App) {
+    app.add_plugins(ServerPlugins {
+        tick_duration: Duration::from_secs_f64(1.0 / TICK_RATE),
+    })
+    .add_systems(
+        Update,
+        (share_tuning, share_news).run_if(resource_exists::<Referee>),
+    )
+    .add_observer(welcome_machine)
+    .add_observer(spawn_player);
 }
 
-/// Starts the match. Whoever plays at this machine can take part after this.
-pub fn open(mut commands: Commands, host: Res<Host>, tuning: Res<Tuning>) {
-    let server = commands
+/// Starts a match. Whoever plays at this machine can take part after this.
+pub fn open(world: &mut World, host: Host) -> Entity {
+    let tuning = world.resource::<Tuning>().clone();
+    world.init_resource::<Referee>();
+    let server = world
         .spawn((
             Name::new("Server"),
             Endpoint::new(host.trouble.conditioner()),
@@ -98,22 +102,22 @@ pub fn open(mut commands: Commands, host: Res<Host>, tuning: Res<Tuning>) {
         .id();
     #[cfg(not(target_family = "wasm"))]
     if let Some(port) = host.port {
-        udp::listen(&mut commands.entity(server), port);
+        udp::listen(&mut world.entity_mut(server), port);
+        let invitation = udp::invitation(port);
+        info!("{invitation}");
+        world.resource_mut::<ConnectionStatus>().0 = invitation;
     }
-    commands.trigger(Start { entity: server });
-    commands.spawn((
-        Name::new("Settings"),
-        SharedTuning(tuning.clone()),
+    world.trigger(Start { entity: server });
+    let mut shared = world.spawn((
+        Name::new("Match"),
+        SharedTuning(tuning),
+        Phase::Waiting,
         Replicate::to_clients(NetworkTarget::All),
     ));
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn invite(host: Res<Host>, mut status: ResMut<ConnectionStatus>) {
-    if let Some(port) = host.port {
-        status.0 = udp::invitation(port);
-        info!("{}", status.0);
+    if host.port.is_none() {
+        shared.insert((Practice, Phase::Endless));
     }
+    server
 }
 
 fn welcome_machine(new: On<Add<LinkOf>>, mut commands: Commands) {
@@ -123,21 +127,29 @@ fn welcome_machine(new: On<Add<LinkOf>>, mut commands: Commands) {
 fn spawn_player(
     new: On<Add<Connected>>,
     machines: Query<&RemoteId, With<ClientOf>>,
-    players: Query<&SpawnPoint, With<ControlledBy>>,
+    players: Query<(&Number, &Position, &Score)>,
+    phase: Single<&Phase>,
     mut commands: Commands,
 ) {
     if !machines.contains(new.entity) {
         return;
     }
-    // The first place nobody else has.
-    let taken = |place: Vec3| players.iter().any(|spawn| spawn.0.distance(place) < 1.0);
     let number = (0..MOST_PLAYERS)
-        .find(|&number| !taken(player::spawn_point(number)))
+        .find(|number| !players.iter().any(|(taken, ..)| taken.0 == *number))
         .unwrap_or_default();
+    let place = rules::safest_place(players.iter().map(|(_, position, _)| position.0))
+        .unwrap_or(player::spawn_point(0));
+    let lives = match **phase {
+        Phase::Playing { .. } => {
+            rules::lives_for_latecomer(players.iter().map(|(.., score)| *score))
+        }
+        _ => 0,
+    };
     info!("Player {} joined", number + 1);
-    commands.spawn((
+    let mut spawned = commands.spawn((
         Name::new(format!("Player {}", number + 1)),
-        player::body(player::spawn_point(number)),
+        Number(number),
+        player::body(place),
         ActionState::<PlayerInput>::default(),
         ControlledBy {
             owner: new.entity,
@@ -145,6 +157,8 @@ fn spawn_player(
         },
         shared_player(),
     ));
+    // Not together with the body, which has a score of its own.
+    spawned.insert(Score { lives, kills: 0 });
 }
 
 /// Makes a player exist on every machine.
@@ -190,7 +204,7 @@ mod udp {
     use bevy::prelude::*;
     use lightyear::prelude::{LocalAddr, server::ServerUdpIo};
 
-    pub fn listen(server: &mut EntityCommands, port: u16) {
+    pub fn listen(server: &mut EntityWorldMut, port: u16) {
         let address = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port);
         server.insert((LocalAddr(address), ServerUdpIo));
     }
@@ -202,7 +216,7 @@ mod udp {
             crate::net::DEFAULT_PORT => String::new(),
             port => format!(":{port}"),
         };
-        format!("Others can join with:\norbifrag join {address}{port}")
+        format!("Others can join at {address}{port}")
     }
 
     /// This machine's address on the local network, if it has one.

@@ -14,7 +14,8 @@ const MODES: &str = "\
 Usage: orbifrag [MODE] [OPTIONS]
 
 Modes:
-  (none)               Play alone, with dummies to shoot at
+  (none)               Choose in the menu
+  practice             Play alone, with dummies to shoot at
   host                 Play, and let others on your network join
   join ADDRESS[:PORT]  Join someone who hosts, such as: join 192.168.1.20
 
@@ -34,7 +35,8 @@ pub fn read() -> Result<Play, AppExit> {
 fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words[..] {
-        [] => Ok(Mode::Solo),
+        [] => Ok(Mode::Menu),
+        ["practice"] => Ok(Mode::Solo),
         ["host"] => Ok(Mode::Host { port }),
         ["join", address] => Ok(Mode::Join {
             host: find(address, port)?,
@@ -46,7 +48,7 @@ fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
     }
 }
 
-fn find(address: &str, port: u16) -> Result<SocketAddr, String> {
+pub fn find(address: &str, port: u16) -> Result<SocketAddr, String> {
     let found = address
         .to_socket_addrs()
         .or_else(|_| (address, port).to_socket_addrs())
@@ -68,7 +70,8 @@ mod tests {
         let read = |line: &str| {
             command_line::parse(line.split_whitespace().map(String::from)).and_then(mode)
         };
-        assert_eq!(read(""), Ok(Mode::Solo));
+        assert_eq!(read(""), Ok(Mode::Menu));
+        assert_eq!(read("practice"), Ok(Mode::Solo));
         assert_eq!(read("host"), Ok(Mode::Host { port: 5888 }));
         assert_eq!(read("host --port 7000"), Ok(Mode::Host { port: 7000 }));
         for (line, host) in [

@@ -9,36 +9,36 @@ use bevy::{
 use bevy_egui::input::egui_wants_any_pointer_input;
 
 use orbifrag_core::{
-    arena::{ASTEROIDS, AsteroidField},
+    arena::{ASTEROIDS, AsteroidField, Attraction},
     controls::Controls,
-    player::{LocalPlayer, RADIUS},
+    player::{Appeared, LocalPlayer, Player, RADIUS, SpawnPoint},
+    simulation::CurrentTick,
     weapons::Weapon,
 };
 
-use crate::{look, settings::LocalSettings};
+use crate::{look, settings::LocalSettings, view::Watched};
 
 /// The local player's devices. The simulation doesn't need this plugin.
 pub fn plugin(app: &mut App) {
     // Before Update and the fixed ticks, so both see this frame's input.
-    app.init_resource::<LocalSettings>()
-        .init_resource::<Controls>()
-        .add_systems(
-            PreUpdate,
-            (
-                look_at_the_arena,
-                #[cfg(target_family = "wasm")]
-                notice_browser_release,
-                release_mouse,
-                capture_mouse.run_if(not(egui_wants_any_pointer_input)),
-                read_keys,
-                look_around,
-            )
-                .chain()
-                .after(bevy::input::InputSystems),
-        );
+    app.init_resource::<Controls>().add_systems(
+        PreUpdate,
+        (
+            #[cfg(target_family = "wasm")]
+            notice_browser_release,
+            release_mouse,
+            capture_mouse
+                .run_if(not(egui_wants_any_pointer_input))
+                .run_if(any_with_component::<LocalPlayer>),
+            read_keys,
+            look_around,
+        )
+            .chain()
+            .after(bevy::input::InputSystems),
+    );
 }
 
-fn set_captured(cursor: &mut CursorOptions, captured: bool) {
+pub fn set_captured(cursor: &mut CursorOptions, captured: bool) {
     cursor.visible = !captured;
     cursor.grab_mode = if captured {
         CursorGrabMode::Locked
@@ -54,10 +54,12 @@ pub fn is_captured(cursor: &CursorOptions) -> bool {
 fn release_mouse(
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
     mut focus_changes: MessageReader<WindowFocused>,
+    player: Option<Single<(), With<LocalPlayer>>>,
     keys: Res<ButtonInput<KeyCode>>,
 ) {
     let lost_focus = focus_changes.read().any(|change| !change.focused);
-    if is_captured(&cursor) && (keys.just_pressed(KeyCode::Escape) || lost_focus) {
+    let wanted = keys.just_pressed(KeyCode::Escape) || lost_focus || player.is_none();
+    if is_captured(&cursor) && wanted {
         set_captured(&mut cursor, false);
     }
 }
@@ -103,23 +105,14 @@ fn axis(keys: &ButtonInput<KeyCode>, negative: KeyCode, positive: KeyCode) -> f3
 }
 
 /// Level, and facing the middle of things.
-fn look_at_the_arena(
-    new: Query<&Transform, Added<LocalPlayer>>,
-    field: AsteroidField,
-    mut controls: ResMut<Controls>,
-) {
-    for body in &new {
-        let Some(here) = field.attraction(body.translation) else {
-            continue;
-        };
-        let on_medium = here.radius == ASTEROIDS[1].radius;
-        let target = ASTEROIDS[if on_medium { 0 } else { 1 }].position;
-        let ahead = (target - body.translation).reject_from(here.up);
-        controls.look = Transform::default().looking_to(ahead, here.up).rotation;
-    }
+fn towards_the_arena(place: Vec3, here: &Attraction) -> Quat {
+    let on_medium = here.radius == ASTEROIDS[1].radius;
+    let target = ASTEROIDS[if on_medium { 0 } else { 1 }].position;
+    let ahead = (target - place).reject_from(here.up);
+    Transform::default().looking_to(ahead, here.up).rotation
 }
 
-fn read_keys(
+pub fn read_keys(
     mut input: ResMut<Controls>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -155,7 +148,9 @@ fn read_keys(
 }
 
 fn look_around(
-    body: Single<&Transform, With<LocalPlayer>>,
+    player: Single<(Entity, &Transform, &SpawnPoint, &Appeared), With<LocalPlayer>>,
+    others: Query<&Transform, (With<Player>, Without<LocalPlayer>)>,
+    watched: Res<Watched>,
     mut input: ResMut<Controls>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     field: AsteroidField,
@@ -163,20 +158,40 @@ fn look_around(
     mouse_motion: Res<AccumulatedMouseMotion>,
     settings: Res<LocalSettings>,
     time: Res<Time>,
+    tick: Res<CurrentTick>,
     mut last_up: Local<Option<(Entity, Vec3)>>,
+    mut last_appeared: Local<Option<(Entity, Appeared)>>,
 ) {
+    /// Ticks it takes until the body is no longer smoothed between its old and new place.
+    const SETTLED: u32 = 2;
+
+    let (player, body, spawn, appeared) = *player;
+    let settling = (appeared.0..=appeared.0 + SETTLED).contains(&tick.0);
+    if settling || *last_appeared != Some((player, *appeared)) {
+        *last_appeared = Some((player, *appeared));
+        *last_up = None;
+        if let Some(here) = field.attraction(spawn.0) {
+            input.look = towards_the_arena(spawn.0, &here);
+        }
+        return;
+    }
+    let watched = watched.0.and_then(|watched| others.get(watched).ok());
+    let boots = input.boots || watched.is_some();
+    let body = watched.unwrap_or(body);
     let captured = is_captured(&cursor);
     let turn = if captured {
-        -mouse_motion.delta * settings.mouse_sensitivity
+        -mouse_motion.delta * settings.mouse_sensitivity.to_radians() / 100.0
     } else {
         Vec2::ZERO
     };
 
-    let attraction = field.attraction(body.translation).filter(|_| input.boots);
+    let attraction = field.attraction(body.translation).filter(|_| boots);
     let Some(attraction) = attraction else {
         *last_up = None;
         let roll = if captured {
-            axis(&keys, KeyCode::KeyE, KeyCode::KeyQ) * settings.roll_speed * time.delta_secs()
+            axis(&keys, KeyCode::KeyE, KeyCode::KeyQ)
+                * settings.roll_speed.to_radians()
+                * time.delta_secs()
         } else {
             0.0
         };
