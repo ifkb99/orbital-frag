@@ -32,6 +32,11 @@ debug = "line-tables-only"
 opt-level = 3
 debug = false
 
+# For `cargo profile`. A copy of its own, so that switching doesn't compile the engine again.
+[profile.profile]
+inherits = "dev"
+incremental = false
+
 # Browser build: trade some speed for a smaller download.
 [profile.web]
 inherits = "release"
