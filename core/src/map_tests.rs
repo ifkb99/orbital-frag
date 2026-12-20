@@ -88,6 +88,27 @@ fn nobody_starts_in_a_wall_or_next_to_someone() {
     }
 }
 
+/// In the open or under a roof, and never where someone appears.
+#[test]
+fn everyone_can_get_to_the_health_packs() {
+    let map = Map::default();
+    for place in &map.health {
+        let here = map.standing(place);
+        for built in map.built(MOST_COVER) {
+            let gap = distance_to(&built, here) - RADIUS;
+            assert!(gap > 0.5, "{place:?} is {gap} m from {:?}", built.kind);
+        }
+        for start in 0..map.starts.len() {
+            let gap = here.distance(map.start(start));
+            assert!(gap > 8.0, "{place:?} is {gap} m from start {start}");
+        }
+    }
+    for asteroid in &map.asteroids {
+        let packs = map.health.iter().filter(|it| it.on == asteroid.name);
+        assert!(packs.count() > 0, "nothing on {}", asteroid.name);
+    }
+}
+
 #[test]
 fn floating_pieces_float() {
     let map = Map::default();

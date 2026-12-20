@@ -29,7 +29,7 @@ pub fn windowless() -> App {
     windowless_at(TickRate::default())
 }
 
-fn windowless_at(rate: TickRate) -> App {
+pub fn windowless_at(rate: TickRate) -> App {
     let mut app = App::new();
     app.add_plugins((crate::windowless::plugin, crate::simulation::plugin))
         .init_resource::<Referee>()
@@ -448,6 +448,22 @@ impl Game {
     pub fn add_dummy(&mut self, position: Vec3) -> Entity {
         let dummy = self.app.world_mut().spawn(player::body(position)).id();
         self.run(2.0 / TICK_RATE);
+        dummy
+    }
+
+    /// Someone floating there who faces us, as people do in a fight. Its hitbox stays turned
+    /// the way it is.
+    fn add_target(&mut self, position: Vec3) -> Entity {
+        let dummy = self.add_dummy(position);
+        let us = self.app.world().get::<Position>(self.player).unwrap().0;
+        let world = self.app.world_mut();
+        let mut input = world.get_mut::<PlayerInput>(dummy).unwrap();
+        input.boots = false;
+        input.look = Transform::from_translation(position)
+            .looking_at(us, Vec3::Y)
+            .rotation;
+        world.get_mut::<Rotation>(dummy).unwrap().0 = Quat::IDENTITY;
+        world.get_mut::<LinearVelocity>(dummy).unwrap().0 = Vec3::ZERO;
         dummy
     }
 
@@ -1144,7 +1160,7 @@ fn switching_weapons_cancels_reloading() {
     // Nothing was gained by waiting with another weapon in hand.
     assert_eq!(left_in(&game, Weapon::Shotgun), 1);
     game.shoot(Weapon::MachineGun);
-    assert_eq!(left_in(&game, Weapon::MachineGun), 29);
+    assert_eq!(left_in(&game, Weapon::MachineGun), 19);
 
     // Rockets that are already in stay in.
     let mut game = out_of_rockets();
@@ -1176,7 +1192,7 @@ fn a_magazine_of_zero_never_runs_out() {
 fn shotgun_damage_at(gap: f32, pellet_speed: f32) -> f32 {
     let mut game = floating();
     game.tune(|tuning| tuning.shotgun_speed = pellet_speed);
-    let dummy = game.add_dummy(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
+    let dummy = game.add_target(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
     game.aim_at(dummy);
     game.shoot(Weapon::Shotgun);
     if pellet_speed > 0.0 {
@@ -1199,7 +1215,7 @@ fn the_shotgun_is_for_close_range() {
 fn flying_pellets_hit_as_hard_as_instant_ones() {
     for gap in [1.0, 12.0] {
         let mut game = floating();
-        let dummy = game.add_dummy(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
+        let dummy = game.add_target(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
         game.aim_at(dummy);
         game.shoot(Weapon::Shotgun);
         game.run(0.3);
@@ -1277,11 +1293,8 @@ fn damage_per_second(weapon: Weapon, gap: f32, reloading: bool) -> f32 {
             tuning.machine_gun_magazine = 0.0;
         }
     });
-    let dummy = game.add_dummy(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
+    let dummy = game.add_target(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
     let world = game.app.world_mut();
-    world.get_mut::<PlayerInput>(dummy).unwrap().boots = false;
-    // The boots already pulled a little.
-    world.get_mut::<LinearVelocity>(dummy).unwrap().0 = Vec3::ZERO;
     world.get_mut::<Health>(dummy).unwrap().0 = 100_000.0;
     game.aim_at(dummy);
     game.input(|input| {

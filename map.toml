@@ -133,6 +133,19 @@ floating = [
     { cover = 3, kind = "pillar", position = [66, 8, -5],    turn = [0, 30, 0],   size = [2.5, 9, 2.5] },
 ]
 
+# Health packs. health_pack and health_pack_delay in server.toml say how much they give, and
+# how long they're gone after someone took one.
+# One on each small asteroid and two on the big one, under the arches and roofs where there are
+# any. So you know where to look, and have to come out in the open on one side or the other.
+health = [
+    { on = "Big asteroid",    at = [20, 100] },
+    { on = "Big asteroid",    at = [10, -20] },
+    { on = "Medium asteroid", at = [-60, -90] },
+    { on = "Small asteroid",  at = [8, 55] },
+    { on = "Boulder",         at = [-15, -25] },
+    { on = "Pebble",          at = [-30, -120] },
+]
+
 # For practising alone.
 dummies = [
     { on = "Big asteroid",    at = [75, 157] },

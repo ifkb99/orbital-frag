@@ -182,7 +182,7 @@ pub fn apply_hits(
 }
 
 /// Only the living: whoever died in the same moment stays dead.
-fn heal(health: &mut Mut<Health>, amount: f32) {
+pub fn heal(health: &mut Mut<Health>, amount: f32) {
     if health.0 > 0.0 {
         let healed = Health((health.0 + amount).min(FULL_HEALTH));
         health.set_if_neq(healed);

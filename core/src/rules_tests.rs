@@ -6,6 +6,8 @@ use bevy::prelude::*;
 use crate::{
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
     controls::PlayerInput,
+    health_packs::HealthPacks,
+    map::{Map, Place},
     player::{self, Number},
     rules::{NO_END, Phase, Practice, Score},
     simulation::CurrentTick,
@@ -33,7 +35,8 @@ impl Match {
         };
         tune(&mut tuning);
         app.insert_resource(tuning);
-        app.world_mut().spawn(Phase::Waiting);
+        app.world_mut()
+            .spawn((Phase::Waiting, HealthPacks::default()));
         let mut game = Self {
             app,
             players: vec![],
@@ -110,6 +113,90 @@ impl Match {
     fn place(&self, player: usize) -> Vec3 {
         self.get::<Position>(player).unwrap().0
     }
+}
+
+/// Puts a health pack right where this player stands, or far away from everyone.
+fn place_pack(game: &mut Match, at: usize) {
+    let start = test_map().starts[at].clone();
+    game.app.world_mut().resource_mut::<Map>().health = vec![start];
+}
+
+fn pack_is_there(game: &mut Match) -> bool {
+    let world = game.app.world_mut();
+    let tick = *world.resource::<CurrentTick>();
+    let packs = world.query::<&HealthPacks>().single(world).unwrap();
+    packs.is_there(0, tick)
+}
+
+#[test]
+fn health_packs_heal_whoever_is_hurt_and_come_back() {
+    let mut game = Match::new(2, |tuning| {
+        (tuning.lives, tuning.health_pack_delay) = (0.0, 1.0);
+    });
+    let health = |game: &Match, player| game.get::<Health>(player).unwrap().0;
+    place_pack(&mut game, 0);
+    game.run(0.5);
+    assert!(pack_is_there(&mut game), "nobody needs it");
+
+    game.hit(1, 0, 70.0, Vec3::ZERO);
+    assert_eq!(health(&game, 0), 80.0, "in the same tick");
+    game.hit(1, 0, 70.0, Vec3::ZERO);
+    game.run(0.8);
+    assert!(!pack_is_there(&mut game));
+    assert_eq!(health(&game, 0), 10.0, "it's gone for now");
+    game.run(0.4);
+    assert_eq!(health(&game, 0), 60.0, "and back again");
+
+    // Never more than full.
+    game.hit(1, 0, 10.0, Vec3::ZERO);
+    game.hit(1, 1, 5.0, Vec3::ZERO);
+    place_pack(&mut game, 1);
+    game.run(1.2);
+    assert_eq!((health(&game, 0), health(&game, 1)), (50.0, FULL_HEALTH));
+}
+
+#[test]
+fn the_dead_leave_health_packs_alone() {
+    let mut game = Match::new(2, |tuning| {
+        (tuning.lives, tuning.respawn_delay) = (0.0, 5.0);
+    });
+    place_pack(&mut game, 0);
+    game.kill(1, 0);
+    game.run(0.5);
+    assert!(pack_is_there(&mut game));
+}
+
+#[test]
+fn all_health_packs_are_there_when_a_match_begins() {
+    let mut game = Match::new(2, |tuning| tuning.health_pack_delay = 100.0);
+    place_pack(&mut game, 0);
+    game.hit(1, 0, 10.0, Vec3::ZERO);
+    game.run(0.5);
+    assert!(!pack_is_there(&mut game));
+    game.run(0.6);
+    assert!(matches!(game.phase(), Phase::Playing { .. }));
+    assert!(pack_is_there(&mut game));
+}
+
+#[test]
+fn health_packs_can_be_turned_off_or_added_during_a_match() {
+    let mut game = Match::new(2, |tuning| {
+        (tuning.lives, tuning.health_pack) = (0.0, 0.0);
+    });
+    place_pack(&mut game, 0);
+    game.hit(1, 0, 70.0, Vec3::ZERO);
+    game.run(0.2);
+    assert_eq!(game.get(0), Some(Health(30.0)));
+    let world = game.app.world_mut();
+    world.resource_mut::<Tuning>().health_pack = 20.0;
+    let more = Place {
+        on: "Small asteroid".into(),
+        at: [0.0, 0.0],
+        height: 0.0,
+    };
+    world.resource_mut::<Map>().health.push(more);
+    game.run(0.2);
+    assert_eq!(game.get(0), Some(Health(50.0)));
 }
 
 #[test]

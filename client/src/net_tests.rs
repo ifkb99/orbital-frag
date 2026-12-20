@@ -5,8 +5,11 @@ use std::{
     collections::{HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr, UdpSocket},
     path::Path,
-    sync::atomic::{AtomicU16, Ordering},
-    thread::sleep,
+    sync::{
+        Condvar, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
+    thread::{available_parallelism, sleep},
     time::{Duration, Instant},
 };
 
@@ -18,11 +21,13 @@ use lightyear::{
     transport::plugin::TransportSystems,
 };
 use orbifrag_core::{
+    bots::{AHEAD, Bot, planner::Planner},
     browsers::Browsers,
-    combat::{Dead, FULL_HEALTH, Health, Hurt},
+    combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
     controls::{Controls, PlayerInput},
     grapple::Grapple,
-    host::{DedicatedServer, MOST_PLAYERS, own_address},
+    health_packs::HealthPacks,
+    host::{self, DedicatedServer, MOST_PLAYERS, own_address},
     map::{Built, FOR_TESTS, Map, Place},
     net::{ConnectionStatus, Trouble, shots_differ},
     player::{self, LocalPlayer, Player, SpawnPoint},
@@ -45,6 +50,10 @@ use crate::{
 /// Where everyone was on every tick. A replay replaces what it corrects.
 #[derive(Resource, Default)]
 struct Trace(HashMap<u32, HashMap<String, Vec3>>);
+
+/// The same, but as it was first shown, before any replay.
+#[derive(Resource, Default)]
+struct FirstGuess(HashMap<u32, HashMap<String, Vec3>>);
 
 /// What would have been shown on screen.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
@@ -78,10 +87,13 @@ fn record(
     players: Query<(&Name, &Position, &PlayerInput), With<Player>>,
     tick: Res<CurrentTick>,
     mut trace: ResMut<Trace>,
+    mut first: ResMut<FirstGuess>,
     mut inputs: ResMut<Inputs>,
 ) {
     let places = players.iter().map(|(name, at, _)| (name.to_string(), at.0));
-    trace.0.insert(tick.0, places.collect());
+    let places: HashMap<_, _> = places.collect();
+    first.0.entry(tick.0).or_insert_with(|| places.clone());
+    trace.0.insert(tick.0, places);
     let did = (players.iter()).map(|(name, _, input)| (name.to_string(), input.clone()));
     inputs.0.insert(tick.0, did.collect());
 }
@@ -158,13 +170,37 @@ fn test_map() -> Map {
 fn endless() -> Tuning {
     Tuning {
         lives: 0.0,
+        // Tests add their own.
+        bots: 0.0,
         ..default()
     }
+}
+
+/// These tests run in real time, so they only work while the computer keeps up. At most half
+/// as many as it has cores run at once, each until its thread ends.
+fn wait_for_a_turn() {
+    static RUNNING: Mutex<usize> = Mutex::new(0);
+    static ENDED: Condvar = Condvar::new();
+    struct Turn;
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            *RUNNING.lock().unwrap() -= 1;
+            ENDED.notify_one();
+        }
+    }
+    thread_local!(static TURN: Turn = {
+        let most = available_parallelism().map_or(1, |cores| (cores.get() / 2).max(1));
+        let running = RUNNING.lock().unwrap();
+        *ENDED.wait_while(running, |running| *running >= most).unwrap() += 1;
+        Turn
+    });
+    TURN.with(|_| ());
 }
 
 /// One that nobody uses, and neither the one after it. Never the same twice, because many
 /// tests run at once. And below those that the system gives to whoever joins.
 fn free_port() -> u16 {
+    wait_for_a_turn();
     static TAKEN: AtomicU16 = AtomicU16::new(0);
     // Someone may run the tests twice at the same time.
     let first = 12_000 + (std::process::id() % 100) as u16 * 200;
@@ -184,6 +220,7 @@ fn machine<M>(game: impl Plugins<M>) -> App {
         .insert_resource(endless())
         .insert_resource(test_map())
         .init_resource::<Trace>()
+        .init_resource::<FirstGuess>()
         .init_resource::<Inputs>()
         .init_resource::<Shown>()
         .init_resource::<Moves>()
@@ -466,6 +503,324 @@ fn move_about_in(mut game: Match, dedicated: bool, trouble: Trouble) {
     }
 }
 
+/// Someone watches a person and a bot who press the same keys.
+fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
+    let mut game = Match::at(tick_rate, dedicated, 2, trouble);
+    let players = if dedicated { 3 } else { 4 };
+    let world = game.machines[0].world_mut();
+    world.run_system_cached(host::add_bot).unwrap();
+    // It only presses what it's told to here.
+    let mut planners = world.query_filtered::<Entity, With<Planner>>();
+    let planner = planners.single(world).unwrap();
+    world.entity_mut(planner).remove::<Planner>();
+    game.run_until("the bot", |game| {
+        (0..3).all(|machine| game.count::<With<Player>>(machine) == players)
+    });
+    let bot = format!("Bot {players}");
+    game.run(1.0);
+    // On a busy computer, clocks can begin further ahead of the host than bots decide. Then
+    // their keys come too late, like those of people, until the clock has settled.
+    let early = |game: &Match| {
+        let lead = (game.tick(2) - game.tick(0)) as f32 / tick_rate as f32;
+        lead + (trouble.ping_ms / 2) as f32 / 1000.0 < AHEAD - 0.01
+    };
+    let near = trouble.ping_ms <= 60;
+    game.run_until("the clock", |game| early(game) || !near);
+    let mut always_early = true;
+    let since = game.tick(0);
+    for step in 0..20_u32 {
+        let mut keys = PlayerInput {
+            look: Quat::from_rotation_y(0.4 * step as f32),
+            movement: [Vec2::Y, Vec2::ONE, Vec2::NEG_X, Vec2::ZERO][step as usize % 4],
+            jump: step.is_multiple_of(3),
+            boots: !step.is_multiple_of(5),
+            pak: step % 4 == 1,
+            grapple: step % 4 == 2,
+            // Away from each other, so that nobody dies.
+            fire: step % 6 == 4,
+            weapon: Weapon::MachineGun,
+            ..default()
+        };
+        game.control(1, |controls| controls.0 = keys.clone());
+        keys.look *= Quat::from_rotation_y(0.1);
+        press(&mut game, &bot, &keys);
+        game.run(0.25);
+        always_early &= early(&game);
+    }
+    game.control(1, |controls| controls.0 = default());
+    press(&mut game, &bot, &default());
+    game.run(2.0);
+
+    let person = game.own_name(1);
+    let seen = |machine: usize, name: &str| {
+        let truth = &game.machines[0].world().resource::<Trace>().0;
+        let guesses = &game.machines[machine].world().resource::<FirstGuess>().0;
+        let mut off: Vec<_> = (since..game.tick(0) - game.ticks(0) / 2)
+            .filter_map(|tick| {
+                let (truth, seen) = (truth.get(&tick)?, guesses.get(&tick)?);
+                Some(truth.get(name)?.distance(*seen.get(name)?))
+            })
+            .collect();
+        off.sort_by(f32::total_cmp);
+        off
+    };
+    let at = |sorted: &[f32], part: f32| sorted[((sorted.len() - 1) as f32 * part) as usize];
+    let (about_bot, about_person) = (seen(2, &bot), seen(2, &person));
+    for (who, off) in [("bot", &about_bot), ("person", &about_person)] {
+        println!(
+            "{tick_rate} ticks, {trouble:?}: m off about the {who}: {:.3} typically, {:.3} in \
+             the worst 1%, {:.3} at worst, {} ticks",
+            at(off, 0.5),
+            at(off, 0.99),
+            at(off, 1.0),
+            off.len()
+        );
+    }
+    println!(
+        "replays: {:?} next to the bot, {:?} next to both",
+        game.replays(1),
+        game.replays(2)
+    );
+    assert!(about_bot.len() > game.ticks(0) as usize * 4);
+    let fired = |machine: usize| {
+        let fired = game.shown(machine).fired.iter();
+        let ticks = fired.filter(|(name, ..)| *name == bot);
+        ticks.map(|(_, tick, _)| *tick).collect::<Vec<_>>()
+    };
+    assert!(fired(0).len() > 3, "the bot fired on {:?}", fired(0));
+    // People always know too late what others do. They know what bots do in time, unless
+    // they're far away.
+    if near && !always_early {
+        println!("the clock jumped in the meantime, so this says nothing");
+    } else if near {
+        assert!(at(&about_bot, 0.99) < 0.02);
+        assert_eq!(fired(0), fired(2));
+    } else {
+        assert!(at(&about_bot, 0.99) < at(&about_person, 0.99));
+    }
+}
+
+#[test]
+fn one_person_and_a_bot_are_enough_for_a_match() {
+    let mut game = Match::at(64, true, 1, default());
+    let phase = |game: &mut Match| {
+        let world = game.machines[1].world_mut();
+        *world.query::<&Phase>().single(world).unwrap()
+    };
+    let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+    (tuning.lives, tuning.countdown) = (5.0, 0.5);
+    game.run(1.0);
+    assert_eq!(phase(&mut game), Phase::Waiting, "alone");
+    let world = game.machines[0].world_mut();
+    world.run_system_cached(host::add_bot).unwrap();
+    game.run_until("the match", |game| {
+        matches!(phase(game), Phase::Playing { .. })
+    });
+    // Without it, there's nobody left to play against.
+    let world = game.machines[0].world_mut();
+    world.run_system_cached(host::remove_bots).unwrap();
+    game.run_until("the end", |game| {
+        !matches!(phase(game), Phase::Playing { .. })
+    });
+}
+
+/// As on the real server: one person and three bots, until a friend takes the place of one.
+#[test]
+fn bots_keep_a_server_full_while_anyone_is_there() {
+    let port = free_port();
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    let mut game = Match {
+        machines: vec![server(port, None, default())],
+    };
+    let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+    (tuning.bots, tuning.lives, tuning.countdown) = (4.0, 5.0, 0.5);
+    game.run(1.0);
+    assert_eq!(
+        game.count::<With<Player>>(0),
+        0,
+        "bots without anyone to play with"
+    );
+    let counts = |game: &mut Match| {
+        let bots = game.count::<With<Bot>>(0);
+        (game.count::<With<Player>>(0) - bots, bots)
+    };
+    game.machines.push(player(join(address), default()));
+    game.run_until("bots for the first one", |game| counts(game) == (1, 3));
+    let phase = |game: &mut Match| {
+        let world = game.machines[0].world_mut();
+        *world.query::<&Phase>().single(world).unwrap()
+    };
+    game.run_until("the match", |game| {
+        matches!(phase(game), Phase::Playing { .. })
+    });
+    game.machines.push(player(join(address), default()));
+    game.run_until("a bot to make room", |game| counts(game) == (2, 2));
+    // And they stay that way.
+    game.run(1.0);
+    assert_eq!(counts(&mut game), (2, 2));
+    assert!(matches!(phase(&mut game), Phase::Playing { .. }));
+    game.machines.truncate(1);
+    game.run_until("everyone to go", |game| counts(game) == (0, 0));
+}
+
+/// As when you host, add a bot, and then a friend comes along.
+#[test]
+fn whoever_joins_later_sees_the_bots_too() {
+    let port = free_port();
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    let mut game = Match {
+        machines: vec![player(Mode::Host { port }, default())],
+    };
+    game.run_until("the host", |game| game.count::<With<Player>>(0) == 1);
+    let world = game.machines[0].world_mut();
+    world.run_system_cached(host::add_bot).unwrap();
+    game.run(1.0);
+    game.machines.push(player(join(address), BAD_WIFI));
+    game.run_until("the friend", |game| {
+        (0..2).all(|machine| game.count::<With<Player>>(machine) == 3)
+    });
+    game.run(1.5);
+    let since = game.tick(0);
+    let before = game.replays(1);
+    game.run(6.0);
+    let until = game.tick(0) - 10;
+    let truth = &game.machines[0].world().resource::<Trace>().0;
+    let guesses = &game.machines[1].world().resource::<FirstGuess>().0;
+    let mut off: Vec<_> = (since..until)
+        .filter_map(|tick| {
+            Some(
+                truth
+                    .get(&tick)?
+                    .get("Bot 2")?
+                    .distance(*guesses.get(&tick)?.get("Bot 2")?),
+            )
+        })
+        .collect();
+    off.sort_by(f32::total_cmp);
+    let replays = game.replays(1).0 - before.0;
+    println!(
+        "{} ticks, {:.3} m off at worst, {replays} replays",
+        off.len(),
+        off[off.len() - 1]
+    );
+    assert!(off.len() > 300 && off[(off.len() - 1) * 95 / 100] < 0.1);
+}
+
+#[test]
+fn bots_play_against_someone_who_practises_alone() {
+    let mut machine = player(Mode::Solo, default());
+    let players = |machine: &mut App| {
+        let world = machine.world_mut();
+        let mut players = world.query_filtered::<&Name, With<Player>>();
+        let mut names: Vec<_> = (players.iter(world)).map(Name::to_string).collect();
+        names.sort();
+        names
+    };
+    for _ in 0..200 {
+        machine.update();
+        sleep(Duration::from_millis(2));
+    }
+    assert_eq!(players(&mut machine).len(), 7, "with dummies");
+    for _ in 0..2 {
+        let world = machine.world_mut();
+        world.run_system_cached(host::add_bot).unwrap();
+        world.flush();
+    }
+    let start = Instant::now();
+    let mut hurt = 0.0_f32;
+    while start.elapsed() < Duration::from_secs(25) && hurt < 50.0 {
+        machine.update();
+        sleep(Duration::from_millis(2));
+        let world = machine.world_mut();
+        for health in world.query::<&Health>().iter(world) {
+            hurt = hurt.max(100.0 - health.0);
+        }
+    }
+    assert_eq!(players(&mut machine), ["Bot 2", "Bot 3", "Player 1"]);
+    println!("someone lost {hurt} health after {:?}", start.elapsed());
+    assert!(hurt >= 50.0, "nobody fought");
+    machine
+        .world_mut()
+        .run_system_cached(host::remove_bots)
+        .unwrap();
+    machine.update();
+    assert_eq!(players(&mut machine), ["Player 1"]);
+}
+
+/// Bots that go wherever they like, with someone watching from a ping of 60 ms.
+#[test]
+fn bots_that_think_are_easy_to_follow_too() {
+    let mut game = Match::at(64, true, 1, BAD_WIFI);
+    for _ in 0..3 {
+        let world = game.machines[0].world_mut();
+        world.run_system_cached(host::add_bot).unwrap();
+        world.flush();
+    }
+    game.run_until("the bots", |game| {
+        (0..2).all(|machine| game.count::<With<Player>>(machine) == 4)
+    });
+    game.run(1.0);
+    let before = game.replays(1);
+    let since = game.tick(0);
+    game.run(12.0);
+    let after = game.replays(1);
+    println!("replays: {:?}", (after.0 - before.0, after.1 - before.1));
+    let truth = &game.machines[0].world().resource::<Trace>().0;
+    let guesses = &game.machines[1].world().resource::<FirstGuess>().0;
+    for bot in ["Bot 2", "Bot 3", "Bot 4"] {
+        let place = |trace: &HashMap<u32, HashMap<String, Vec3>>, tick| {
+            trace.get(&tick).and_then(|it| it.get(bot)).copied()
+        };
+        let until = game.tick(0);
+        let mut off: Vec<f32> = (since..until)
+            .filter_map(|tick| Some(place(truth, tick)?.distance(place(guesses, tick)?)))
+            .collect();
+        off.sort_by(f32::total_cmp);
+        let way: f32 = (since..until)
+            .filter_map(|tick| Some(place(truth, tick)?.distance(place(truth, tick + 1)?)))
+            .sum();
+        println!(
+            "{bot} went {way:.0} m, m off in the worst 1%: {:.3}, {} ticks",
+            off[(off.len() - 1) * 99 / 100],
+            off.len()
+        );
+        assert!(way > 60.0 && off.len() > 500);
+        assert!(off[(off.len() - 1) * 95 / 100] < 0.1);
+    }
+}
+
+fn press(game: &mut Match, bot: &str, keys: &PlayerInput) {
+    let bot = game.find(0, bot);
+    let world = game.machines[0].world_mut();
+    world.get_mut::<Bot>(bot).unwrap().keys = keys.clone();
+}
+
+#[test]
+fn a_bot_is_easy_to_follow() {
+    watch_a_bot(64, true, default());
+}
+
+#[test]
+fn a_bot_is_easy_to_follow_at_128_ticks() {
+    watch_a_bot(128, true, default());
+}
+
+#[test]
+fn a_bot_is_easy_to_follow_when_the_host_plays_too() {
+    watch_a_bot(64, false, default());
+}
+
+#[test]
+fn a_bot_is_easy_to_follow_on_a_bad_connection() {
+    watch_a_bot(64, true, BAD_WIFI);
+}
+
+#[test]
+fn a_bot_is_easy_to_follow_from_far_away() {
+    let ping_ms = 200;
+    watch_a_bot(64, true, Trouble { ping_ms, loss: 0.0 });
+}
+
 #[test]
 fn everyone_sees_the_same_match() {
     move_about(false, Trouble::default());
@@ -627,6 +982,46 @@ fn a_full_match_says_so() {
 #[test]
 fn everyone_sees_the_same_match_on_a_server_without_a_window() {
     move_about(true, Trouble::default());
+}
+
+/// Where someone who joined stands, a health pack appears. Everyone sees it taken.
+#[test]
+fn everyone_sees_who_takes_a_health_pack() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    for machine in &mut game.machines {
+        machine.init_resource::<LocalSettings>();
+        machine.world_mut().spawn(Camera3d::default());
+        sound::listening(machine);
+    }
+    let guest = "Player 2";
+    let victim = game.find(0, guest);
+    let world = game.machines[0].world_mut();
+    world.resource_mut::<Hits>().0.push(Hit {
+        victim,
+        attacker: None,
+        weapon: None,
+        damage: 70.0,
+        push: Vec3::ZERO,
+    });
+    game.run(0.5);
+    let here = game.whereabouts(0, guest);
+    let world = game.machines[0].world_mut();
+    let place = world.resource::<Map>().describe(here);
+    world.resource_mut::<Map>().health = vec![place];
+    game.run(1.0);
+    for machine in 0..2 {
+        assert_eq!(game.get::<Health>(machine, guest), Some(Health(80.0)));
+        let world = game.machines[machine].world_mut();
+        let tick = *world.resource::<CurrentTick>();
+        let packs = world.query::<&HealthPacks>().single(world).unwrap();
+        assert!(!packs.is_there(0, tick), "on machine {machine}");
+        let heard = world
+            .resource::<Played>()
+            .0
+            .iter()
+            .filter(|it| it.0 == Sound::Heal);
+        assert_eq!(heard.count(), 1, "on machine {machine}");
+    }
 }
 
 /// Player 2, who joined, kills the host with rockets.
@@ -867,7 +1262,9 @@ fn everyone_agrees_on_when_a_gun_is_reloaded() {
         let fired = &game.shown(i).fired;
         fired.iter().filter(|(_, tick, _)| *tick >= since).count()
     });
-    assert!(shots[1] > 30, "only {} shots", shots[1]);
+    // More than a magazine holds.
+    let magazine = Tuning::default().machine_gun_magazine as usize;
+    assert!(shots[1] > magazine, "only {} shots", shots[1]);
     // The host is told everything, so it never guesses for long.
     assert!(shots[0].abs_diff(shots[1]) <= 2, "{shots:?} shots");
 }
@@ -1583,7 +1980,7 @@ fn a_whole_match_goes_the_same_for_everyone() {
         countdown: 1.0,
         results_delay: 1.5,
         respawn_delay: 0.2,
-        ..default()
+        ..endless()
     });
     for machine in 0..3 {
         game.control(machine, |controls| controls.movement = Vec2::Y);

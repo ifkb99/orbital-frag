@@ -1,7 +1,7 @@
 //! Hosting a match: letting others join, and deciding what really happens.
 
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use lightyear::{
     connection::{client_of::ClientOf, host::HostClient},
     prelude::{
@@ -13,11 +13,11 @@ use lightyear::{
     transport::plugin::PacketReceived,
 };
 
-#[cfg(not(target_family = "wasm"))]
-use crate::{browsers::Browsers, net::ConnectionStatus};
 use crate::{
+    bots::{self, Bot},
     combat::{Hurt, Referee},
     controls::PlayerInput,
+    health_packs::HealthPacks,
     map::Map,
     net::{
         Known, News, NewsChannel, PROTOCOL, SharedMap, SharedTuning, Trouble,
@@ -29,6 +29,8 @@ use crate::{
     tuning::Tuning,
     weapons::{Exploded, Shot},
 };
+#[cfg(not(target_family = "wasm"))]
+use crate::{browsers::Browsers, net::ConnectionStatus};
 
 /// Every map has at least this many places to start from.
 pub const MOST_PLAYERS: usize = 8;
@@ -76,9 +78,17 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(ServerPlugins {
         tick_duration: TickRate::default().tick_length(),
     })
+    .add_plugins(bots::plugin)
     .add_systems(
         Update,
-        (share_tuning, share_map, share_news, notice_absence).run_if(resource_exists::<Referee>),
+        (
+            share_tuning,
+            share_map,
+            share_news,
+            notice_absence,
+            fill_with_bots,
+        )
+            .run_if(resource_exists::<Referee>),
     )
     .add_systems(
         FixedLast,
@@ -130,6 +140,7 @@ pub fn open(world: &mut World, host: Host) -> Entity {
         SharedTuning(tuning),
         SharedMap(map),
         Phase::Waiting,
+        HealthPacks::default(),
         Replicate::to_clients(NetworkTarget::All),
     ));
     if host.port.is_none() {
@@ -194,40 +205,105 @@ fn notice_absence(
 fn spawn_player(
     new: On<Add<Connected>>,
     machines: Query<&RemoteId, With<ClientOf>>,
-    players: Query<(&Number, &Position, &Score)>,
-    phase: Single<&Phase>,
-    map: Res<Map>,
-    mut commands: Commands,
+    mut newcomers: Newcomers,
 ) {
     if !machines.contains(new.entity) {
         return;
     }
-    let number = (0..MOST_PLAYERS)
-        .find(|number| !players.iter().any(|(taken, ..)| taken.0 == *number))
-        .unwrap_or_default();
-    let place = rules::safest_place(&map, players.iter().map(|(_, position, _)| position.0))
-        .unwrap_or(map.start(0));
-    let lives = match **phase {
-        Phase::Playing { .. } => {
-            rules::lives_for_latecomer(players.iter().map(|(.., score)| *score))
-        }
-        _ => 0,
-    };
-    info!("Player {} joined", number + 1);
-    let mut spawned = commands.spawn((
-        Name::new(format!("Player {}", number + 1)),
-        Number(number),
-        player::body(place),
-        ActionState::<PlayerInput>::default(),
+    newcomers.spawn("Player").insert((
         ControlledBy {
             owner: new.entity,
             lifetime: default(),
         },
-        shared_player(),
         Absent,
     ));
-    // Not together with the body, which has a score of its own.
-    spawned.insert(Score { lives, kills: 0 });
+}
+
+/// For `run_system_cached`, on the host.
+pub fn add_bot(mut newcomers: Newcomers) {
+    let mut spawned = newcomers.spawn("Bot");
+    let seed = spawned.id().index_u32();
+    spawned.insert(bots::mind(seed.into()));
+}
+
+/// Keeps a match others can join at [`Tuning::bots`] players while anyone is there, by adding
+/// or removing one bot at a time. People count from the moment they join, and until they're
+/// gone, so that a bad connection doesn't swap bots in and out.
+fn fill_with_bots(
+    mut newcomers: Newcomers,
+    bots: Query<(Entity, &Score), With<Bot>>,
+    people: Query<(), (With<Player>, Without<Bot>)>,
+    practice: Query<(), With<Practice>>,
+    tuning: Res<Tuning>,
+) {
+    let wanted = tuning.bots.round().clamp(0.0, MOST_PLAYERS as f32) as usize;
+    if wanted == 0 || !practice.is_empty() {
+        return;
+    }
+    let people = people.iter().len();
+    let wanted = if people == 0 {
+        0
+    } else {
+        wanted.saturating_sub(people)
+    };
+    let present = bots.iter().len();
+    if present < wanted {
+        add_bot(newcomers);
+    } else if present > wanted {
+        // Whoever is furthest behind, so that the match changes as little as possible.
+        let leaving = (bots.iter())
+            .min_by_key(|(bot, score)| (score.lives, score.kills, std::cmp::Reverse(*bot)))
+            .map(|(bot, _)| bot);
+        if let Some(bot) = leaving {
+            info!("A bot leaves, to keep the match at {} players", tuning.bots);
+            newcomers.commands.entity(bot).despawn();
+        }
+    }
+}
+
+/// All of them.
+pub fn remove_bots(mut commands: Commands, bots: Query<Entity, With<Bot>>) {
+    for bot in &bots {
+        commands.entity(bot).despawn();
+    }
+}
+
+#[derive(SystemParam)]
+pub struct Newcomers<'w, 's> {
+    players: Query<'w, 's, (&'static Number, &'static Position, &'static Score)>,
+    phase: Single<'w, 's, &'static Phase>,
+    map: Res<'w, Map>,
+    commands: Commands<'w, 's>,
+}
+
+impl Newcomers<'_, '_> {
+    fn spawn(&mut self, kind: &str) -> EntityCommands<'_> {
+        let players = &self.players;
+        let number = (0..MOST_PLAYERS)
+            .find(|number| !players.iter().any(|(taken, ..)| taken.0 == *number))
+            .unwrap_or_default();
+        let place =
+            rules::safest_place(&self.map, players.iter().map(|(_, position, _)| position.0))
+                .unwrap_or(self.map.start(0));
+        let lives = match **self.phase {
+            Phase::Playing { .. } => {
+                rules::lives_for_latecomer(players.iter().map(|(.., score)| *score))
+            }
+            _ => 0,
+        };
+        let name = format!("{kind} {}", number + 1);
+        info!("{name} joined");
+        let mut spawned = self.commands.spawn((
+            Name::new(name),
+            Number(number),
+            player::body(place),
+            ActionState::<PlayerInput>::default(),
+            shared_player(),
+        ));
+        // Not together with the body, which has a score of its own.
+        spawned.insert(Score { lives, kills: 0 });
+        spawned
+    }
 }
 
 /// Makes a player exist on every machine.

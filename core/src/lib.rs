@@ -2,6 +2,7 @@
 //! what machines tell each other, and how to host. Nothing here draws or reads a keyboard.
 
 pub mod arena;
+pub mod bots;
 #[cfg(not(target_family = "wasm"))]
 pub mod browsers;
 pub mod combat;
@@ -11,6 +12,7 @@ pub mod command_line;
 pub mod config;
 pub mod controls;
 pub mod grapple;
+pub mod health_packs;
 pub mod host;
 pub mod logging;
 pub mod map;

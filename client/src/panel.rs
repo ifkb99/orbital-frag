@@ -13,6 +13,7 @@ use bevy_egui::{
 #[cfg(not(target_family = "wasm"))]
 use orbifrag_core::config;
 use orbifrag_core::{
+    bots::fighter::Fighter,
     map::{Map, MapTrouble},
     player::LocalPlayer,
     rules::Phase,
@@ -46,6 +47,7 @@ pub fn show(
     map: Res<Map>,
     trouble: Res<MapTrouble>,
     player: Option<Single<&Transform, With<LocalPlayer>>>,
+    bots: Query<(&Name, &Fighter)>,
     mut message: Local<String>,
 ) -> Result {
     if is_captured(&cursor) || playing.is_none() {
@@ -72,6 +74,9 @@ pub fn show(
                     }
                     ui.label("You're here, as map.toml puts it:");
                     ui.monospace(line);
+                }
+                for (name, fighter) in &bots {
+                    ui.label(format!("{name}: {}", fighter.why));
                 }
                 if mode.decides() && !trouble.0.is_empty() {
                     ui.colored_label(

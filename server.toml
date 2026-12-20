@@ -125,7 +125,7 @@ shotgun_delay = 0.9
 shotgun_damage = 8.0
 
 # Angle from the crosshair to the edge of the pattern, in degrees.
-shotgun_spread = 6.0
+shotgun_spread = 5.0
 
 # Speed each pellet gives whoever it hits, in m/s.
 shotgun_knockback = 0.8
@@ -158,7 +158,7 @@ machine_gun_knockback = 0.75
 machine_gun_recoil = 0.85
 
 # How many bullets you can fire before you have to reload. 0 never has to.
-machine_gun_magazine = 30.0
+machine_gun_magazine = 20.0
 
 # Seconds that reloading takes.
 machine_gun_reload = 2.0
@@ -174,11 +174,23 @@ health_recovery = 0.0
 # How much health you get back for killing someone. Never more than full.
 health_for_kill = 0.0
 
+# How much health you get from a health pack. map.toml says where they are. 0 means
+# there are none.
+health_pack = 50.0
+
+# Seconds until a health pack is back after someone took it.
+health_pack_delay = 30.0
+
 # ---- Match ----
 
 # How often you can die before you're out, from the next match on. The last one
 # standing wins. 0 means no matches, just fighting without an end.
 lives = 20.0
+
+# While anyone plays in a match others can join, bots fill it up to this many
+# players. One leaves when someone joins, and they all go when nobody is left.
+# 0 means no bots, unless someone adds them.
+bots = 4.0
 
 # How long a match lasts at most, from the next one on. Then whoever has the most
 # lives wins, and after that the most kills. 0 means no limit.

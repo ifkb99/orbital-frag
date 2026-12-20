@@ -59,60 +59,85 @@ pub fn move_players(
             // The boots would only work against the rope.
             continue;
         }
-        let pull = pull(&attraction, &tuning);
-
-        let standing = footing
-            .0
-            .filter(|floor| velocity.dot(*floor) < LEAVING_SPEED);
-        // On a ramp you run along it, and the boots hold on to it, so that you don't slide
-        // down. Jumps go straight up from everywhere.
-        let up = standing.filter(|_| !input.jump).unwrap_or(up);
-        let standing = standing.is_some();
-
-        // Split the velocity, so that climbing and falling never affect steering.
-        let mut rising = velocity.dot(up);
-        let mut sliding = velocity.0 - up * rising;
-        let steer = steering(input, up);
-
-        if standing && input.jump {
-            // Skipping friction on this tick is what lets bunny hopping keep its speed.
-            rising = tuning.jump_speed;
-        } else if standing {
-            grounded.0 = true;
-            // The jump pak pushes you over the ground, not against it.
-            if pak.pushing(*tick, &tuning).is_none() {
-                sliding = slowed_by_friction(sliding, &tuning, dt);
-            }
-            let top_speed = tuning.run_speed * steer.length();
-            let gain = tuning.run_acceleration * tuning.run_speed * dt;
-            sliding = accelerated(sliding, steer, top_speed, gain);
-        }
-        if !grounded.0 {
-            // The boots steer by pushing against the asteroid, so they lose grip with height.
-            let grip = if tuning.gravity > 0.0 {
-                (pull / tuning.gravity).min(1.0)
-            } else {
-                0.0
-            };
-            // As often as at the slowest rate. How much speed strafe jumping gives depends
-            // on it, so otherwise every rate would need another way of turning.
-            if tick.begins_step() {
-                let gain = tuning.air_acceleration * tuning.run_speed * grip / STEPS as f32;
-                sliding = accelerated(sliding, steer, tuning.air_speed * steer.length(), gain);
-            }
-
-            // Only on the way up. Every orbit has one, so none lasts forever, but falling past
-            // an asteroid costs nothing. Letting go at the closest point makes it a slingshot.
-            if rising >= 0.0 {
-                let altitude = attraction.height.max(0.0);
-                let far = altitude / (attraction.radius + altitude);
-                sliding *= (1.0 - tuning.orbit_drag * far * dt).max(0.0);
-            }
-        }
-        rising -= pull * dt;
-
-        velocity.0 = sliding + up * rising;
+        let pushed = pak.pushing(*tick, &tuning).is_some();
+        (velocity.0, grounded.0) = with_boots(
+            input,
+            velocity.0,
+            footing.0,
+            &attraction,
+            pushed,
+            *tick,
+            &tuning,
+            dt,
+        );
     }
+}
+
+/// The velocity after a tick with the boots on, and whether they're holding on to the
+/// ground. Bots look ahead with this too, so they always know the rules as they are now.
+pub fn with_boots(
+    input: &PlayerInput,
+    velocity: Vec3,
+    footing: Option<Vec3>,
+    attraction: &Attraction,
+    pushed: bool,
+    tick: CurrentTick,
+    tuning: &Tuning,
+    dt: f32,
+) -> (Vec3, bool) {
+    let up = attraction.up;
+    let pull = pull(attraction, tuning);
+    let mut grounded = false;
+
+    let standing = footing.filter(|floor| velocity.dot(*floor) < LEAVING_SPEED);
+    // On a ramp you run along it, and the boots hold on to it, so that you don't slide
+    // down. Jumps go straight up from everywhere.
+    let up = standing.filter(|_| !input.jump).unwrap_or(up);
+    let standing = standing.is_some();
+
+    // Split the velocity, so that climbing and falling never affect steering.
+    let mut rising = velocity.dot(up);
+    let mut sliding = velocity - up * rising;
+    let steer = steering(input, up);
+
+    if standing && input.jump {
+        // Skipping friction on this tick is what lets bunny hopping keep its speed.
+        rising = tuning.jump_speed;
+    } else if standing {
+        grounded = true;
+        // The jump pak pushes you over the ground, not against it.
+        if !pushed {
+            sliding = slowed_by_friction(sliding, tuning, dt);
+        }
+        let top_speed = tuning.run_speed * steer.length();
+        let gain = tuning.run_acceleration * tuning.run_speed * dt;
+        sliding = accelerated(sliding, steer, top_speed, gain);
+    }
+    if !grounded {
+        // The boots steer by pushing against the asteroid, so they lose grip with height.
+        let grip = if tuning.gravity > 0.0 {
+            (pull / tuning.gravity).min(1.0)
+        } else {
+            0.0
+        };
+        // As often as at the slowest rate. How much speed strafe jumping gives depends
+        // on it, so otherwise every rate would need another way of turning.
+        if tick.begins_step() {
+            let gain = tuning.air_acceleration * tuning.run_speed * grip / STEPS as f32;
+            sliding = accelerated(sliding, steer, tuning.air_speed * steer.length(), gain);
+        }
+
+        // Only on the way up. Every orbit has one, so none lasts forever, but falling past
+        // an asteroid costs nothing. Letting go at the closest point makes it a slingshot.
+        if rising >= 0.0 {
+            let altitude = attraction.height.max(0.0);
+            let far = altitude / (attraction.radius + altitude);
+            sliding *= (1.0 - tuning.orbit_drag * far * dt).max(0.0);
+        }
+    }
+    rising -= pull * dt;
+
+    (sliding + up * rising, grounded)
 }
 
 /// How hard the boots pull, in m/s².

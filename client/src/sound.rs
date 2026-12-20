@@ -12,6 +12,8 @@ use orbifrag_core::{
     combat::{Dead, Health, Hurt},
     controls::{Controls, PlayerInput},
     grapple::Grapple,
+    health_packs::{self, HealthPacks},
+    map::Map,
     pak::Pak,
     player::{Footing, LocalPlayer, Player, RADIUS},
     rules::Phase,
@@ -53,6 +55,7 @@ pub fn listening(app: &mut App) {
                     hear_rockets,
                     hear_hits,
                     hear_low_health,
+                    hear_health_packs,
                     hear_boots,
                     hear_the_pull,
                     hear_landings,
@@ -410,6 +413,38 @@ fn hear_low_health(
     if dropped && tick.0.abs_diff(*last) > tick.count(AGAIN) {
         *last = tick.0;
         speakers.tell(Sound::Alarm, None, 0.24, 1.0);
+    }
+    *before = now;
+}
+
+/// Others' too: whoever hears one taken knows where someone is, and how soon it's back.
+fn hear_health_packs(
+    packs: Option<Single<&HealthPacks>>,
+    map: Res<Map>,
+    tick: Res<CurrentTick>,
+    mut before: Local<Option<Vec<u32>>>,
+    mut speakers: Speakers,
+) {
+    /// In m, from your eyes.
+    const YOURS: f32 = health_packs::REACH + 2.0;
+
+    let now = packs.map(|packs| packs.0.clone());
+    // Not what happened before you joined. But packs that were added since can be taken at
+    // once.
+    if let (Some(now), Some(before)) = (&now, &*before) {
+        let before = before.iter().chain(std::iter::repeat(&0));
+        for ((now, before), place) in now.iter().zip(before).zip(&map.health) {
+            if now > before && *now > tick.0 {
+                let place = map.standing(place);
+                let ears = speakers.ears.iter().next();
+                let yours = ears.is_some_and(|it| it.translation.distance(place) < YOURS);
+                if yours {
+                    speakers.play(Sound::Heal, 0.3, 1.0);
+                } else {
+                    speakers.play_at(Sound::Heal, place, 0.35, 20.0, 1.0);
+                }
+            }
+        }
     }
     *before = now;
 }
