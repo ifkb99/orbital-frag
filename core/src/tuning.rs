@@ -36,6 +36,8 @@ pub struct Tuning {
     pub shotgun_spread: f32,
     pub shotgun_knockback: f32,
     pub shotgun_recoil: f32,
+    pub health_recovery: f32,
+    pub health_for_kill: f32,
     pub lives: f32,
     pub match_minutes: f32,
     pub countdown: f32,
@@ -70,6 +72,8 @@ impl Default for Tuning {
             shotgun_spread: 6.0,
             shotgun_knockback: 0.8,
             shotgun_recoil: 9.0,
+            health_recovery: 0.0,
+            health_for_kill: 0.0,
             lives: 20.0,
             match_minutes: 10.0,
             countdown: 5.0,
@@ -93,6 +97,7 @@ pub struct Setting<'a> {
 const MOVEMENT: &str = "Movement";
 const ROCKETS: &str = "Rocket launcher";
 const SHOTGUN: &str = "Shotgun";
+const HEALTH: &str = "Health";
 const MATCH: &str = "Match";
 
 impl Tuning {
@@ -154,6 +159,13 @@ impl Tuning {
                 "Speed each pellet gives whoever it hits, in m/s."),
             setting(SHOTGUN, "shotgun_recoil", 0.0..=30.0, &mut self.shotgun_recoil,
                 "Speed that firing pushes you back by, in m/s."),
+            setting(HEALTH, "health_recovery", 0.0..=20.0, &mut self.health_recovery,
+                "How much of your 100 health comes back each second while you're alive.\n\
+                 0.0  never\n\
+                 1.0  slow: the cost of a rocket jump takes half a minute\n\
+                 5.0  fast: full again after 20 seconds"),
+            setting(HEALTH, "health_for_kill", 0.0..=100.0, &mut self.health_for_kill,
+                "How much health you get back for killing someone. Never more than full."),
             setting(MATCH, "lives", 0.0..=50.0, &mut self.lives,
                 "How often you can die before you're out, from the next match on. The last one\n\
                  standing wins. 0 means no matches, just fighting without an end."),

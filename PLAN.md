@@ -38,6 +38,7 @@
   - gun sounds
   - hit/death sounds
   - cool sounding announcer voice (you know exactly what I mean)
+  - sound for boots powering up/down
 - space metal boomer shooter bgm. kind of empty and droning space atmosphere in the background with a hyped up human spirit energy in the foreground
   - breakcore could be a good influence, it sounds both intense and spaced out at the same time, while not being too distracting
 ### Title Screen
@@ -53,3 +54,5 @@
 ### Server Host
 - use some cloud service to allow people to pay to host a server in their region through me. auto linked into server browser
 - ability to host many lobbies on one server, with some sort of load balancer/router to spread people out. should allow queue for people to join friends, or queue in general for any slot
+### Profiling
+- make game as performant and small as possible. Ideally under 1MB and uses less than 16MB ram (these numbers are very flexible)

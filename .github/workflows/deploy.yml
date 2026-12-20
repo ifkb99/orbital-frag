@@ -1,5 +1,6 @@
 # Every pull request to main: test. Every push to main: test, build the two Docker images, push them to ghcr.io, then SSH to
-# the server and have it run them. deploy/README.md has the one-time server setup.
+# the server and have it run them. Then put the desktop versions up for download, so that
+# they always match the server. deploy/README.md has the one-time server setup.
 name: Deploy
 
 on:
@@ -51,6 +52,31 @@ jobs:
           # Pull requests can't share theirs with main, so it would only take up space.
           cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,scope={0},mode=max', matrix.target) || '' }}
 
+  downloads:
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        target: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      # Without a cache, because GitHub has no room for two more copies of the engine.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          outputs: type=local,dest=out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
+
   deploy:
     needs: image
     if: github.event_name != 'pull_request'
@@ -93,3 +119,31 @@ jobs:
             sleep 5
           done
           echo "::error::$SITE did not answer after the deploy"; exit 1
+
+  # One release that always has the newest files, so links to them stay the same.
+  release:
+    needs: [deploy, downloads]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Replace the files people download
+        run: |
+          cat > notes.md <<END
+          The newest version of Orbifrag, the same as on the public server. Replaced with every deploy; this one was made from $GITHUB_SHA.
+
+          Unpack it and start \`orbifrag\`. HOW_TO_PLAY.txt explains the rest. Or play in a browser: $SITE
+          END
+          if gh release view newest > /dev/null 2>&1; then
+            gh release edit newest --notes-file notes.md
+          else
+            gh release create newest --target "$GITHUB_SHA" --title "Newest version" --notes-file notes.md
+          fi
+          gh release upload newest files/* --clobber

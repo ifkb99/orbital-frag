@@ -22,6 +22,8 @@
       }
       button:hover, button:focus-visible { background: #24304a; }
       button:disabled { opacity: 0.5; cursor: default; }
+      small { color: #8891a5; font-size: 14px; }
+      a { color: #a9b8dc; }
     </style>
   </head>
   <body>
@@ -32,6 +34,11 @@
       <button id="online" disabled>Play online</button>
       <button id="alone" disabled>Practice alone</button>
       <p id="problem"></p>
+      <!-- The deploy workflow puts these there. -->
+      <small>Runs better as a program:
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-windows.zip">Windows</a> ·
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a>
+      </small>
     </div>
     <div id="status" hidden>Loading…</div>
     <script type="module">

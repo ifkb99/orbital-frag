@@ -331,7 +331,7 @@ fn show_shots(
 
 /// Shows one of a player's [`Rockets`].
 #[derive(Component)]
-struct RocketModel {
+pub struct RocketModel {
     shooter: Entity,
     fired_at: u32,
     age: f32,

@@ -21,17 +21,30 @@ serde = { version = "1", features = ["derive"] }
 too_many_arguments = "allow"
 type_complexity = "allow"
 
-# Our code stays quick to compile; physics and rendering stay fast to run.
+# Our code stays quick to compile; physics and rendering stay fast to run. Crash reports say
+# where in our code something happened. For libraries they only name the function, because
+# knowing the line would make the program seven times as big and every build slower.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 # Browser build: trade some speed for a smaller download.
 [profile.web]
 inherits = "release"
 opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+# The desktop version that people download: as fast as a release build, without the parts of
+# the engine that the game doesn't use. Keeps the names of functions, so that the logs of
+# people whose game crashed say where.
+[profile.download]
+inherits = "release"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"

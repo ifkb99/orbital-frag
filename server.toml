@@ -81,6 +81,17 @@ shotgun_knockback = 0.8
 # Speed that firing pushes you back by, in m/s.
 shotgun_recoil = 9.0
 
+# ---- Health ----
+
+# How much of your 100 health comes back each second while you're alive.
+# 0.0  never
+# 1.0  slow: the cost of a rocket jump takes half a minute
+# 5.0  fast: full again after 20 seconds
+health_recovery = 0.0
+
+# How much health you get back for killing someone. Never more than full.
+health_for_kill = 0.0
+
 # ---- Match ----
 
 # How often you can die before you're out, from the next match on. The last one

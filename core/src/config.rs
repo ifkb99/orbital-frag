@@ -1,12 +1,29 @@
 //! Loads and saves [`Tuning`] as a commented file that's easy to edit by hand.
 
-use std::{fs, io};
+use std::{env, fs, io, path::Path};
 
 use bevy::prelude::*;
 
 use crate::tuning::Tuning;
 
 pub const FILE: &str = "server.toml";
+
+/// The settings and the logs are in the folder that the game was started from. When that
+/// has no settings, but the game's own folder does, moves there. File managers start
+/// programs from all kinds of folders.
+pub fn find_folder() {
+    if Path::new(FILE).exists() {
+        return;
+    }
+    let program = env::current_exe().ok();
+    let own = program.as_deref().and_then(Path::parent);
+    if let Some(own) = own.filter(|own| own.join(FILE).exists())
+        && let Err(error) = env::set_current_dir(own)
+    {
+        // Too early to log anything.
+        eprintln!("Can't use {}: {error}", own.display());
+    }
+}
 
 /// Before any other startup code, so everything sees the configured values.
 pub fn plugin(app: &mut App) {

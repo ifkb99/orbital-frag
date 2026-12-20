@@ -11,7 +11,7 @@ use crate::{
     rules::{Phase, Score, ticks},
     simulation::CurrentTick,
     tuning::Tuning,
-    weapons::Gun,
+    weapons::{Gun, Weapon},
 };
 
 pub fn plugin(app: &mut App) {
@@ -52,6 +52,7 @@ pub struct Hit {
     pub victim: Entity,
     /// Nobody, if they drifted out of the arena.
     pub attacker: Option<Entity>,
+    pub weapon: Option<Weapon>,
     pub damage: f32,
     /// Change in the victim's velocity, in m/s.
     pub push: Vec3,
@@ -63,6 +64,8 @@ pub struct Hit {
 pub struct Hurt {
     pub victim: Entity,
     pub attacker: Option<Entity>,
+    /// None if space did it.
+    pub weapon: Option<Weapon>,
     /// How much health it took.
     pub damage: f32,
     pub killed: bool,
@@ -80,6 +83,7 @@ pub fn kill_lost_players(
             hits.0.push(Hit {
                 victim,
                 attacker: None,
+                weapon: None,
                 damage: f32::INFINITY,
                 push: Vec3::ZERO,
             });
@@ -114,6 +118,7 @@ pub fn apply_hits(
     tuning: Res<Tuning>,
 ) {
     let phase = phase.map_or(Phase::Endless, |phase| **phase);
+    let mut killers = Vec::new();
     for hit in hits.0.drain(..) {
         let Ok((mut health, mut velocity, hit_by)) = players.get_mut(hit.victim) else {
             continue;
@@ -139,6 +144,7 @@ pub fn apply_hits(
         let killed = health.0 <= 0.0;
         if killed {
             velocity.0 = Vec3::ZERO;
+            killers.extend(other);
             let playing = matches!(phase, Phase::Playing { .. });
             if (playing || phase == Phase::Endless)
                 && let Some(mut score) = other.and_then(|it| scores.get_mut(it).ok())
@@ -159,10 +165,39 @@ pub fn apply_hits(
         hurt.write(Hurt {
             victim: hit.victim,
             attacker,
+            weapon: hit.weapon,
             damage,
             killed,
             lost,
         });
+    }
+    for killer in killers {
+        if let Ok((mut health, ..)) = players.get_mut(killer) {
+            heal(&mut health, tuning.health_for_kill);
+        }
+    }
+}
+
+/// Only the living: whoever died in the same moment stays dead.
+fn heal(health: &mut Mut<Health>, amount: f32) {
+    if health.0 > 0.0 {
+        let healed = Health((health.0 + amount).min(FULL_HEALTH));
+        health.set_if_neq(healed);
+    }
+}
+
+pub fn recover(
+    mut players: Query<&mut Health, (With<Player>, Without<Dead>)>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+) {
+    /// Seconds between two times, because every change has to be sent to everyone.
+    const EVERY: f32 = 0.25;
+
+    if tuning.health_recovery > 0.0 && tick.0.is_multiple_of(ticks(EVERY)) {
+        for mut health in &mut players {
+            heal(&mut health, tuning.health_recovery * EVERY);
+        }
     }
 }
 
