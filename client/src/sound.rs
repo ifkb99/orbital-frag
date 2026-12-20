@@ -15,7 +15,7 @@ use orbifrag_core::{
     pak::Pak,
     player::{LocalPlayer, RADIUS},
     rules::Phase,
-    simulation::{CurrentTick, TICK_RATE},
+    simulation::CurrentTick,
     tuning::Tuning,
     weapons::{Exploded, Gun, Reload, Shot, Weapon},
 };
@@ -238,14 +238,15 @@ struct Heard(HashMap<Entity, u32>);
 impl Heard {
     /// Replaying old ticks may move it a little, but doesn't make it a new one. And whoever
     /// just joined hasn't missed anything.
-    fn is_new(&mut self, player: Entity, at: u32, now: u32) -> bool {
-        /// In ticks. Nobody presses a key twice as quickly as that.
-        const SAME: u32 = 4;
-        /// In ticks. Later than that, it wouldn't belong to anything you see.
-        const RECENT: u32 = 32;
+    fn is_new(&mut self, player: Entity, at: u32, now: CurrentTick) -> bool {
+        /// In seconds. Nobody presses a key twice as quickly as that.
+        const SAME: f32 = 0.06;
+        /// In seconds. Later than that, it wouldn't belong to anything you see.
+        const RECENT: f32 = 0.5;
 
         let last = self.0.insert(player, at);
-        last.is_none_or(|last| last.abs_diff(at) >= SAME) && now.abs_diff(at) <= RECENT
+        last.is_none_or(|last| last.abs_diff(at) >= now.count(SAME))
+            && now.0.abs_diff(at) <= now.count(RECENT)
     }
 }
 
@@ -266,7 +267,7 @@ fn hear_grapples(
         let Some(hook) = grapple.hook else {
             continue;
         };
-        if !heard.is_new(player, hook.since, tick.0) {
+        if !heard.is_new(player, hook.since, *tick) {
             continue;
         }
         let speed = vary(hook.since);
@@ -298,7 +299,7 @@ fn hear_reloads(
                 loaded.is_none_or(|(left, fit)| left == fit)
             };
             // Not if it was cancelled, and not if a new life came with full magazines.
-            let in_time = |done: &Reload| tick.0.abs_diff(done.done_at) <= 8;
+            let in_time = |done: &Reload| tick.0.abs_diff(done.done_at) <= tick.count(0.125);
             if let Some(done) = before.filter(in_time)
                 && gun.reload.is_none()
                 && is_full(done.weapon)
@@ -309,7 +310,7 @@ fn hear_reloads(
         let Some(reload) = gun.reload else {
             continue;
         };
-        if !heard.is_new(player, reload.began_at, tick.0) {
+        if !heard.is_new(player, reload.began_at, *tick) {
             continue;
         }
         // With one shot after another, each one that goes in sounds higher than the last.
@@ -343,7 +344,7 @@ fn hear_bursts(
         let Some(burst) = pak.burst else {
             continue;
         };
-        if !heard.is_new(player, burst.began_at, tick.0) {
+        if !heard.is_new(player, burst.began_at, *tick) {
             continue;
         }
         let speed = vary(burst.began_at);
@@ -400,7 +401,7 @@ fn hear_the_match(
     let phase = phase.map(|phase| **phase);
     match (*before, phase) {
         (_, Some(Phase::Countdown { ends_at })) => {
-            let left = f64::from(ends_at.saturating_sub(now.0)) / TICK_RATE;
+            let left = now.seconds_until(ends_at);
             let left = left.ceil() as u32;
             if left > BEEPS {
                 *last_beep = left;

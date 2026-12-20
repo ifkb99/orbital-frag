@@ -10,7 +10,7 @@ use crate::{
     map::Map,
     pak::Pak,
     player::{Appeared, Grounded, Player, SpawnPoint},
-    rules::{Phase, Score, ticks},
+    rules::{Phase, Score},
     simulation::CurrentTick,
     tuning::Tuning,
     weapons::{Gun, Weapon},
@@ -103,7 +103,7 @@ pub fn forget_landed_hits(
     const TAKEOFF: f32 = 0.5;
 
     for (player, grounded, hit) in &players {
-        if grounded.0 && tick.0 > hit.tick + ticks(TAKEOFF) {
+        if grounded.0 && tick.0 > hit.tick + tick.count(TAKEOFF) {
             commands.entity(player).remove::<HitBy>();
         }
     }
@@ -159,7 +159,7 @@ pub fn apply_hits(
                 score.lives = score.lives.saturating_sub(1);
                 out = score.lives == 0;
             }
-            let until_tick = (!out).then(|| tick.0 + ticks(tuning.respawn_delay));
+            let until_tick = (!out).then(|| tick.after(tuning.respawn_delay));
             commands
                 .entity(hit.victim)
                 .insert(Dead { until_tick })
@@ -197,7 +197,7 @@ pub fn recover(
     /// Seconds between two times, because every change has to be sent to everyone.
     const EVERY: f32 = 0.25;
 
-    if tuning.health_recovery > 0.0 && tick.0.is_multiple_of(ticks(EVERY)) {
+    if tuning.health_recovery > 0.0 && tick.0.is_multiple_of(tick.count(EVERY)) {
         for mut health in &mut players {
             heal(&mut health, tuning.health_recovery * EVERY);
         }

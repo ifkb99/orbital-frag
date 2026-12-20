@@ -7,16 +7,16 @@ use bevy::{
     prelude::*,
 };
 
-use crate::simulation::TICK_RATE;
+use crate::simulation::STEPS;
 
 /// The parts of Bevy that the simulation and networking need, and no others.
 pub fn plugin(app: &mut App) {
     app.add_plugins((
         MinimalPlugins
             // Often enough to never be late for a tick.
-            .set(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
-                0.25 / TICK_RATE,
-            )))
+            .set(ScheduleRunnerPlugin::run_loop(
+                Duration::from_secs(1) / STEPS / 4,
+            ))
             // Spreading this little work over more threads takes longer than doing it.
             .set(TaskPoolPlugin {
                 task_pool_options: TaskPoolOptions::with_num_threads(1),

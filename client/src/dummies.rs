@@ -47,12 +47,10 @@ fn run_laps(mut runners: Query<(&Runner, &Position, &Rotation, &mut PlayerInput)
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use bevy::time::TimeUpdateStrategy;
     use orbifrag_core::{
         combat::Referee,
-        simulation::{self, CurrentTick, TICK_RATE},
+        simulation::{self, CurrentTick, TickRate},
         tuning::Tuning,
         windowless,
     };
@@ -69,14 +67,14 @@ mod tests {
                 .init_resource::<Referee>()
                 .add_systems(FixedFirst, |mut tick: ResMut<CurrentTick>| tick.0 += 1)
                 // Every update is exactly one tick.
-                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-                    1.0 / TICK_RATE,
-                )));
+                .insert_resource(TimeUpdateStrategy::ManualDuration(
+                    TickRate::default().tick_length(),
+                ));
             app.world_mut().resource_mut::<Tuning>().cover = cover as f32;
             app.finish();
             app.cleanup();
             // A lap takes 22 seconds.
-            for tick in 0..(25.0 * TICK_RATE) as usize {
+            for tick in 0..TickRate::default().per_second() as usize * 25 {
                 app.update();
                 let world = app.world_mut();
                 let mut runners = world.query::<(&Runner, &Position, &LinearVelocity)>();

@@ -1,7 +1,5 @@
 //! Plays the game without a window and checks that it moves the way it should.
 
-use std::time::Duration;
-
 use avian3d::prelude::*;
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 
@@ -14,7 +12,7 @@ use crate::{
     movement,
     pak::Pak,
     player::{self, Grounded, LocalPlayer, RADIUS},
-    simulation::{CurrentTick, TICK_RATE},
+    simulation::{CurrentTick, STEPS, TickRate},
     tuning::Tuning,
     weapons::{Gun, InFlight, Weapon},
 };
@@ -23,17 +21,24 @@ pub fn test_map() -> Map {
     Map::read(FOR_TESTS).unwrap()
 }
 
+/// What most tests run at.
+pub const TICK_RATE: f64 = STEPS as f64;
+
 /// The simulation without a window, where every update is exactly one tick.
 pub fn windowless() -> App {
+    windowless_at(TickRate::default())
+}
+
+fn windowless_at(rate: TickRate) -> App {
     let mut app = App::new();
     app.add_plugins((crate::windowless::plugin, crate::simulation::plugin))
         .init_resource::<Referee>()
         .insert_resource(test_map())
         // Networking does this in the real game.
         .add_systems(FixedFirst, |mut tick: ResMut<CurrentTick>| tick.0 += 1)
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1.0 / TICK_RATE,
-        )));
+        .insert_resource(CurrentTick(0, rate))
+        .insert_resource(Time::<Fixed>::from_duration(rate.tick_length()))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(rate.tick_length()));
     app.finish();
     app.cleanup();
     app.update();
@@ -51,7 +56,11 @@ impl Game {
     }
 
     pub fn on_map(map: Map, position: Vec3, velocity: Vec3) -> Self {
-        let mut app = windowless();
+        Self::at(TickRate::default(), map, position, velocity)
+    }
+
+    fn at(rate: TickRate, map: Map, position: Vec3, velocity: Vec3) -> Self {
+        let mut app = windowless_at(rate);
         app.insert_resource(map);
         // Most tests switch weapons just to get the one they're about.
         app.world_mut().resource_mut::<Tuning>().weapon_switch = 0.0;
@@ -64,7 +73,7 @@ impl Game {
         // Physics needs a tick to forget that the player was touching the ground at the
         // spawn point. Only then does the given velocity count.
         for velocity in [Vec3::ZERO, velocity] {
-            game.run(1.0 / TICK_RATE);
+            game.app.update();
             game.set(Position(position));
             game.set(LinearVelocity(velocity));
         }
@@ -89,7 +98,8 @@ impl Game {
     }
 
     pub fn run(&mut self, seconds: f64) {
-        for _ in 0..(seconds * TICK_RATE) as usize {
+        let rate = self.app.world().resource::<CurrentTick>().1;
+        for _ in 0..(seconds * rate.per_second()) as usize {
             self.app.update();
         }
     }
@@ -187,6 +197,113 @@ fn jumping_lands_again() {
     assert!((1.2..2.0).contains(&top), "jumped {top} m");
     game.run(1.0);
     assert!(game.get::<Grounded>().0);
+}
+
+/// What the same player gets out of the game at some tick rate, doing the same things at
+/// the same times.
+fn played_at(rate: f32) -> Vec<(String, f32)> {
+    let rate = TickRate::closest_to(rate);
+    let per_second = rate.per_second();
+    let game = |position, velocity| Game::at(rate, test_map(), position, velocity);
+    let standing = || {
+        let mut game = game(Vec3::new(0.0, -30.0 - RADIUS, 0.0), Vec3::ZERO);
+        game.run(0.5);
+        game
+    };
+    let floating = || {
+        let mut game = game(Vec3::new(0.0, -100.0, 0.0), Vec3::ZERO);
+        game.input(|input| input.boots = false);
+        game.aim(Vec3::NEG_Y);
+        game
+    };
+    let mut results = Vec::new();
+    let mut note = |what: &str, result: f32| results.push((what.to_owned(), result));
+
+    let mut runner = standing();
+    runner.input(|input| input.movement = Vec2::Y);
+    runner.run(0.25);
+    note(
+        "speed after a quarter of a second, m/s",
+        runner.velocity().length(),
+    );
+    runner.run(0.75);
+    note("running, m/s", runner.velocity().length());
+    let from = runner.position();
+    runner.input(|input| input.movement = Vec2::ZERO);
+    runner.run(1.0);
+    note("stopping, m", runner.position().distance(from));
+
+    let mut jumper = standing();
+    jumper.input(|input| input.jump = true);
+    let highest = (0..per_second as usize).map(|_| {
+        jumper.app.update();
+        jumper.input(|input| input.jump = false);
+        jumper.height(0)
+    });
+    note("jumping, m", highest.fold(0.0, f32::max));
+
+    for yaw in [0.01, 0.03, 0.05, 0.08] {
+        let mut hopper = standing();
+        hopper.input(|input| input.movement = Vec2::Y);
+        hopper.run(1.0);
+        hopper.input(|input| input.jump = true);
+        for half in 0..8 {
+            let side = if half % 2 == 0 { 1.0 } else { -1.0 };
+            hopper.input(|input| input.movement = Vec2::new(side, 0.0));
+            for _ in 0..per_second as usize / 2 {
+                hopper.face_along_velocity(-side * yaw);
+                hopper.app.update();
+            }
+        }
+        let what = format!("hopping at {yaw} rad, m/s");
+        note(&what, hopper.velocity().length());
+    }
+
+    let mut faller = game(Vec3::new(0.0, -60.0, 0.0), Vec3::X * 12.0);
+    faller.run(1.0);
+    note("falling for a second, m/s", faller.velocity().length());
+
+    let mut pusher = floating();
+    pusher.input(|input| input.pak = true);
+    pusher.run(1.0);
+    note("a burst, m/s", pusher.velocity().length());
+    note(
+        "a burst, m",
+        pusher.position().distance(Vec3::NEG_Y * 100.0),
+    );
+
+    for (weapon, recoil) in [
+        (Weapon::RocketLauncher, Tuning::default().rocket_recoil),
+        (Weapon::Shotgun, Tuning::default().shotgun_recoil),
+        (Weapon::MachineGun, Tuning::default().machine_gun_recoil),
+    ] {
+        let mut shooter = floating();
+        shooter.input(|input| (input.weapon, input.fire) = (weapon, true));
+        let mut shots = Vec::new();
+        for tick in 0..20 * per_second as usize {
+            let before = shooter.velocity();
+            shooter.app.update();
+            if shooter.velocity().distance(before) > recoil / 2.0 {
+                shots.push(tick as f32 / per_second as f32);
+            }
+        }
+        let shots_in = |seconds: f32| shots.iter().filter(|at| **at < seconds).count() as f32;
+        note(&format!("{weapon:?}, shots in 20 s"), shots_in(20.0));
+        note(&format!("{weapon:?}, second shot, s"), shots[1]);
+    }
+    results
+}
+
+#[test]
+fn every_tick_rate_plays_the_same() {
+    let usual = played_at(64.0);
+    let [faster, fastest] = [96.0, 128.0].map(played_at);
+    for (((what, usual), (_, faster)), (_, fastest)) in usual.iter().zip(&faster).zip(&fastest) {
+        println!("{what:45} {usual:7.3} {faster:7.3} {fastest:7.3}");
+        for result in [faster, fastest] {
+            assert!((result / usual - 1.0).abs() < 0.05, "{what}");
+        }
+    }
 }
 
 /// Runs, then hops while strafing and turning into the strafe, like a Quake player.
@@ -581,7 +698,7 @@ fn holding_the_key_through_a_respawn_saves_the_charge() {
     game.input(|input| input.pak = true);
     game.set(Position(Vec3::X * 400.0));
     game.run(3.0);
-    let tick = game.app.world().resource::<CurrentTick>().0;
+    let tick = *game.app.world().resource::<CurrentTick>();
     let charges = game.get::<Pak>().charges(tick, &Tuning::default());
     assert_eq!((charges, game.get::<Pak>().burst), (2.0, None));
 }

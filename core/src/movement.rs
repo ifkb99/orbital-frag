@@ -13,7 +13,7 @@ use crate::{
     grapple::Grapple,
     pak::Pak,
     player::{self, Footing, Grounded, Player},
-    simulation::CurrentTick,
+    simulation::{CurrentTick, STEPS},
     tuning::Tuning,
 };
 
@@ -80,7 +80,7 @@ pub fn move_players(
         } else if standing {
             grounded.0 = true;
             // The jump pak pushes you over the ground, not against it.
-            if pak.pushing(tick.0, &tuning).is_none() {
+            if pak.pushing(*tick, &tuning).is_none() {
                 sliding = slowed_by_friction(sliding, &tuning, dt);
             }
             let top_speed = tuning.run_speed * steer.length();
@@ -94,8 +94,12 @@ pub fn move_players(
             } else {
                 0.0
             };
-            let gain = tuning.air_acceleration * tuning.run_speed * grip * dt;
-            sliding = accelerated(sliding, steer, tuning.air_speed * steer.length(), gain);
+            // As often as at the slowest rate. How much speed strafe jumping gives depends
+            // on it, so otherwise every rate would need another way of turning.
+            if tick.begins_step() {
+                let gain = tuning.air_acceleration * tuning.run_speed * grip / STEPS as f32;
+                sliding = accelerated(sliding, steer, tuning.air_speed * steer.length(), gain);
+            }
 
             // Only on the way up. Every orbit has one, so none lasts forever, but falling past
             // an asteroid costs nothing. Letting go at the closest point makes it a slingshot.

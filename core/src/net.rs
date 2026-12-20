@@ -14,13 +14,16 @@ use bevy::{
     ecs::{change_detection::Tick, component::Mutable, entity::MapEntities},
     prelude::*,
 };
+use bevy_replicon::server::ServerSystems;
 use lightyear::{
     avian3d::plugin::LightyearAvianPlugin,
+    core::{tick::TickDuration, timeline::SetTickDuration},
     input::config::InputConfig,
     prelude::{
         input::native::{ActionState, InputPlugin},
         *,
     },
+    transport::plugin::TransportSystems,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +35,7 @@ use crate::{
     pak::Pak,
     player::{Player, SpawnPoint},
     rules::{Phase, Score},
-    simulation::{CurrentTick, Simulation},
+    simulation::{CurrentTick, Simulation, TickRate},
     tuning::Tuning,
     weapons::{Exploded, Gun, InFlight, Shot},
 };
@@ -41,7 +44,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_000d;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_000e;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -77,8 +80,22 @@ pub struct ConnectionStatus(pub String);
 
 /// Has to be added after lightyear's own plugins, and before the simulation.
 pub fn plugin(app: &mut App) {
-    app.add_plugins((protocol, LightyearAvianPlugin::default()))
+    let physics = LightyearAvianPlugin {
+        // Including what the physics remembers about who touches what. Without that, replays
+        // while running came out up to 3 cm off, which caused more replays.
+        rollback_resources: true,
+        ..default()
+    };
+    app.add_plugins((protocol, physics))
         .init_resource::<ConnectionStatus>()
+        .add_observer(adopt_tick_rate)
+        // Messages go out together, once per step. The server looks for new ones more often
+        // than that, and used to pass each on in a packet of its own.
+        .configure_sets(
+            RunFixedMainLoop,
+            ServerSystems::IncrementTick.run_if(step_began),
+        )
+        .configure_sets(PostUpdate, TransportSystems::Send.run_if(step_began))
         .add_systems(
             FixedUpdate,
             (follow_tick, apply_inputs).chain().before(Simulation),
@@ -142,6 +159,7 @@ fn protocol(app: &mut App) {
     app.component::<Player>().replicate();
     app.component::<SpawnPoint>().replicate();
     app.component::<SharedTuning>().replicate();
+    app.component::<TickRate>().replicate();
     app.component::<SharedMap>().replicate();
     app.component::<Health>().replicate();
     app.component::<Phase>().replicate();
@@ -181,6 +199,40 @@ pub fn shots_differ(confirmed: &InFlight, predicted: &InFlight) -> bool {
                 || a.start.distance(b.start) > 0.02
                 || a.aim != b.aim
         })
+}
+
+/// Whether another [step](TickRate::step) began since the last time. Each use keeps its
+/// own count.
+pub fn step_began(
+    timeline: Res<LocalTimeline>,
+    tick: Res<CurrentTick>,
+    mut last: Local<Option<u32>>,
+) -> bool {
+    let step = tick.1.step(timeline.tick().0);
+    last.replace(step) != Some(step)
+}
+
+/// On the host when the match opens, and on every other machine as soon as it hears.
+fn adopt_tick_rate(new: On<Insert<TickRate>>, rates: Query<&TickRate>, mut commands: Commands) {
+    if let Ok(rate) = rates.get(new.entity) {
+        let rate = rate.checked();
+        info!("{} ticks a second", rate.per_second());
+        commands.queue(move |world: &mut World| use_tick_rate(world, rate));
+    }
+}
+
+pub fn use_tick_rate(world: &mut World, rate: TickRate) {
+    /// Seconds of inputs in every message, in case others got lost.
+    const REPEATED: f32 = 0.08;
+
+    let mut tick = world.resource_mut::<CurrentTick>();
+    tick.1 = rate;
+    let repeated = tick.count(REPEATED) as u16;
+    world
+        .resource_mut::<InputConfig<PlayerInput>>()
+        .packet_redundancy = repeated;
+    world.insert_resource(TickDuration(rate.tick_length()));
+    world.trigger(SetTickDuration(rate.tick_length()));
 }
 
 /// The last value of a part of something that really was different, and when that was.

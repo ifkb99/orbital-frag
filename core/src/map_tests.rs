@@ -11,8 +11,7 @@ use crate::{
     map::{Built, FOR_TESTS, MOST_COVER, Map, Structure},
     player::{Grounded, RADIUS},
     shapes::{self, Kind, Shape},
-    simulation::TICK_RATE,
-    simulation_tests::{Game, test_map},
+    simulation_tests::{Game, TICK_RATE, test_map},
     tuning::Tuning,
     weapons::Weapon,
 };

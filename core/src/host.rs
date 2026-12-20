@@ -1,7 +1,5 @@
 //! Hosting a match: letting others join, and deciding what really happens.
 
-use std::time::Duration;
-
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 use lightyear::{
@@ -26,7 +24,7 @@ use crate::{
     },
     player::{self, Number},
     rules::{self, Phase, Practice, Score},
-    simulation::TICK_RATE,
+    simulation::TickRate,
     tuning::Tuning,
     weapons::{Exploded, Shot},
 };
@@ -75,7 +73,7 @@ pub struct Host {
 /// [`crate::game`].
 pub fn plugin(app: &mut App) {
     app.add_plugins(ServerPlugins {
-        tick_duration: Duration::from_secs_f64(1.0 / TICK_RATE),
+        tick_duration: TickRate::default().tick_length(),
     })
     .add_systems(
         Update,
@@ -125,6 +123,8 @@ pub fn open(world: &mut World, host: Host) -> Entity {
     world.trigger(Start { entity: server });
     let mut shared = world.spawn((
         Name::new("Match"),
+        // For the whole match, whatever happens to the setting.
+        TickRate::closest_to(tuning.tick_rate),
         SharedTuning(tuning),
         SharedMap(map),
         Phase::Waiting,

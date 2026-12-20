@@ -6273,6 +6273,7 @@ version = "0.1.0"
 dependencies = [
  "avian3d",
  "bevy",
+ "bevy_replicon",
  "lightyear",
  "serde",
  "time",

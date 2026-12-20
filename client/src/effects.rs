@@ -12,7 +12,7 @@ use orbifrag_core::{
     grapple::Grapple,
     pak::Pak,
     player::{LocalPlayer, Player, RADIUS},
-    simulation::{CurrentTick, TICK_RATE},
+    simulation::CurrentTick,
     tuning::Tuning,
     weapons::{Exploded, Gun, InFlight, Shot, Struck, Weapon},
 };
@@ -244,8 +244,8 @@ fn show_held_gun(
     tuning: Res<Tuning>,
     time: Res<Time>,
 ) {
-    /// In ticks.
-    const LOWERING: u32 = 16;
+    /// In seconds.
+    const LOWERING: f32 = 0.25;
 
     let dt = time.delta_secs();
     // There's nobody to hold one in the menu.
@@ -274,8 +274,8 @@ fn show_held_gun(
         // Down at the start of reloading, and up again just in time. A shot in between
         // brings it up at once.
         let reload = reload.filter(|reload| reload.weapon == gun.weapon);
-        let down = reload.is_some_and(|it| goes_on || it.done_at > tick.0 + LOWERING);
-        let step = dt * TICK_RATE as f32 / LOWERING as f32;
+        let down = reload.is_some_and(|it| goes_on || it.done_at > tick.after(LOWERING));
+        let step = dt / LOWERING;
         gun.lowered = match down {
             _ if fired && held => 0.0,
             true => (gun.lowered + step).min(1.0),
@@ -626,7 +626,7 @@ fn show_bursts(
     }
     *since_last %= EVERY;
     for (pak, body, visibility) in &players {
-        let Some(direction) = pak.pushing(tick.0, &tuning) else {
+        let Some(direction) = pak.pushing(*tick, &tuning) else {
             continue;
         };
         if *visibility == Visibility::Hidden {

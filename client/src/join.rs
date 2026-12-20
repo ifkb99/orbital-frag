@@ -20,7 +20,7 @@ use orbifrag_core::{
     map::Map,
     net::{ConnectionStatus, News, PROTOCOL, SharedMap, SharedTuning, Trouble},
     player::{self, Player},
-    simulation::CurrentTick,
+    simulation::{CurrentTick, STEPS, TickRate},
     tuning::Tuning,
     weapons::{Announced, Exploded, Shot},
 };
@@ -66,6 +66,7 @@ pub fn plugin(app: &mut App) {
         Update,
         (use_shared_tuning, use_shared_map, hear_news).run_if(joined),
     )
+    .add_observer(adopt_tick_rate)
     .add_observer(notice_connection)
     .add_observer(notice_disconnection);
 }
@@ -80,17 +81,7 @@ pub fn forget(world: &mut World) {
 pub fn start(world: &mut World, host: SocketAddr, way: &Way) -> Result {
     world.insert_resource(Joined { host });
     world.insert_resource(PredictionManager::default());
-    world.insert_resource(
-        InputTimelineConfig::default()
-            .with_input_delay(InputDelayConfig::no_input_delay())
-            // How many ticks before they're needed our inputs should reach the host.
-            // Clocks may be one tick off before lightyear corrects them, so with the
-            // usual 1, some came too late even on a good network.
-            .with_sync_config(SyncConfig {
-                jitter_margin: 2.0,
-                ..default()
-            }),
-    );
+    predict(world, TickRate::default());
     let trouble = *world.resource::<Trouble>();
     let login = Authentication::Manual {
         server_addr: host,
@@ -131,6 +122,47 @@ pub fn start(world: &mut World, host: SocketAddr, way: &Way) -> Result {
     info!("{status}");
     world.resource_mut::<ConnectionStatus>().0 = status;
     Ok(())
+}
+
+/// The host's tick rate also decides about how we predict.
+fn adopt_tick_rate(new: On<Insert<TickRate>>, rates: Query<&TickRate>, mut commands: Commands) {
+    if let Ok(rate) = rates.get(new.entity) {
+        let rate = rate.checked();
+        commands.queue(move |world: &mut World| {
+            if world.contains_resource::<Joined>() {
+                predict(world, rate);
+            }
+        });
+    }
+}
+
+fn predict(world: &mut World, rate: TickRate) {
+    /// In seconds. Whatever the host says about longer ago is ignored, and then others are
+    /// shown metres away from where they are. So this has to be longer than the slowest
+    /// connection that should still work, there and back, and twice that just after joining,
+    /// as our clock starts out too far ahead.
+    const FURTHEST_REPLAY: f64 = 0.75;
+
+    let mut predictions = world.resource_mut::<PredictionManager>();
+    predictions.rollback_policy.max_rollback_ticks = (FURTHEST_REPLAY * rate.per_second()) as u16;
+    // How many ticks before they're needed our inputs should reach the host. Clocks may be
+    // one tick off before lightyear corrects them, so with the usual 1, some came too late
+    // even on a good network. And some wait for the next step before they leave.
+    let ticks_per_step = rate.per_second() as f32 / STEPS as f32;
+    let jitter_margin = 1.0 + ticks_per_step;
+    // Right after joining, our clock is too far ahead and slows down for a few seconds. If
+    // it's off by more than this many ticks, it jumps instead, and then the host already has
+    // other inputs for the ticks that come again. lightyear's 10 are meant for 64 a second.
+    let max_error_margin = 10.0 * ticks_per_step;
+    world.insert_resource(
+        InputTimelineConfig::default()
+            .with_input_delay(InputDelayConfig::no_input_delay())
+            .with_sync_config(SyncConfig {
+                jitter_margin,
+                max_error_margin,
+                ..default()
+            }),
+    );
 }
 
 fn notice_connection(

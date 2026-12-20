@@ -64,6 +64,7 @@ pub struct Tuning {
     pub respawn_delay: f32,
     pub arena_radius: f32,
     pub cover: f32,
+    pub tick_rate: f32,
 }
 
 impl Default for Tuning {
@@ -120,6 +121,7 @@ impl Default for Tuning {
             respawn_delay: 1.5,
             arena_radius: 300.0,
             cover: 2.0,
+            tick_rate: 64.0,
         }
     }
 }
@@ -144,6 +146,7 @@ const SHOTGUN: &str = "Shotgun";
 const MACHINE_GUN: &str = "Machine gun";
 const HEALTH: &str = "Health";
 const MATCH: &str = "Match";
+const NETWORK: &str = "Network";
 
 impl Tuning {
     #[rustfmt::skip]
@@ -277,6 +280,11 @@ impl Tuning {
                 "Seconds between dying and coming back."),
             setting(MATCH, "arena_radius", 150.0..=1000.0, &mut self.arena_radius,
                 "Drift further than this from the middle of the arena, in m, and you die."),
+            setting(NETWORK, "tick_rate", 64.0..=128.0, &mut self.tick_rate,
+                "How often a second the game works out what happens: 64, 96 or 128. It's decided\n\
+                 when the server starts or you open a match, for everyone who joins. More means\n\
+                 that others see what you do a little sooner, and hits are more exact, but every\n\
+                 computer has more to do."),
         ]
     }
 }

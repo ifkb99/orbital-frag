@@ -7,7 +7,8 @@ use crate::{
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
     controls::PlayerInput,
     player::{self, Number},
-    rules::{NO_END, Phase, Practice, Score, ticks},
+    rules::{NO_END, Phase, Practice, Score},
+    simulation::CurrentTick,
     simulation_tests::{test_map, windowless},
     tally::Tallies,
     tuning::Tuning,
@@ -61,7 +62,8 @@ impl Match {
     }
 
     fn run(&mut self, seconds: f32) {
-        for _ in 0..ticks(seconds) {
+        let ticks = self.app.world().resource::<CurrentTick>().count(seconds);
+        for _ in 0..ticks {
             self.app.update();
         }
     }

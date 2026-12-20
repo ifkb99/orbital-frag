@@ -14,7 +14,6 @@ use crate::{
     controls::PlayerInput,
     map::Built,
     player::{self, EYE_OFFSET, Player},
-    rules,
     simulation::CurrentTick,
     tuning::Tuning,
 };
@@ -191,16 +190,16 @@ impl Gun {
     }
 
     /// Starts or finishes switching weapons. Switching back takes just as long.
-    fn take_in_hand(&mut self, weapon: Weapon, now: u32, tuning: &Tuning) {
+    fn take_in_hand(&mut self, weapon: Weapon, now: CurrentTick, tuning: &Tuning) {
         if self.held.is_some_and(|held| held != weapon) {
             self.reload = None;
             self.switch = Some(Switch {
-                began_at: now,
-                done_at: now + rules::ticks(tuning.weapon_switch),
+                began_at: now.0,
+                done_at: now.after(tuning.weapon_switch),
             });
         }
         self.held = Some(weapon);
-        self.switch = self.switch.filter(|it| now < it.done_at);
+        self.switch = self.switch.filter(|it| now.0 < it.done_at);
     }
 
     /// Finishes or starts reloading.
@@ -353,8 +352,8 @@ pub struct Announced {
 }
 
 impl Announced {
-    /// Longer than anything flies and any replay goes back.
-    const REMEMBER_TICKS: u32 = 1000;
+    /// Longer than anything flies and any replay goes back, at every rate.
+    const REMEMBER_TICKS: u32 = 2000;
 
     /// Whether this is news. It isn't anymore the next time.
     pub fn is_new_shot(&mut self, shot: &Shot, now: u32) -> bool {
@@ -469,7 +468,7 @@ pub fn fire(
     for (shooter, input, position, rotation, mut velocity, mut gun, mut in_flight) in &mut players {
         let weapon = input.weapon;
         let mut handled = *gun;
-        handled.take_in_hand(weapon, tick.0, &tuning);
+        handled.take_in_hand(weapon, *tick, &tuning);
         if handled.switch.is_none() {
             handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
         }

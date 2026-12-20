@@ -27,7 +27,7 @@ use orbifrag_core::{
     player::{self, LocalPlayer, Player, SpawnPoint},
     rules::{Phase, Score},
     shapes::Kind,
-    simulation::{CurrentTick, Simulation, TICK_RATE},
+    simulation::{CurrentTick, STEPS, Simulation},
     tuning::Tuning,
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
@@ -201,6 +201,10 @@ struct Match {
 
 impl Match {
     fn new(dedicated: bool, guests: usize, trouble: Trouble) -> Self {
+        Self::at(64, dedicated, guests, trouble)
+    }
+
+    fn at(tick_rate: u32, dedicated: bool, guests: usize, trouble: Trouble) -> Self {
         let port = free_port();
         let address = (Ipv4Addr::LOCALHOST, port).into();
         let host = if dedicated {
@@ -209,6 +213,8 @@ impl Match {
             player(Mode::Host { port }, trouble)
         };
         let mut machines = vec![host];
+        let mut tuning = machines[0].world_mut().resource_mut::<Tuning>();
+        tuning.tick_rate = tick_rate as f32;
         machines[0].update();
         machines.extend((0..guests).map(|_| player(join(address), trouble)));
         let mut game = Self { machines };
@@ -300,7 +306,7 @@ impl Match {
     /// about themselves, then about the others. Half a second of ticks is left out, as
     /// corrections could still be on their way.
     fn mistakes(&mut self, since: u32) -> (Vec<f32>, Vec<f32>) {
-        let settled = self.tick(0) - TICK_RATE as u32 / 2;
+        let settled = self.tick(0) - self.ticks(0) / 2;
         let (mut own, mut others) = (Vec::new(), Vec::new());
         for machine in 1..self.machines.len() {
             let me = self.own_name(machine);
@@ -323,11 +329,16 @@ impl Match {
 
     /// Ticks for which the host didn't have the input of someone who joined, and made do
     /// with their last one.
-    fn late_inputs(&self, since: u32) -> Vec<(String, u32)> {
+    fn late_inputs(&mut self, since: u32) -> Vec<(String, u32)> {
+        let names: Vec<_> = (0..self.machines.len())
+            .map(|i| (i > 0).then(|| self.own_name(i)))
+            .collect();
         let inputs = |i: usize| &self.machines[i].world().resource::<Inputs>().0;
         let mut late = Vec::new();
-        for machine in 1..self.machines.len() {
-            let name = format!("Player {}", machine + 1);
+        for (machine, name) in names.into_iter().enumerate() {
+            let Some(name) = name else {
+                continue;
+            };
             for tick in since..self.tick(0) {
                 let (Some(host), Some(own)) = (inputs(0).get(&tick), inputs(machine).get(&tick))
                 else {
@@ -345,6 +356,12 @@ impl Match {
         self.machines[machine].world().resource::<CurrentTick>().0
     }
 
+    /// In a second.
+    fn ticks(&self, machine: usize) -> u32 {
+        let tick = self.machines[machine].world().resource::<CurrentTick>();
+        tick.count(1.0)
+    }
+
     /// Of whoever plays at that machine.
     fn own_name(&mut self, machine: usize) -> String {
         let world = self.machines[machine].world_mut();
@@ -360,7 +377,8 @@ impl Match {
             let input = inputs.get(&tick)?.get(who)?;
             Some((input.fire, input.reload, input.weapon))
         };
-        (tick.saturating_sub(16)..tick).any(|before| did(before) != did(tick))
+        let recent = self.ticks(0) / 4;
+        (tick.saturating_sub(recent)..tick).any(|before| did(before) != did(tick))
     }
 
     fn replays(&self, machine: usize) -> (u32, u32) {
@@ -450,6 +468,30 @@ fn everyone_sees_the_same_match_on_a_bad_connection() {
     move_about(false, BAD_WIFI);
 }
 
+#[test]
+fn everyone_sees_the_same_match_at_96_ticks() {
+    move_about_in(Match::at(96, false, 2, BAD_WIFI), false, BAD_WIFI);
+}
+
+#[test]
+fn everyone_sees_the_same_match_at_128_ticks() {
+    move_about_in(Match::at(128, false, 2, BAD_WIFI), false, BAD_WIFI);
+}
+
+/// Like between continents. When replays couldn't go back far enough, others were metres
+/// away from where they should be.
+#[test]
+fn everyone_sees_the_same_match_from_far_away() {
+    let trouble = Trouble {
+        ping_ms: 300,
+        loss: 0.01,
+    };
+    for tick_rate in [64, 128] {
+        let game = Match::at(tick_rate, true, 2, trouble);
+        move_about_in(game, true, trouble);
+    }
+}
+
 /// Puts everyone on the real map, with all of its cover.
 fn use_the_real_map(game: &mut Match) {
     let host = game.machines[0].world_mut();
@@ -513,6 +555,36 @@ fn the_hosts_map_counts_until_you_leave() {
         game.count::<With<Built>>(1) == 0 && game.count::<With<Player>>(1) == 7
     });
     assert_eq!(*game.machines[1].world().resource::<Map>(), test_map());
+}
+
+/// That's when clocks are still settling. If one jumps, the host has other inputs for a few
+/// ticks. These differ on every tick, as otherwise it wouldn't show.
+#[test]
+fn inputs_are_on_time_right_after_joining_at_any_rate() {
+    let trouble = Trouble {
+        ping_ms: 300,
+        loss: 0.0,
+    };
+    for tick_rate in [64, 96, 128] {
+        let mut game = Match::at(tick_rate, true, 1, trouble);
+        let since = game.tick(0);
+        for _ in 0..300 {
+            game.control(1, |controls| {
+                controls.look *= Quat::from_rotation_y(0.05);
+            });
+            game.step();
+        }
+        // Until the last of them had time to arrive.
+        let until = game.tick(0);
+        game.run(0.4);
+        let late = game.late_inputs(since);
+        let late = late.iter().filter(|(_, tick)| *tick < until).count();
+        println!(
+            "{late} of {} inputs late at {tick_rate} ticks",
+            until - since
+        );
+        assert!(late < (until - since) as usize / 30);
+    }
 }
 
 #[test]
@@ -806,8 +878,8 @@ fn being_wrong_about_someone_who_stays_put_is_corrected() {
 /// As many as the game is made for, all holding the trigger, on a server of their own.
 #[test]
 fn four_people_shooting_do_not_flood_the_network() {
-    let measure = |(weapon, pellet_speed): (Option<Weapon>, f32)| {
-        let mut game = Match::new(true, 4, BAD_WIFI);
+    let measure = |tick_rate, (weapon, pellet_speed): (Option<Weapon>, f32)| {
+        let mut game = Match::at(tick_rate, true, 4, BAD_WIFI);
         let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
         tuning.shotgun_speed = pellet_speed;
         // The worst case: nobody ever has to stop.
@@ -858,7 +930,7 @@ fn four_people_shooting_do_not_flood_the_network() {
             (bytes, packets)
         });
         println!(
-            "{weapon:?}, {in_flight} in flight, pellets at {pellet_speed} m/s: the server gets {:.1} kB/s in {:.0} \
+            "{tick_rate} ticks, {weapon:?}, {in_flight} in flight, pellets at {pellet_speed} m/s: the server gets {:.1} kB/s in {:.0} \
              packets, a player {:.1} kB/s in {:.0}. Replays and replayed ticks: {:?}",
             rates[0].0,
             rates[0].1,
@@ -866,13 +938,22 @@ fn four_people_shooting_do_not_flood_the_network() {
             rates[1].1,
             game.replays(1)
         );
+        // One for each step, and a few that the connection itself needs. Many bullets don't
+        // fit into one.
+        let packets = rates[1].1;
+        assert!(
+            weapon.is_some() || packets < STEPS as f32 * 1.2,
+            "{packets} packets a second"
+        );
         rates[1].0
     };
-    let calm = measure((None, 0.0));
+    let calm = measure(64, (None, 0.0));
     // Nobody moves, so hardly anything changes. It was 45 when all of it was sent anyway.
     assert!(calm < 30.0, "{calm} kB/s while nothing happens");
+    let faster = measure(128, (None, 0.0));
+    assert!(faster < 40.0, "{faster} kB/s while nothing happens");
     for case in [(Weapon::MachineGun, 0.0), (Weapon::Shotgun, 120.0)] {
-        let extra = measure((Some(case.0), case.1)) - calm;
+        let extra = measure(64, (Some(case.0), case.1)) - calm;
         println!("{extra:.1} kB/s more than when nobody shoots");
         // On a busy computer, this varies by 20.
         assert!(extra < 120.0, "{extra} kB/s more with {case:?}");
@@ -979,7 +1060,10 @@ fn the_hosts_settings_count_for_everyone() {
     let mut game = Match::new(false, 1, Trouble::default());
     let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
     tuning.jump_speed = 12.5;
+    // This one only counts for the next match.
+    tuning.tick_rate = 128.0;
     game.run(0.5);
+    assert_eq!((game.ticks(0), game.ticks(1)), (64, 64));
     assert_eq!(
         game.machines[1].world().resource::<Tuning>().jump_speed,
         12.5
@@ -1122,18 +1206,24 @@ fn joining_nobody_says_so() {
 #[test]
 #[ignore = "takes 45 seconds"]
 fn a_long_fight_stays_fair_and_fast() {
-    fight_for_long(0.0);
+    fight_for_long(64, 0.0);
 }
 
 #[test]
 #[ignore = "takes 45 seconds"]
 fn a_long_fight_with_flying_pellets_does_too() {
-    fight_for_long(120.0);
+    fight_for_long(64, 120.0);
 }
 
-fn fight_for_long(pellet_speed: f32) {
+#[test]
+#[ignore = "takes 45 seconds"]
+fn a_long_fight_at_128_ticks_does_too() {
+    fight_for_long(128, 120.0);
+}
+
+fn fight_for_long(tick_rate: u32, pellet_speed: f32) {
     const ROUNDS: usize = 150;
-    let mut game = Match::new(false, 2, BAD_WIFI);
+    let mut game = Match::at(tick_rate, false, 2, BAD_WIFI);
     let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
     tuning.shotgun_speed = pellet_speed;
     // They switch weapons every second and a half. If that took up most of the time and
@@ -1269,9 +1359,9 @@ fn fight_for_long(pellet_speed: f32) {
 /// How far apart two machines were about anyone, over the last second and a half.
 fn apart(game: &Match, a: usize, b: usize) -> f32 {
     let trace = |i: usize| &game.machines[i].world().resource::<Trace>().0;
-    let newest = game.tick(a).min(game.tick(b)) - TICK_RATE as u32 / 2;
+    let newest = game.tick(a).min(game.tick(b)) - game.ticks(a) / 2;
     let mut worst: f32 = 0.0;
-    for tick in newest - TICK_RATE as u32..newest {
+    for tick in newest - game.ticks(a)..newest {
         let (there, here) = (&trace(a)[&tick], &trace(b)[&tick]);
         assert_eq!(there.len(), here.len(), "on tick {tick}");
         for (name, place) in there {
@@ -1298,6 +1388,7 @@ fn one_game_can_play_many_matches() {
     let own = endless();
     let theirs = Tuning {
         run_speed: 12.0,
+        tick_rate: 128.0,
         ..endless()
     };
     game.machines[0].insert_resource(theirs.clone());
@@ -1330,6 +1421,7 @@ fn one_game_can_play_many_matches() {
         });
         game.run(1.0);
         assert_eq!(tuning(&game), theirs);
+        assert_eq!((game.ticks(0), game.ticks(1)), (128, 128));
         assert_eq!(game.count::<With<LocalPlayer>>(1), 1);
         run_about(&mut game);
         let off = apart(&game, 0, 1);
@@ -1339,6 +1431,7 @@ fn one_game_can_play_many_matches() {
         go(&mut game, Mode::Menu);
         assert_eq!(game.count::<With<Player>>(1), 0, "after leaving");
         assert_eq!(tuning(&game), own);
+        assert_eq!(game.ticks(1), 64);
         game.run(0.5);
         assert_eq!(game.count::<With<Player>>(0), 1, "still on the server");
     }
@@ -1355,6 +1448,7 @@ fn one_game_can_play_many_matches() {
     run_about(&mut game);
     let off = apart(&game, 1, 2);
     assert!(off < 0.05, "{off} m apart when hosting");
+    assert_eq!((game.ticks(1), game.ticks(2)), (64, 64));
     assert_eq!(game.count::<With<Player>>(0), 0, "on the empty server");
 
     // The host leaves. The same port can be used again right away.

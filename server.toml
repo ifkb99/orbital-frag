@@ -195,3 +195,11 @@ respawn_delay = 1.5
 
 # Drift further than this from the middle of the arena, in m, and you die.
 arena_radius = 300.0
+
+# ---- Network ----
+
+# How often a second the game works out what happens: 64, 96 or 128. It's decided
+# when the server starts or you open a match, for everyone who joins. More means
+# that others see what you do a little sooner, and hits are more exact, but every
+# computer has more to do.
+tick_rate = 64.0

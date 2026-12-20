@@ -13,7 +13,7 @@ use crate::{
     map::Map,
     pak::Pak,
     player::{self, Appeared, Player, SpawnPoint},
-    simulation::{CurrentTick, TICK_RATE},
+    simulation::CurrentTick,
     tuning::Tuning,
     weapons::{Gun, InFlight},
 };
@@ -21,9 +21,9 @@ use crate::{
 /// Fewer than this, and there's nobody to play against.
 pub const FEWEST_PLAYERS: usize = 2;
 
-/// How many ticks ahead the host settles where someone will appear, so that everyone knows
-/// in time even on a slow connection. Half a second.
-const NOTICE: u32 = TICK_RATE as u32 / 2;
+/// How many seconds ahead the host settles where someone will appear, so that everyone
+/// knows in time even on a slow connection.
+const NOTICE: f32 = 0.5;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
@@ -88,10 +88,6 @@ pub fn lives_for_latecomer(scores: impl Iterator<Item = Score>) -> u32 {
         .unwrap_or_default()
 }
 
-pub fn ticks(seconds: f32) -> u32 {
-    (f64::from(seconds) * TICK_RATE).round() as u32
-}
-
 /// Moves on to the next phase when it's time. Only on the host.
 pub fn advance(
     phase: Single<(&mut Phase, Has<Practice>)>,
@@ -109,11 +105,11 @@ pub fn advance(
         Phase::Endless => Phase::Waiting,
         Phase::Waiting | Phase::Countdown { .. } if !enough => Phase::Waiting,
         Phase::Waiting => Phase::Countdown {
-            ends_at: now + ticks(tuning.countdown).max(1),
+            ends_at: tick.after(tuning.countdown).max(now + 1),
         },
         Phase::Countdown { ends_at } if now >= ends_at => Phase::Playing {
             began_at: now,
-            ends_at: match ticks(tuning.match_minutes * 60.0) {
+            ends_at: match tick.count(tuning.match_minutes * 60.0) {
                 0 => NO_END,
                 length => now.saturating_add(length),
             },
@@ -127,7 +123,7 @@ pub fn advance(
                     < FEWEST_PLAYERS =>
         {
             Phase::Results {
-                ends_at: now + ticks(tuning.results_delay).max(1),
+                ends_at: tick.after(tuning.results_delay).max(now + 1),
             }
         }
         Phase::Results { ends_at } if now >= ends_at => Phase::Waiting,
@@ -230,10 +226,10 @@ pub fn choose_places(
 ) {
     if let Some(Phase::Countdown { ends_at }) = phase.as_deref() {
         let left = ends_at.saturating_sub(tick.0);
-        if left <= NOTICE {
+        if left <= tick.count(NOTICE) {
             // Everyone somewhere else, and not in the same place as last time. Once is
             // enough, but someone may have joined.
-            let turn = (*ends_at / NOTICE) as usize;
+            let turn = (*ends_at / tick.count(NOTICE)) as usize;
             for (_, number, _, mut spawn, _) in &mut players {
                 spawn.set_if_neq(SpawnPoint(map.start(number.0 + turn)));
             }
@@ -244,7 +240,7 @@ pub fn choose_places(
         .filter_map(|(player, _, _, _, dead)| Some((player, dead?.until_tick?)))
         .collect();
     for (player, until_tick) in waiting {
-        let in_time = until_tick >= tick.0 + NOTICE;
+        let in_time = until_tick >= tick.after(NOTICE);
         if !in_time && !newly_dead.contains(player) {
             continue;
         }

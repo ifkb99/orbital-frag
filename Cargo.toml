@@ -13,6 +13,8 @@ orbifrag-core = { path = "core" }
 # Each package picks its own parts of the engine, so that the server gets no graphics.
 bevy = { version = "0.20.1", default-features = false }
 avian3d = { version = "0.8.0", default-features = false }
+# The part of lightyear that sends what changed. The same version that lightyear uses.
+bevy_replicon = { version = "0.45.11", default-features = false }
 lightyear = { version = "0.31.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 

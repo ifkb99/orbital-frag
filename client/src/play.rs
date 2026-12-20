@@ -1,7 +1,7 @@
 //! Playing at this machine: alone, as the host, or in someone else's match. One can follow
 //! the other without starting the game again.
 
-use std::{net::SocketAddr, time::Duration};
+use std::net::SocketAddr;
 
 use bevy::prelude::*;
 use lightyear::prelude::{
@@ -15,9 +15,9 @@ use orbifrag_core::{
     controls::{Controls, PlayerInput},
     host::{self, Host, MOST_PLAYERS},
     map::Map,
-    net::{ConnectionStatus, SharedTuning, Trouble},
+    net::{self, ConnectionStatus, SharedTuning, Trouble},
     player::{LocalPlayer, Player},
-    simulation::TICK_RATE,
+    simulation::TickRate,
     tuning::Tuning,
     weapons::Announced,
 };
@@ -86,7 +86,7 @@ impl Plugin for Play {
         app.add_plugins((
             host::plugin,
             ClientPlugins {
-                tick_duration: Duration::from_secs_f64(1.0 / TICK_RATE),
+                tick_duration: TickRate::default().tick_length(),
             },
             join::plugin,
             orbifrag_core::game,
@@ -103,10 +103,10 @@ impl Plugin for Play {
             FixedPreUpdate,
             send_controls.in_set(InputSystems::WriteClientInputs),
         )
-        // Not every frame: without a new tick, there's nothing new to say.
+        // Not every frame, as most of them would have nothing new to say.
         .configure_sets(
             PostUpdate,
-            InputSystems::PrepareInputMessage.run_if(has_ticked),
+            InputSystems::PrepareInputMessage.run_if(net::step_began),
         )
         // Before messages go out in PostUpdate. A host's goodbye gets lost if it has to
         // wait for the next frame.
@@ -179,6 +179,7 @@ fn leave(world: &mut World) {
         }
     }
     join::forget(world);
+    net::use_tick_rate(world, TickRate::default());
     world.remove_resource::<Referee>();
     world.insert_resource(Hits::default());
     world.insert_resource(Announced::default());
@@ -222,12 +223,6 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
         world.run_system_cached(dummies::spawn)?;
     }
     Ok(())
-}
-
-/// Whether there was a tick since the last frame.
-fn has_ticked(timeline: Res<LocalTimeline>, mut last: Local<Option<u32>>) -> bool {
-    let tick = timeline.tick().0;
-    last.replace(tick) != Some(tick)
 }
 
 fn send_controls(

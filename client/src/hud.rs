@@ -17,7 +17,7 @@ use orbifrag_core::{
     pak::Pak,
     player::{Grounded, LocalPlayer, Player, RADIUS},
     rules::{self, Phase, Score},
-    simulation::{CurrentTick, TICK_RATE},
+    simulation::CurrentTick,
     tuning::Tuning,
     weapons::{Gun, Weapon},
 };
@@ -293,8 +293,7 @@ fn update_connection(
 
 /// Whole seconds, where 0 only shows once the time is up.
 fn seconds_until(tick: u32, now: CurrentTick) -> u32 {
-    let left = f64::from(tick.saturating_sub(now.0));
-    (left / TICK_RATE).ceil() as u32
+    now.seconds_until(tick).ceil() as u32
 }
 
 fn update_clock(
@@ -484,7 +483,7 @@ fn update_charges(
     for (charge, mut node, mut color) in &mut boxes {
         let exists = (charge.0 as f32) < tuning.pak_charges.round();
         let filled = pak.as_ref().filter(|_| exists).map_or(0.0, |pak| {
-            (pak.charges(tick.0, &tuning) - charge.0 as f32).clamp(0.0, 1.0)
+            (pak.charges(*tick, &tuning) - charge.0 as f32).clamp(0.0, 1.0)
         });
         let (width, shade) = match filled {
             0.0 => (0.0, Color::NONE),

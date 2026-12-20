@@ -10,7 +10,6 @@ use crate::{
     combat::Dead,
     controls::PlayerInput,
     player::{EYE_OFFSET, Player, RADIUS},
-    rules,
     simulation::CurrentTick,
     tuning::Tuning,
 };
@@ -52,9 +51,9 @@ impl Grapple {
         self.hook.is_none() && now >= self.ready_at_tick
     }
 
-    fn let_go(&mut self, now: u32, tuning: &Tuning) {
+    fn let_go(&mut self, now: CurrentTick, tuning: &Tuning) {
         if self.hook.take().is_some() {
-            self.ready_at_tick = now + rules::ticks(tuning.grapple_delay);
+            self.ready_at_tick = now.after(tuning.grapple_delay);
         }
     }
 }
@@ -140,11 +139,11 @@ pub fn hold_players(
         let eye = position.0 + rotation.0 * Vec3::Y * EYE_OFFSET;
         let mut next = *grapple;
         if !input.grapple || tuning.grapple_range <= 0.0 {
-            next.let_go(now, &tuning);
+            next.let_go(*tick, &tuning);
             next.used = false;
         } else if let Some(hook) = next.hook {
             if position.distance(hook.at) < ARRIVED || anchors.in_the_way(position.0, hook.at) {
-                next.let_go(now, &tuning);
+                next.let_go(*tick, &tuning);
             }
         } else if !next.used
             && next.is_ready(now)
