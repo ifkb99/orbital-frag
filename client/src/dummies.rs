@@ -1,5 +1,6 @@
 //! Targets to practise on. To the rest of the game they are ordinary players.
 
+use crate::astronaut::Paint;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use orbifrag_core::{bots::Bot, controls::PlayerInput, map::Map, player, simulation::Simulation};
@@ -37,6 +38,8 @@ pub fn spawn(mut commands: Commands, map: Res<Map>) {
         commands.spawn((
             Dummy,
             Name::new(format!("Dummy {}", i + 1)),
+            // To tell them apart, and to see that every team colour works.
+            Paint::TEAMS[i % Paint::TEAMS.len()],
             player::body(map.standing(place)),
         ));
     }

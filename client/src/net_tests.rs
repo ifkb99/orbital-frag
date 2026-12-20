@@ -23,9 +23,10 @@ use lightyear::{
 use orbifrag_core::{
     bots::{AHEAD, Bot, planner::Planner},
     browsers::Browsers,
-    combat::{Dead, FULL_HEALTH, Health, Hurt},
+    combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
     controls::{Controls, PlayerInput},
     grapple::Grapple,
+    health_packs::HealthPacks,
     host::{self, DedicatedServer, MOST_PLAYERS, own_address},
     map::{Built, FOR_TESTS, Map, Place},
     net::{ConnectionStatus, Trouble, shots_differ},
@@ -942,6 +943,46 @@ fn everyone_sees_the_same_match_on_a_server_without_a_window() {
     move_about(true, Trouble::default());
 }
 
+/// Where someone who joined stands, a health pack appears. Everyone sees it taken.
+#[test]
+fn everyone_sees_who_takes_a_health_pack() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    for machine in &mut game.machines {
+        machine.init_resource::<LocalSettings>();
+        machine.world_mut().spawn(Camera3d::default());
+        sound::listening(machine);
+    }
+    let guest = "Player 2";
+    let victim = game.find(0, guest);
+    let world = game.machines[0].world_mut();
+    world.resource_mut::<Hits>().0.push(Hit {
+        victim,
+        attacker: None,
+        weapon: None,
+        damage: 70.0,
+        push: Vec3::ZERO,
+    });
+    game.run(0.5);
+    let here = game.whereabouts(0, guest);
+    let world = game.machines[0].world_mut();
+    let place = world.resource::<Map>().describe(here);
+    world.resource_mut::<Map>().health = vec![place];
+    game.run(1.0);
+    for machine in 0..2 {
+        assert_eq!(game.get::<Health>(machine, guest), Some(Health(80.0)));
+        let world = game.machines[machine].world_mut();
+        let tick = *world.resource::<CurrentTick>();
+        let packs = world.query::<&HealthPacks>().single(world).unwrap();
+        assert!(!packs.is_there(0, tick), "on machine {machine}");
+        let heard = world
+            .resource::<Played>()
+            .0
+            .iter()
+            .filter(|it| it.0 == Sound::Heal);
+        assert_eq!(heard.count(), 1, "on machine {machine}");
+    }
+}
+
 /// Player 2, who joined, kills the host with rockets.
 fn shoot_the_host(trouble: Trouble) {
     let mut game = Match::new(false, 1, trouble);
@@ -1180,7 +1221,9 @@ fn everyone_agrees_on_when_a_gun_is_reloaded() {
         let fired = &game.shown(i).fired;
         fired.iter().filter(|(_, tick, _)| *tick >= since).count()
     });
-    assert!(shots[1] > 30, "only {} shots", shots[1]);
+    // More than a magazine holds.
+    let magazine = Tuning::default().machine_gun_magazine as usize;
+    assert!(shots[1] > magazine, "only {} shots", shots[1]);
     // The host is told everything, so it never guesses for long.
     assert!(shots[0].abs_diff(shots[1]) <= 2, "{shots:?} shots");
 }

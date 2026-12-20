@@ -442,7 +442,7 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 - Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 120 m/s and end after 160 m. So at 30 m, you aim 5 m ahead of someone who drifts by at 20 m/s.
 - `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 120 now, like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
-- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 30 bullets. Reloading takes 2 seconds for the machine gun and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
+- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 20 bullets (30 until the first playtest with bots). Reloading takes 2 seconds for the machine gun and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
 - Switching weapons takes a second (`weapon_switch`) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
 - While you reload, boxes above the crosshair show how far along it is: one for each rocket, or a single one for the whole magazine of the other weapons. The gun jerks and clicks with every rocket that goes in, a bit higher each time.
 - Others hear it when you start to reload close to them, and more quietly every rocket after the first.
@@ -507,6 +507,7 @@ Direct hits with rockets do 113 a second from any distance, or 90 with reloading
 **A reason to move**
 
 - Health packs at a few places, which come back after a while. In a duel, whoever knows when they return decides where the next fight is. Without them, the best plan is to sit behind a wall. They're also the answer to try first for open decision 6.
+  - **Built.** Six of them, in `map.toml`: one on each small asteroid and two on the big one, under arches and roofs where there are any. Each gives 50 health and is back after 30 s (`health_pack` and `health_pack_delay`). Nobody picks one up at full health, and they're all back when a match starts. A plate stays where one was, and everyone hears one being taken. Bots go for them when hurt, but only know that one is gone once they've been close enough to see.
 - Ammo, in the same way. From then on, each weapon has a limited amount in total, not only in its magazine.
 
 **Finding the balance**
@@ -576,6 +577,7 @@ All of this was measured on one fast computer, with players who have no window. 
 1. **Done.** One bot over the network. It decides 0.2 s ahead and the host sends its keys to everyone, so most people never have to correct where they see it.
 2. **Done.** Getting around. Eight times a second it tries out a few dozen moves with the rules as they are right now, and follows the best one. None of the moves are written down, so bots still know how to move after the settings or the map change.
 3. **Done.** A fight: it sees and hears what a player could, its aim starts off target and settles, and it picks weapons by distance. One level only. "Add a bot" is in the menu when you practise alone or host, and the debug menu says what each bot is doing and why.
+   - **After the playtest:** players are astronauts now, with the gun they hold and boots that glow while they're on. The glow grows with distance, so you can tell from the next asteroid. The trim and the glow are one paint per player, ready for team colours (the practice dummies wear them). Shots and blasts hit a box around the astronaut that turns with where they look, not the ball they roll on, so a shot just beside the shoulders misses now; the shotgun spread went from 6° to 5° so that it still wins up close. Health packs came too (Phase 10), and bots fetch them.
 4. Three levels, and a habit for each bot.
 5. Bots on the server.
 6. Bots against bots in fast-forward, as a report.

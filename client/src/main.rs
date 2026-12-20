@@ -4,10 +4,12 @@
     windows_subsystem = "windows"
 )]
 
+mod astronaut;
 #[cfg(not(target_family = "wasm"))]
 mod command_line;
 mod dummies;
 mod effects;
+mod health_packs;
 mod hud;
 mod input;
 mod join;
@@ -93,6 +95,8 @@ fn presentation(app: &mut App) {
         view::plugin,
         scenery::plugin,
         structures::plugin,
+        astronaut::plugin,
+        health_packs::plugin,
         effects::plugin,
         sound::plugin,
         hud::plugin,

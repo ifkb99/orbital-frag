@@ -17,6 +17,7 @@ use crate::{
     bots::{self, Bot},
     combat::{Hurt, Referee},
     controls::PlayerInput,
+    health_packs::HealthPacks,
     map::Map,
     net::{
         Known, News, NewsChannel, PROTOCOL, SharedMap, SharedTuning, Trouble,
@@ -132,6 +133,7 @@ pub fn open(world: &mut World, host: Host) -> Entity {
         SharedTuning(tuning),
         SharedMap(map),
         Phase::Waiting,
+        HealthPacks::default(),
         Replicate::to_clients(NetworkTarget::All),
     ));
     if host.port.is_none() {

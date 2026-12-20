@@ -31,6 +31,7 @@ use crate::{
     combat::{Dead, Health, Hurt},
     controls::PlayerInput,
     grapple::{Grapple, grapples_differ},
+    health_packs::HealthPacks,
     map::Map,
     pak::Pak,
     player::{Player, SpawnPoint},
@@ -44,7 +45,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_000e;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_000f;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -162,6 +163,7 @@ fn protocol(app: &mut App) {
     app.component::<TickRate>().replicate();
     app.component::<SharedMap>().replicate();
     app.component::<Health>().replicate();
+    app.component::<HealthPacks>().replicate();
     app.component::<Phase>().replicate();
     app.component::<Score>().replicate();
 

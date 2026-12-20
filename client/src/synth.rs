@@ -35,6 +35,8 @@ pub enum Sound {
     /// There isn't much health left.
     Alarm,
     Death,
+    /// Someone picks up a health pack.
+    Heal,
     BootsOn,
     BootsOff,
     /// The boots pull you through the air. Repeats.
@@ -56,7 +58,7 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Rocket,
         Self::Shotgun,
         Self::MachineGun,
@@ -73,6 +75,7 @@ impl Sound {
         Self::Hurt,
         Self::Alarm,
         Self::Death,
+        Self::Heal,
         Self::BootsOn,
         Self::BootsOff,
         Self::Hum,
@@ -262,6 +265,17 @@ impl Sound {
                     (jet * 1.6 + body) * swell * fade((t - 0.14).max(0.0), 16.0),
                     32.0,
                 )
+            }),
+            // Two warm notes up, with a little air. Nothing else in the game rises like this.
+            Self::Heal => render(0.45, |t| {
+                let (pitch, since) = match t {
+                    ..0.1 => (523.0, t),
+                    _ => (784.0, t - 0.1),
+                };
+                let swell = 1.0 - fade(since, 90.0);
+                let note = tone.sine(pitch) + second.sine(pitch * 2.0) * 0.25;
+                note * swell * fade(since, 9.0)
+                    + dull.pass(noise.next(), 3000.0) * 0.35 * fade(t, 12.0)
             }),
             // A valve closes.
             Self::Charge => render(0.14, |t| {

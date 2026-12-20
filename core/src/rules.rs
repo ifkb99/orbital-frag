@@ -43,7 +43,7 @@ pub const NO_END: u32 = u32::MAX;
 
 impl Phase {
     /// Whether every player starts afresh on this tick.
-    fn starts_on(self, tick: u32) -> bool {
+    pub fn starts_on(self, tick: u32) -> bool {
         match self {
             // The host's word that the countdown is over may still be on its way.
             Phase::Countdown { ends_at } => tick == ends_at,

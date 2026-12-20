@@ -1,4 +1,4 @@
-//! Shows what happened in the simulation: bodies, guns, shots, flashes and blasts.
+//! Shows what happened in the simulation: your gun, shots, flashes and blasts.
 //! Nothing here affects the game.
 
 use bevy::{
@@ -22,11 +22,8 @@ pub fn plugin(app: &mut App) {
         PostUpdate,
         (
             (
-                dress_players,
                 show_projectiles,
                 give_camera_guns,
-                turn_visors,
-                hide_bodies,
                 show_held_gun,
                 show_ropes,
             ),
@@ -43,6 +40,7 @@ pub fn plugin(app: &mut App) {
         )
             .chain()
             .after(crate::view::follow_player)
+            .after(crate::astronaut::hide_bodies)
             .before(TransformSystems::Propagate),
     );
 }
@@ -53,8 +51,6 @@ struct Looks {
     ball: Handle<Mesh>,
     streak: Handle<Mesh>,
     rocket: Handle<Mesh>,
-    suit: Handle<StandardMaterial>,
-    visor: Handle<StandardMaterial>,
     gun: Handle<StandardMaterial>,
     glow: Handle<StandardMaterial>,
     smoke: Handle<StandardMaterial>,
@@ -93,66 +89,12 @@ impl FromWorld for Looks {
             ball,
             streak,
             rocket,
-            // Unlike any asteroid.
-            suit: lit(0.25, 0.9, 0.05, 0.6),
-            visor: lit(0.02, 0.03, 0.05, 0.15),
             gun: lit(0.12, 0.13, 0.15, 0.5),
             glow,
             smoke,
             spark,
             rope,
         }
-    }
-}
-
-// ---- Bodies ----
-
-#[derive(Component)]
-struct Visor;
-
-/// Drawn as the ball they really are, so that what you see is what you can hit.
-fn dress_players(mut commands: Commands, new: Query<Entity, Added<Player>>, looks: Res<Looks>) {
-    for player in &new {
-        commands.entity(player).insert((
-            Visibility::default(),
-            children![
-                (
-                    Mesh3d(looks.ball.clone()),
-                    MeshMaterial3d(looks.suit.clone()),
-                    Transform::from_scale(Vec3::splat(RADIUS)),
-                ),
-                (
-                    Visor,
-                    Mesh3d(looks.ball.clone()),
-                    MeshMaterial3d(looks.visor.clone()),
-                ),
-            ],
-        ));
-    }
-}
-
-fn turn_visors(
-    players: Query<(&PlayerInput, &Transform), With<Player>>,
-    mut visors: Query<(&mut Transform, &ChildOf), (With<Visor>, Without<Player>)>,
-) {
-    for (mut visor, parent) in &mut visors {
-        if let Ok((input, body)) = players.get(parent.parent()) {
-            let look = body.rotation.inverse() * input.look;
-            *visor = Transform::from_translation(look * Vec3::new(0.0, 0.2, -0.55))
-                .with_rotation(look)
-                .with_scale(Vec3::new(0.55, 0.35, 0.45));
-        }
-    }
-}
-
-/// You can't see the dead, or yourself from the inside.
-fn hide_bodies(mut players: Query<(&mut Visibility, Has<Dead>, Has<LocalPlayer>), With<Player>>) {
-    for (mut visibility, dead, is_local) in &mut players {
-        visibility.set_if_neq(if dead || is_local {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
     }
 }
 

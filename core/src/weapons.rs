@@ -4,6 +4,7 @@ use std::f32::consts::PI;
 
 use avian3d::prelude::*;
 use bevy::{
+    ecs::system::SystemParam,
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
@@ -13,7 +14,7 @@ use crate::{
     combat::{Dead, Health, Hit, Hits},
     controls::PlayerInput,
     map::Built,
-    player::{self, EYE_OFFSET, Player},
+    player::{EYE_OFFSET, HITBOX, Hitbox, Player},
     simulation::CurrentTick,
     tuning::Tuning,
 };
@@ -424,6 +425,60 @@ const INSTANT_RANGE: f32 = 200.0;
 /// Of anything in flight, in seconds.
 const LIFETIME: f32 = 8.0;
 
+/// Everyone who can be hit right now, and where.
+#[derive(SystemParam)]
+pub struct Targets<'w, 's> {
+    players: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Position,
+            &'static Rotation,
+            &'static PlayerInput,
+        ),
+        (With<Health>, Without<Dead>),
+    >,
+    bodies: Query<'w, 's, (), With<Player>>,
+    space: SpatialQuery<'w, 's>,
+}
+
+impl Targets<'_, '_> {
+    fn hitboxes(&self) -> Vec<(Entity, Hitbox)> {
+        (self.players.iter())
+            .map(|(player, position, rotation, input)| {
+                (player, Hitbox::new(position.0, rotation.0, input.look))
+            })
+            .collect()
+    }
+
+    /// The first thing a line meets: anything solid, or someone other than `shooter`. Bodies
+    /// are only for bumping into each other, and hitboxes take their place.
+    fn first_hit(
+        &self,
+        hitboxes: &[(Entity, Hitbox)],
+        from: Vec3,
+        direction: Dir3,
+        range: f32,
+        shooter: Entity,
+    ) -> Option<(f32, Option<Entity>)> {
+        let filter = SpatialQueryFilter::default();
+        let solid = |entity| !self.bodies.contains(entity);
+        let world = (self.space)
+            .cast_ray_predicate(from, direction, range, true, &filter, &solid)
+            .map(|hit| (hit.distance, None));
+        let players = (hitboxes.iter())
+            .filter(|(player, _)| *player != shooter)
+            .filter_map(|(player, hitbox)| {
+                Some((hitbox.hit(from, *direction, range)?, Some(*player)))
+            });
+        world
+            .into_iter()
+            .chain(players)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+}
+
 /// What someone gets from all projectiles that hit them in the same tick: damage and push.
 type Victims = HashMap<Entity, (f32, Vec3)>;
 
@@ -461,8 +516,7 @@ pub fn fire(
         ),
         (With<Player>, Without<Dead>),
     >,
-    targets: Query<(), With<Health>>,
-    space: SpatialQuery,
+    targets: Targets,
     mut hits: ResMut<Hits>,
     mut shots: MessageWriter<Shot>,
     mut announced: ResMut<Announced>,
@@ -491,19 +545,17 @@ pub fn fire(
             let volley = Volley::new(weapon, eye, input.look, stats.speed, tick.0);
             in_flight.0.push(volley);
         } else {
-            let filter = SpatialQueryFilter::from_excluded_entities([shooter]);
+            let hitboxes = targets.hitboxes();
             let mut victims = Victims::default();
             for i in 0..weapon.projectiles() {
                 let Ok(direction) = Dir3::new(weapon.direction(input.look, i, &tuning)) else {
                     continue;
                 };
-                let hit = space.cast_ray(eye, direction, INSTANT_RANGE, true, &filter);
-                let distance = hit.map_or(INSTANT_RANGE, |hit| hit.distance);
+                let hit = targets.first_hit(&hitboxes, eye, direction, INSTANT_RANGE, shooter);
+                let distance = hit.map_or(INSTANT_RANGE, |hit| hit.0);
                 ends.push(eye + direction * distance);
-                if let Some(hit) = hit
-                    && targets.contains(hit.entity)
-                {
-                    strike(&mut victims, hit.entity, *direction, &stats);
+                if let Some((_, Some(victim))) = hit {
+                    strike(&mut victims, victim, *direction, &stats);
                 }
             }
             add_hits(&mut hits, victims, shooter, weapon);
@@ -538,9 +590,8 @@ fn pellet_direction(look: Quat, pellet: usize, spread_degrees: f32) -> Vec3 {
 
 pub fn fly(
     mut shooters: Query<(Entity, &mut InFlight)>,
-    players: Query<(Entity, &Position), (With<Health>, Without<Dead>)>,
+    targets: Targets,
     structures: Query<(), With<Built>>,
-    space: SpatialQuery,
     mut hits: ResMut<Hits>,
     mut explosions: MessageWriter<Exploded>,
     mut strikes: MessageWriter<Struck>,
@@ -550,8 +601,8 @@ pub fn fly(
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
+    let hitboxes = targets.hitboxes();
     for (owner, mut in_flight) in &mut shooters {
-        let filter = SpatialQueryFilter::from_excluded_entities([owner]);
         let mut left = Vec::new();
         for volley in &in_flight.0 {
             let weapon = volley.weapon;
@@ -568,18 +619,19 @@ pub fn fly(
                     continue;
                 };
                 // Check the whole path, so that nothing fast can skip through anything.
-                let Some(hit) = space.cast_ray(from, direction, distance, true, &filter) else {
+                let hit = targets.first_hit(&hitboxes, from, direction, distance, owner);
+                let Some((how_far, victim)) = hit else {
                     if spent {
                         flying &= !(1 << which);
                     }
                     continue;
                 };
                 flying &= !(1 << which);
-                let at = from + direction * hit.distance;
+                let at = from + direction * how_far;
 
                 if weapon != Weapon::RocketLauncher {
-                    if players.contains(hit.entity) {
-                        strike(&mut victims, hit.entity, *direction, &stats);
+                    if let Some(victim) = victim {
+                        strike(&mut victims, victim, *direction, &stats);
                     }
                     if announced.is_new_strike(owner, volley.fired_at, which, tick.0) {
                         strikes.write(Struck { at });
@@ -595,16 +647,16 @@ pub fn fly(
                 if announced.is_new_explosion(&explosion, tick.0) {
                     explosions.write(explosion);
                 }
-                for (victim, position) in &players {
-                    let away = position.0 - at;
-                    // Measured to the body's surface, so a direct hit is always full strength.
-                    let gap = (away.length() - player::RADIUS).max(0.0);
+                for &(victim, hitbox) in &hitboxes {
+                    let away = hitbox.middle - at;
+                    // Measured to the hitbox, so a direct hit is always full strength.
+                    let gap = hitbox.closest(at).distance(at);
                     let strength = 1.0 - gap / tuning.rocket_blast_radius.max(0.01);
                     if strength <= 0.0 {
                         continue;
                     }
                     let sheltered = |entity| structures.contains(entity);
-                    if !reaches(&space, &sheltered, at - direction * 0.05, position.0) {
+                    if !reaches(&targets.space, &sheltered, at - direction * 0.05, &hitbox) {
                         continue;
                     }
                     let own = if victim == owner {
@@ -639,15 +691,16 @@ fn reaches(
     space: &SpatialQuery,
     shelters: &dyn Fn(Entity) -> bool,
     from: Vec3,
-    body: Vec3,
+    hitbox: &Hitbox,
 ) -> bool {
+    let body = hitbox.middle;
     let Ok(towards) = Dir3::new(body - from) else {
         return true;
     };
     let (a, b) = towards.any_orthonormal_pair();
     let filter = SpatialQueryFilter::default();
     [Vec3::ZERO, a, -a, b, -b].into_iter().any(|side| {
-        let part = body + side * player::RADIUS * 0.8;
+        let part = hitbox.closest(body + side * HITBOX.y * 0.8);
         Dir3::new_and_length(part - from).is_ok_and(|(direction, distance)| {
             (space.cast_ray_predicate(from, direction, distance, true, &filter, shelters)).is_none()
         })

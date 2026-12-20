@@ -24,6 +24,8 @@ pub struct Map {
     #[serde(default)]
     pub floating: Vec<Floating>,
     #[serde(default)]
+    pub health: Vec<Place>,
+    #[serde(default)]
     pub dummies: Vec<Place>,
     /// Runs around this point and the one opposite it.
     pub runner: Option<Place>,
@@ -153,13 +155,15 @@ impl Map {
             (MOST_PLAYERS..=MOST).contains(&count),
             format!("there must be at least {MOST_PLAYERS} places to start, not {count}"),
         );
-        let count = self.structures.len() + self.floating.len() + self.dummies.len();
+        let count =
+            self.structures.len() + self.floating.len() + self.health.len() + self.dummies.len();
         check(
             count <= MOST,
             format!("{count} things are too many, the most is {MOST}"),
         );
 
         let places = (self.starts.iter())
+            .chain(&self.health)
             .chain(&self.dummies)
             .chain(&self.runner)
             .map(|it| (&it.on, it.at, it.height, "a place"))

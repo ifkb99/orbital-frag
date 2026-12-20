@@ -5,13 +5,14 @@ use bevy::prelude::*;
 use super::{
     AHEAD, Bot, Random,
     foresight::Terrain,
-    planner::{EAGER, Fight, Planner},
+    planner::{EAGER, Fight, Planner, THERE},
     senses::{Known, Senses},
 };
 use crate::{
-    combat::{Dead, Health},
+    combat::{Dead, FULL_HEALTH, Health},
+    health_packs::{self, HealthPacks},
     map::Map,
-    player::{EYE_OFFSET, RADIUS},
+    player::{EYE_OFFSET, HITBOX, RADIUS},
     simulation::{CurrentTick, STEPS},
     tuning::Tuning,
     weapons::{Gun, Weapon},
@@ -57,6 +58,8 @@ pub struct Fighter {
     lost: (Vec3, u32),
     /// Something to look at when there's nobody to fight, and the steps until it's bored.
     glance: (Option<Vec3>, u32),
+    /// For each health pack, the tick until which it doesn't count on it.
+    gone: Vec<u32>,
     random: Random,
 }
 
@@ -73,6 +76,7 @@ impl Fighter {
             reload: false,
             lost: (Vec3::ZERO, 0),
             glance: (None, 0),
+            gone: vec![],
             random: Random(seed ^ 0xf1_94e5),
         }
     }
@@ -86,8 +90,14 @@ const SEARCHES: f32 = 8.0;
 const CHASES: f32 = 2.0;
 /// How long it keeps a weapon at least, in seconds, unless that's empty.
 const CONTENT: f32 = 3.0;
+/// How close it goes to a health pack, in m. Surely close enough to pick it up.
+const TOUCHES: f32 = health_packs::REACH - 0.4;
+/// How far it goes for a health pack while someone is shooting at it, in m.
+const RUNS_FOR_HEALTH: f32 = 45.0;
 /// Below this health it keeps its distance.
 const HURT: f32 = 35.0;
+/// Below this health it would rather heal than go after someone it can't see.
+const WOUNDED: f32 = 60.0;
 
 pub fn forget_when_dead(
     mut dead: Query<(&mut Bot, &mut Planner, &mut Fighter, &mut Senses), With<Dead>>,
@@ -119,6 +129,7 @@ pub fn choose(
         (With<Bot>, Without<Dead>),
     >,
     names: Query<&Name>,
+    packs: Option<Single<&HealthPacks>>,
     terrain: Res<Terrain>,
     map: Res<Map>,
     tuning: Res<Tuning>,
@@ -131,6 +142,20 @@ pub fn choose(
     for (mut planner, mut fighter, mut senses, skill, gun, health) in &mut bots {
         let fighter = &mut *fighter;
         let here = planner.foreseen;
+        planner.there = THERE;
+        let pack = packs.as_ref().filter(|_| tuning.health_pack > 0.0);
+        let pack = pack.and_then(|packs| {
+            let wanted = planner.goal;
+            nearest_pack(
+                &mut fighter.gone,
+                packs,
+                wanted,
+                here,
+                &map,
+                &terrain,
+                *tick,
+            )
+        });
         let target = (senses.others.iter())
             .filter_map(|it| Some((it, it.known?)))
             .filter(|(_, known)| age(known) < REMEMBERS)
@@ -160,6 +185,10 @@ pub fn choose(
             };
             if fighter.lost.1 > 0 {
                 fighter.why += ", someone must be close";
+            }
+            if let Some(pack) = pack.filter(|_| health.0 < FULL_HEALTH * 0.9) {
+                (planner.goal, planner.there) = (Some(pack), TOUCHES);
+                fighter.why = "getting a health pack".into();
             }
             continue;
         };
@@ -207,6 +236,10 @@ pub fn choose(
                 fighter.lost = (their_place, (SEARCHES * STEPS as f32) as u32);
                 planner.goal = None;
             }
+            if let Some(pack) = pack.filter(|_| health.0 < WOUNDED) {
+                (planner.goal, planner.there) = (Some(pack), TOUCHES);
+                fighter.why = format!("getting a health pack, away from {name}");
+            }
             continue;
         }
 
@@ -244,6 +277,13 @@ pub fn choose(
             },
         });
 
+        // Still shooting at them on the way.
+        let pack = pack.filter(|it| hurt && it.distance(here) < RUNS_FOR_HEALTH);
+        if let Some(pack) = pack {
+            (planner.goal, planner.there) = (Some(pack), TOUCHES);
+            planner.fight = None;
+        }
+
         let speed = weapon.speed(&tuning);
         let flight = flight_time(their_place - here, known.velocity, speed);
         let mut aim = known.later(&terrain, since + flight);
@@ -268,15 +308,49 @@ pub fn choose(
         fighter.shoots_at = Some(distance);
         fighter.why = format!(
             "{} {name} at {distance:.0} m with the {}{}",
-            if hurt {
-                "keeping away from"
-            } else {
-                "fighting"
+            match (pack, hurt) {
+                (Some(_), _) => "getting a health pack while fighting",
+                (None, true) => "keeping away from",
+                (None, false) => "fighting",
             },
             weapon.name().to_lowercase(),
             if empty { ", which is empty" } else { "" },
         );
     }
+}
+
+/// The closest one that it thinks is there. It knows the map like everyone who has played on
+/// it, but has to come close to find out that someone else was faster.
+fn nearest_pack(
+    gone: &mut Vec<u32>,
+    packs: &HealthPacks,
+    wanted: Option<Vec3>,
+    here: Vec3,
+    map: &Map,
+    terrain: &Terrain,
+    tick: CurrentTick,
+) -> Option<Vec3> {
+    /// In m.
+    const NOTICES: f32 = 25.0;
+    /// Seconds until it has another look.
+    const FORGETS: f32 = 12.0;
+
+    gone.resize(map.health.len(), 0);
+    (map.health.iter().enumerate())
+        .map(|(which, place)| (which, map.standing(place)))
+        .filter(|(which, place)| {
+            let missing = !packs.is_there(*which, tick);
+            if missing && place.distance(here) < NOTICES && terrain.sees(here, *place) {
+                gone[*which] = tick.after(FORGETS);
+            }
+            tick.0 >= gone[*which]
+        })
+        .map(|(_, place)| place)
+        .min_by_key(|place| {
+            // So that it doesn't turn around halfway.
+            let stay = if wanted == Some(*place) { -10.0 } else { 0.0 };
+            ordered(place.distance(here) + stay)
+        })
 }
 
 fn ordered(number: f32) -> i64 {
@@ -380,7 +454,7 @@ pub fn shoot(
         let forward = bot.keys.look * Vec3::NEG_Z;
         let off = forward.angle_between(aim - eye);
         // People shoot when it looks right to them, not when it is.
-        let wide = (RADIUS * 1.3 / distance.max(1.0)).atan().max(0.02);
+        let wide = (HITBOX.x * 1.5 / distance.max(1.0)).atan().max(0.02);
         let (spread, reach) = match fighter.weapon {
             Weapon::Shotgun => (0.05, 30.0),
             Weapon::MachineGun => (0.0, 150.0),

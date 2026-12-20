@@ -45,6 +45,8 @@ const SAME_PLACE: f32 = 4.0;
 #[derive(Component, Debug)]
 pub struct Planner {
     pub goal: Option<Vec3>,
+    /// How close to it is close enough, in m.
+    pub there: f32,
     /// What it keeps its eyes on, whichever way it moves. Or else it looks where it's going.
     pub watched: Option<Vec3>,
     /// Then it isn't about getting anywhere.
@@ -65,6 +67,7 @@ impl Planner {
     pub fn new(seed: u64) -> Self {
         Self {
             goal: None,
+            there: THERE,
             watched: None,
             fight: None,
             foreseen: Vec3::ZERO,
@@ -78,7 +81,7 @@ impl Planner {
 
     /// Whether it needs a new goal.
     pub fn arrived(&self) -> bool {
-        (self.goal).is_none_or(|it| it.distance(self.foreseen) < THERE)
+        (self.goal).is_none_or(|it| it.distance(self.foreseen) < self.there)
     }
 
     pub fn forget(&mut self) {
@@ -241,13 +244,15 @@ fn correction(velocity: Vec3, towards: Vec3, push: f32) -> Vec3 {
 /// What's left between a place and the goal, guessed from distances only.
 struct Route {
     goal: Vec3,
+    /// How close to it is close enough.
+    there: f32,
     goal_asteroid: usize,
     /// From each asteroid to the goal's, in seconds, and the next one on the way.
     from: Vec<(f32, usize)>,
 }
 
 impl Route {
-    fn new(terrain: &Terrain, tuning: &Tuning, goal: Vec3) -> Self {
+    fn new(terrain: &Terrain, tuning: &Tuning, goal: Vec3, there: f32) -> Self {
         // Never better than what it can really do. Or else staying where it is and dreaming of
         // a fast jump always looks better than jumping.
         let push = if tuning.pak_charges >= 1.0 {
@@ -278,6 +283,7 @@ impl Route {
         }
         Self {
             goal,
+            there,
             goal_asteroid,
             from,
         }
@@ -412,7 +418,8 @@ pub fn think(
                 terrain: &nearby,
                 tuning: &tuning,
             };
-            let route = Route::new(&nearby, &tuning, planner.goal.unwrap_or(body.position));
+            let goal = planner.goal.unwrap_or(body.position);
+            let route = Route::new(&nearby, &tuning, goal, planner.there);
             let old = planner.plan.map(|plan| plan.after(seconds));
             let (body, now) = body.in_steps(now);
             let thought = Thought {
@@ -518,7 +525,7 @@ impl Thought<'_> {
                 used += 1.0;
             }
             now.0 += 1;
-            if self.fight.is_none() && body.position.distance(self.route.goal) < THERE {
+            if self.fight.is_none() && body.position.distance(self.route.goal) < self.route.there {
                 return seconds + 1.0 / rate + used * CHARGE;
             }
         }
@@ -561,7 +568,7 @@ impl Thought<'_> {
         if !(self.foresight.terrain).is_clear(body.position, direction, way) {
             return None;
         }
-        let arrives = meets(body.position, direction, self.route.goal, THERE);
+        let arrives = meets(body.position, direction, self.route.goal, self.route.there);
         let arrives = arrives.filter(|it| *it < way).map(|it| it / speed);
         body.place(body.position + direction * way);
         Some(arrives)
