@@ -125,6 +125,7 @@ pub fn read_keys(
         input.pak = false;
         input.grapple = false;
         input.fire = false;
+        input.reload = false;
         *may_fire = false;
         return;
     }
@@ -139,6 +140,10 @@ pub fn read_keys(
     if keys.just_pressed(KeyCode::Digit2) {
         input.weapon = Weapon::Shotgun;
     }
+    if keys.just_pressed(KeyCode::Digit3) {
+        input.weapon = Weapon::MachineGun;
+    }
+    input.reload = keys.pressed(KeyCode::KeyR) || keys.just_pressed(KeyCode::KeyR);
     input.movement = Vec2::new(
         axis(&keys, KeyCode::KeyA, KeyCode::KeyD),
         axis(&keys, KeyCode::KeyS, KeyCode::KeyW),

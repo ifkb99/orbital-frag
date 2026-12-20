@@ -11,6 +11,8 @@ workspace = true
 [features]
 # Faster incremental links while iterating. `cargo play` has it on.
 dev = ["bevy/dynamic_linking"]
+# Records everything that happens, for finding out what takes time. `cargo profile` has it on.
+profile = ["bevy/trace_chrome"]
 
 [dependencies]
 orbifrag-core.workspace = true

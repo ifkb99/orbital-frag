@@ -406,7 +406,7 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 **Verdict:** it stays, without reeling. Still to judge while playing: whether stopping dead is too strong, and whether 25 m is enough.
 
-## Phase 9: Weapons
+## Phase 9: Weapons (done)
 
 **The question:** does each weapon have its own moment?
 
@@ -420,6 +420,35 @@ Every phase changes what machines tell each other, so each deploy means a new do
 - The shotgun gets a setting for how fast its pellets fly. 0 is instant, as now. So you can compare both in one evening instead of deciding up front.
 - The machine gun fires projectiles that you have to lead. It's weaker up close than the shotgun.
 - The network has to stay calm with four people holding the trigger, so that's measured.
+
+**How it works now**
+
+- Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 120 m/s and end after 160 m. So at 30 m, you aim 5 m ahead of someone who drifts by at 20 m/s.
+- `shotgun_speed` in `server.toml`, or in the debug menu while you play, makes pellets fly. 0 is instant. 120 is a good one to compare it with. The rest of the shotgun stays the same.
+- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 30 bullets. Reloading takes 2 seconds, or 1 for the shotgun. R starts it, and an empty weapon does it by itself. Switching weapons cancels it, so when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
+- Others hear it when you start to reload close to them.
+- So every gun is still an engine, but one with pauses. How much ammo you have in total is unlimited until there's something to pick up (Phase 10).
+
+With perfect aim at someone who stays where they are, in damage per second:
+
+| Distance | Shotgun | Machine gun | Shotgun, with reloading | Machine gun, with reloading |
+|---|---|---|---|---|
+| 2 m | 107 | 71 | 101 | 51 |
+| 5 m | 107 | 71 | 101 | 51 |
+| 10 m | 53 | 71 | 50 | 51 |
+| 15 m | 27 | 71 | 25 | 51 |
+| 30 m | 9 | 70 | 8 | 51 |
+
+Direct hits with rockets do 113 a second from any distance, or 83 with reloading, but they're the easiest to dodge.
+
+| Holding the trigger, boots off | Speed after 2.7 seconds |
+|---|---|
+| Rocket launcher | 12 m/s |
+| Machine gun | 16 m/s, without jerks |
+| Shotgun | 27 m/s, in three kicks |
+
+- With four people holding the trigger on a bad connection and shooting into open space, machine guns add 50 to 60 kB per second to what each one receives, which is about 45 without any shooting. The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
+- When someone lets go of the trigger or switches weapons, the others may see one or two bullets more than were really fired. They never hurt anyone.
 
 **What to try:** win a match with each weapon alone. Then see in the log which ones people really use.
 
@@ -448,6 +477,7 @@ Every phase changes what machines tell each other, so each deploy means a new do
 **A reason to move**
 
 - Health packs at a few places, which come back after a while. In a duel, whoever knows when they return decides where the next fight is. Without them, the best plan is to sit behind a wall. They're also the answer to try first for open decision 6.
+- Ammo, in the same way. From then on, each weapon has a limited amount in total, not only in its magazine.
 
 **Finding the balance**
 
@@ -488,7 +518,7 @@ Each has a default, so none of them blocks Phase 0.
 | # | Decision | Default | Needed by |
 |---|---|---|---|
 | 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | Tabled |
-| 2 | Is ammo limited? | Unlimited, limited by fire rate, so recoil is always available as a way to move | Phase 2 |
+| 2 | Is ammo limited? | Decided: magazines with reloading now, a limited total once there's ammo to pick up | Phase 10 |
 | 3 | Does your own rocket hurt you? | Yes, at reduced damage, like Quake | Phase 2 |
 | 4 | How many lives, and who wins at 10 minutes? | Decided: 20 lives. Last one standing wins; on time, most lives left, then most kills. Both are settings. | Phase 4 |
 | 5 | How many players? | Decided: design for 1v1 and up to 4. Servers still let 8 in. | Phase 7 |

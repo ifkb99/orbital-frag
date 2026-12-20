@@ -24,6 +24,8 @@ pub struct PlayerInput {
     pub boots: bool,
     /// Held down: shoots as often as the weapon allows.
     pub fire: bool,
+    /// Held down: starts reloading, unless the magazine is full.
+    pub reload: bool,
     pub weapon: Weapon,
 }
 
@@ -37,6 +39,7 @@ impl Default for PlayerInput {
             grapple: false,
             boots: true,
             fire: false,
+            reload: false,
             weapon: Weapon::default(),
         }
     }

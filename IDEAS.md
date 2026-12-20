@@ -30,8 +30,8 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | 8 | Weapon, health and armor pickups | 2 | Medium | |
 | 9 | Simple computer opponents, written by hand | 2 | Low | |
 | 10 | Training mode | 2 | Medium | Final movement |
-| 11 | General projectiles, and the shotgun as one | 3 | Low | |
-| 12 | Machine gun | 2, after 11 | Medium | 11 |
+| 11 | General projectiles, and the shotgun as one (built) | 3 | Low | |
+| 12 | Machine gun (built) | 2, after 11 | Medium | 11 |
 | 13 | Player models with a clear silhouette | 3 | Low | |
 | 14 | Teams, with colors | 3 | Low | 13 helps |
 | 15 | More match types | 3 | Medium | 14 for team ones |

@@ -39,7 +39,7 @@ pub fn plugin(app: &mut App) {
                 grapple::hold_players,
                 movement::move_players,
                 weapons::fire,
-                weapons::fly_rockets,
+                weapons::fly,
                 combat::forget_landed_hits.run_if(rules::decides),
                 combat::kill_lost_players.run_if(rules::decides),
                 combat::apply_hits,

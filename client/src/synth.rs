@@ -10,6 +10,11 @@ pub const RATE: u32 = 44_100;
 pub enum Sound {
     Rocket,
     Shotgun,
+    MachineGun,
+    /// The old magazine comes out.
+    Reload,
+    /// The new one is in.
+    Reloaded,
     Explosion,
     /// A rocket in flight. Repeats.
     Thrust,
@@ -36,9 +41,12 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::Rocket,
         Self::Shotgun,
+        Self::MachineGun,
+        Self::Reload,
+        Self::Reloaded,
         Self::Explosion,
         Self::Thrust,
         Self::Hit,
@@ -84,6 +92,32 @@ impl Sound {
                 let body = dull.pass(hiss, 250.0 + 3500.0 * fade(t, 16.0)) * fade(t, 10.0);
                 let thump = tone.sine(42.0 + 110.0 * fade(t, 30.0)) * fade(t, 13.0);
                 crunch(crack * 1.5 + body * 3.0 + thump * 1.4, 24.0)
+            }),
+            // Short and dry, because the next one comes right after it.
+            Self::MachineGun => render(0.14, |t| {
+                let hiss = noise.next();
+                let crack = hiss * fade(t, 110.0);
+                let body = dull.pass(hiss, 400.0 + 2600.0 * fade(t, 45.0)) * fade(t, 32.0);
+                let thump = tone.sine(75.0 + 160.0 * fade(t, 60.0)) * fade(t, 38.0);
+                crunch(crack * 1.1 + body * 2.4 + thump * 1.3, 24.0)
+            }),
+            // A click, and metal sliding away.
+            Self::Reload => render(0.22, |t| {
+                let click = tone.sine(1250.0) * 0.5 * fade(t, 70.0) + noise.next() * fade(t, 160.0);
+                let slide = dull.pass(noise.next(), 1500.0 + 5000.0 * t) * fade(t, 16.0);
+                click + slide * 0.9
+            }),
+            // Two clacks, the second one heavier.
+            Self::Reloaded => render(0.26, |t| {
+                const SECOND: f32 = 0.09;
+                let hiss = dull.pass(noise.next(), 3200.0);
+                let ring = tone.sine(820.0) * 0.4 + second.sine(310.0) * 0.6;
+                let first = (ring * 0.5 + hiss * 1.5) * fade(t, 65.0);
+                let since = t - SECOND;
+                if since < 0.0 {
+                    return first;
+                }
+                first + (ring + hiss * 2.2) * fade(since, 38.0)
             }),
             // Falls apart into rumble.
             Self::Explosion => render(1.5, |t| {
