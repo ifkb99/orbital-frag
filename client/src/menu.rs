@@ -1,0 +1,404 @@
+//! The menu: what you see before a match, and whenever the mouse is free during one.
+
+use bevy::{
+    prelude::*,
+    window::{CursorOptions, Monitor, PrimaryWindow},
+};
+use bevy_egui::{
+    EguiContexts, EguiPrimaryContextPass,
+    egui::{self, Align2, Button, Color32, RichText, Slider, Ui},
+};
+use lightyear::prelude::client::Connecting;
+#[cfg(not(target_family = "wasm"))]
+use orbifrag_core::net::DEFAULT_PORT;
+use orbifrag_core::{net::ConnectionStatus, rules::Phase};
+
+#[cfg(not(target_family = "wasm"))]
+use crate::command_line::find;
+#[cfg(target_family = "wasm")]
+use crate::web_page::find_server;
+use crate::{
+    input::{is_captured, set_captured},
+    panel,
+    play::{Mode, Switch},
+    settings::{
+        FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES, SHARPNESSES,
+        VOLUMES,
+    },
+};
+
+const WIDTH: f32 = 300.0;
+
+const KEYS: [(&str, &str); 8] = [
+    ("WASD", "move"),
+    ("Space", "jump (hold to keep hopping)"),
+    ("Right click, F", "mag boots on/off"),
+    ("Left click", "shoot"),
+    ("1, 2", "rocket launcher, shotgun"),
+    ("Q, E", "roll, with the boots off"),
+    ("Tab", "scores"),
+    ("Esc", "this menu"),
+];
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Screen>()
+        .add_systems(Update, notice_trouble)
+        .add_systems(EguiPrimaryContextPass, show.before(panel::show));
+    #[cfg(target_family = "wasm")]
+    app.add_systems(Update, join_found_server.run_if(resource_exists::<Search>));
+}
+
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    #[default]
+    Main,
+    Settings,
+}
+
+/// What a click on the menu asks for.
+enum Wish {
+    Play,
+    Switch(Mode),
+    /// Like [`Wish::Switch`], to the website's server.
+    #[cfg(target_family = "wasm")]
+    PlayOnline,
+    Open(Screen),
+    /// Back to where you choose what to play.
+    Leave,
+    #[cfg(not(target_family = "wasm"))]
+    Quit,
+}
+
+/// Where the server is now, once the page knows.
+#[cfg(target_family = "wasm")]
+#[derive(Resource)]
+struct Search(bevy::tasks::Task<Result<Mode, String>>);
+
+#[cfg(target_family = "wasm")]
+fn join_found_server(
+    mut search: ResMut<Search>,
+    mut commands: Commands,
+    mut switch: ResMut<Switch>,
+    mut status: ResMut<ConnectionStatus>,
+) {
+    let Some(found) = bevy::tasks::futures::check_ready(&mut search.0) else {
+        return;
+    };
+    commands.remove_resource::<Search>();
+    match found {
+        Ok(server) => switch.to(server),
+        Err(problem) => status.0 = problem,
+    }
+}
+
+/// Lets go of the mouse when the connection is gone, so that you can do something about it.
+fn notice_trouble(
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mode: Res<Mode>,
+    status: Res<ConnectionStatus>,
+    mut screen: ResMut<Screen>,
+) {
+    let trouble = !mode.decides() && status.is_changed() && !status.0.is_empty();
+    if trouble && is_captured(&cursor) {
+        set_captured(&mut cursor, false);
+        *screen = Screen::Main;
+    }
+}
+
+fn show(
+    mut contexts: EguiContexts,
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    mut settings: ResMut<LocalSettings>,
+    monitors: Query<&Monitor>,
+    playing: Option<Single<(), With<Phase>>>,
+    joining: Query<(), With<Connecting>>,
+    mode: Res<Mode>,
+    mut switch: ResMut<Switch>,
+    mut status: ResMut<ConnectionStatus>,
+    mut screen: ResMut<Screen>,
+    mut exit: MessageWriter<AppExit>,
+    #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
+    #[cfg(target_family = "wasm")] mut commands: Commands,
+) -> Result {
+    if is_captured(&cursor) {
+        screen.set_if_neq(Screen::Main);
+        return Ok(());
+    }
+    let in_menu = *mode == Mode::Menu;
+    let busy = !joining.is_empty();
+    #[cfg(target_family = "wasm")]
+    let busy = busy || search.is_some();
+    let mut wish = None;
+    // Next to the tuning panel, which is only there during a match.
+    let playing = playing.is_some();
+    let aside = if playing { -panel::WIDTH / 2.0 } else { 0.0 };
+    let context = contexts.ctx_mut()?;
+    let frame = egui::Frame::window(&context.global_style()).inner_margin(16.0);
+    egui::Window::new("Menu")
+        .title_bar(false)
+        .auto_sized()
+        .frame(frame)
+        .anchor(Align2::CENTER_CENTER, [aside, 0.0])
+        .show(context, |ui| {
+            panel::scroll_if_needed(ui, |ui| {
+                ui.set_width(WIDTH);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.vertical_centered(|ui| {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("ORBIFRAG").size(30.0).strong());
+                    if !status.0.is_empty() {
+                        ui.label(RichText::new(&status.0).color(Color32::from_rgb(224, 176, 128)));
+                    }
+                    ui.add_space(4.0);
+                });
+                // Only a real change should be saved.
+                let mut edited = settings.clone();
+                wish = match *screen {
+                    Screen::Settings => show_settings(ui, &mut edited, &monitors),
+                    Screen::Main if in_menu => show_start(ui, &mut edited, &mut status),
+                    Screen::Main => show_pause(ui, &mode, &status, busy),
+                };
+                settings.set_if_neq(edited);
+            });
+        });
+    // Something else was chosen in the meantime.
+    #[cfg(target_family = "wasm")]
+    if matches!(wish, Some(Wish::Switch(_) | Wish::Leave)) {
+        commands.remove_resource::<Search>();
+    }
+    match wish {
+        None => {}
+        Some(Wish::Play) => set_captured(&mut cursor, true),
+        Some(Wish::Open(next)) => *screen = next,
+        Some(Wish::Switch(next)) => switch.to(next),
+        #[cfg(target_family = "wasm")]
+        Some(Wish::PlayOnline) => {
+            if !busy {
+                status.0 = "Looking for the server...".into();
+                let search = bevy::tasks::IoTaskPool::get().spawn(find_server());
+                commands.insert_resource(Search(search));
+            }
+        }
+        Some(Wish::Leave) => switch.to(Mode::Menu),
+        #[cfg(not(target_family = "wasm"))]
+        Some(Wish::Quit) => {
+            exit.write(AppExit::Success);
+        }
+    }
+    #[cfg(target_family = "wasm")]
+    let _ = &mut exit;
+    Ok(())
+}
+
+fn button(ui: &mut Ui, text: &str) -> bool {
+    let label = RichText::new(text).size(17.0);
+    ui.add_sized([ui.available_width(), 34.0], Button::new(label))
+        .clicked()
+}
+
+/// The first time, the page around the game has these buttons instead.
+#[cfg(target_family = "wasm")]
+fn show_start(ui: &mut Ui, _: &mut LocalSettings, _: &mut ConnectionStatus) -> Option<Wish> {
+    let mut wish = None;
+    if button(ui, "Play online") {
+        wish = Some(Wish::PlayOnline);
+    }
+    if button(ui, "Practice alone") {
+        wish = Some(Wish::Switch(Mode::Solo));
+    }
+    if button(ui, "Settings") {
+        wish = Some(Wish::Open(Screen::Settings));
+    }
+    wish
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn show_start(
+    ui: &mut Ui,
+    settings: &mut LocalSettings,
+    status: &mut ConnectionStatus,
+) -> Option<Wish> {
+    let mut wish = None;
+    ui.label("Address of the server, or of whoever hosts:");
+    let typed =
+        ui.add(egui::TextEdit::singleline(&mut settings.address).desired_width(f32::INFINITY));
+    let entered = typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+    if button(ui, "Join") || entered {
+        match find(settings.address.trim(), DEFAULT_PORT) {
+            Ok(host) => {
+                let way = crate::join::Way::Udp;
+                wish = Some(Wish::Switch(Mode::Join { host, way }));
+            }
+            Err(problem) => status.0 = problem,
+        }
+    }
+    ui.add_space(6.0);
+    if button(ui, "Host a match") {
+        let port = DEFAULT_PORT;
+        match orbifrag_core::command_line::check_port(port) {
+            Ok(()) => wish = Some(Wish::Switch(Mode::Host { port })),
+            Err(problem) => status.0 = problem,
+        }
+    }
+    if button(ui, "Practice alone") {
+        wish = Some(Wish::Switch(Mode::Solo));
+    }
+    if button(ui, "Settings") {
+        wish = Some(Wish::Open(Screen::Settings));
+    }
+    if button(ui, "Quit") {
+        wish = Some(Wish::Quit);
+    }
+    wish
+}
+
+fn show_pause(ui: &mut Ui, mode: &Mode, status: &ConnectionStatus, busy: bool) -> Option<Wish> {
+    let mut wish = None;
+    // Still joining, or it went wrong.
+    let connected = mode.decides() || status.0.is_empty();
+    if connected && button(ui, "Play") {
+        wish = Some(Wish::Play);
+    }
+    if !connected && !busy && button(ui, "Try again") {
+        #[cfg(not(target_family = "wasm"))]
+        let again = Wish::Switch(mode.clone());
+        #[cfg(target_family = "wasm")]
+        let again = Wish::PlayOnline;
+        wish = Some(again);
+    }
+    if button(ui, "Settings") {
+        wish = Some(Wish::Open(Screen::Settings));
+    }
+    if button(ui, "Leave") {
+        wish = Some(Wish::Leave);
+    }
+    #[cfg(not(target_family = "wasm"))]
+    if button(ui, "Quit") {
+        wish = Some(Wish::Quit);
+    }
+    ui.add_space(4.0);
+    egui::Grid::new("keys").num_columns(2).show(ui, |ui| {
+        for (key, what) in KEYS {
+            ui.label(RichText::new(key).strong());
+            ui.label(what);
+            ui.end_row();
+        }
+    });
+    wish
+}
+
+fn show_settings(
+    ui: &mut Ui,
+    settings: &mut LocalSettings,
+    monitors: &Query<&Monitor>,
+) -> Option<Wish> {
+    let slider = |ui: &mut Ui, name: &str, value: &mut f32, range, unit: &str| {
+        ui.label(name);
+        ui.add(Slider::new(value, range).suffix(unit).max_decimals(1));
+        ui.end_row();
+    };
+    let in_browser = cfg!(target_family = "wasm");
+    egui::Grid::new("settings").num_columns(2).show(ui, |ui| {
+        let sensitivity = &mut settings.mouse_sensitivity;
+        ui.label("Mouse sensitivity");
+        ui.add(
+            Slider::new(sensitivity, SENSITIVITIES)
+                .logarithmic(true)
+                .max_decimals(1),
+        );
+        ui.end_row();
+        slider(
+            ui,
+            "Field of view",
+            &mut settings.field_of_view,
+            FIELDS_OF_VIEW,
+            "°",
+        );
+        slider(
+            ui,
+            "Roll speed",
+            &mut settings.roll_speed,
+            ROLL_SPEEDS,
+            "°/s",
+        );
+        let percent = |value: f64, _| format!("{:.0}%", value * 100.0);
+        ui.label("Volume");
+        ui.add(Slider::new(&mut settings.volume, VOLUMES).custom_formatter(percent));
+        ui.end_row();
+        if in_browser {
+            ui.label("Sharpness");
+            ui.add(Slider::new(&mut settings.sharpness, SHARPNESSES).custom_formatter(percent));
+            ui.end_row();
+            return;
+        }
+        ui.label("Fullscreen");
+        ui.checkbox(&mut settings.fullscreen, "");
+        ui.end_row();
+        ui.label("Resolution");
+        egui::ComboBox::from_id_salt("resolution")
+            .selected_text(name(settings.resolution))
+            .show_ui(ui, |ui| {
+                for choice in resolutions(monitors, settings.fullscreen) {
+                    ui.selectable_value(&mut settings.resolution, choice, name(choice));
+                }
+            });
+        ui.end_row();
+        ui.label("Frame rate cap");
+        let mut capped = settings.max_fps > 0.0;
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut capped, "").changed() {
+                let normal = LocalSettings::default().max_fps;
+                settings.max_fps = if capped { normal } else { 0.0 };
+            }
+            if capped {
+                let range = 30.0..=*FRAME_RATES.end();
+                ui.add(Slider::new(&mut settings.max_fps, range).max_decimals(0));
+            }
+        });
+        ui.end_row();
+    });
+    ui.add_space(4.0);
+    if button(ui, "Back to the defaults") {
+        *settings = LocalSettings {
+            address: settings.address.clone(),
+            ..default()
+        };
+    }
+    button(ui, "Done").then_some(Wish::Open(Screen::Main))
+}
+
+fn name(resolution: Option<(u32, u32)>) -> String {
+    resolution.map_or("Automatic".into(), |(width, height)| {
+        format!("{width} × {height}")
+    })
+}
+
+/// What the monitors can do. A window can also have any smaller size.
+fn resolutions(monitors: &Query<&Monitor>, fullscreen: bool) -> Vec<Option<(u32, u32)>> {
+    const USUAL: [(u32, u32); 6] = [
+        (1280, 720),
+        (1600, 900),
+        (1920, 1080),
+        (2560, 1440),
+        (3440, 1440),
+        (3840, 2160),
+    ];
+
+    let mut sizes: Vec<_> = (monitors.iter())
+        .flat_map(|monitor| &monitor.video_modes)
+        .map(|mode| (mode.physical_size.x, mode.physical_size.y))
+        .filter(|(width, height)| *width >= 800 && *height >= 600)
+        .collect();
+    if !fullscreen {
+        let fits = |(width, height): &(u32, u32)| {
+            let mut screens = monitors.iter().map(Monitor::physical_size).peekable();
+            screens.peek().is_none() || screens.any(|it| *width <= it.x && *height <= it.y)
+        };
+        sizes.extend(USUAL.into_iter().filter(fits));
+    }
+    sizes.sort_by(|a, b| b.cmp(a));
+    sizes.dedup();
+    std::iter::once(None)
+        .chain(sizes.into_iter().map(Some))
+        .collect()
+}

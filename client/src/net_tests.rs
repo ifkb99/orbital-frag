@@ -19,6 +19,7 @@ use orbifrag_core::{
     host::{DedicatedServer, MOST_PLAYERS, own_address},
     net::{ConnectionStatus, Trouble, rockets_differ},
     player::{self, LocalPlayer, Player, SpawnPoint},
+    rules::{Phase, Score},
     simulation::{CurrentTick, Simulation, TICK_RATE},
     tuning::Tuning,
     weapons::{Exploded, Rocket, Rockets, Shot, Weapon},
@@ -27,7 +28,7 @@ use orbifrag_core::{
 
 use crate::{
     join::Way,
-    play::{Mode, Play},
+    play::{Mode, Play, Switch},
 };
 
 /// Where everyone was on every tick. A replay replaces what it corrects.
@@ -116,6 +117,13 @@ fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
     })
 }
 
+fn endless() -> Tuning {
+    Tuning {
+        lives: 0.0,
+        ..default()
+    }
+}
+
 /// One that nobody uses, and neither the one after it.
 fn free_port() -> u16 {
     loop {
@@ -130,6 +138,8 @@ fn free_port() -> u16 {
 fn machine<M>(game: impl Plugins<M>) -> App {
     let mut app = App::new();
     app.add_plugins(game)
+        // Most of these are about what happens during a fight, so no match gets in between.
+        .insert_resource(endless())
         .init_resource::<Trace>()
         .init_resource::<Inputs>()
         .init_resource::<Shown>()
@@ -451,7 +461,10 @@ fn shoot_the_host(trouble: Trouble) {
         assert!(game.get::<Dead>(machine, host).is_none(), "on {machine}");
         assert_eq!(game.get::<Health>(machine, host), Some(Health(FULL_HEALTH)));
         let back = game.get::<Position>(machine, host).unwrap().0;
-        assert!(back.distance(floor) < 1.0, "at {back} on {machine}");
+        // Away from whoever did it, and on every machine in the same place.
+        let place = game.get::<SpawnPoint>(0, host).unwrap().0;
+        assert!(back.distance(place) < 1.0, "at {back} on {machine}");
+        assert!(back.distance(floor) > 10.0, "at {back} on {machine}");
     }
 }
 
@@ -665,6 +678,17 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     let (browser, _) = join_like_a_browser(&file);
     game.machines.push(browser);
     game.run_until("the next browser to join", everyone);
+
+    // It leaves and comes back, without loading the page again.
+    let mode = game.machines[2].world().resource::<Mode>().clone();
+    for (next, players) in [(Mode::Menu, 1), (mode, 2)] {
+        let mut switch = game.machines[2].world_mut().resource_mut::<Switch>();
+        switch.to(next);
+        game.run_until("the server to notice", |game| {
+            game.count::<With<Player>>(0) == players
+        });
+    }
+    game.run_until("the browser to be back", everyone);
     let status = &game.machines[1].world().resource::<ConnectionStatus>().0;
     assert_eq!(status, "", "the one who never left");
     std::fs::remove_dir_all(folder).unwrap();
@@ -795,4 +819,176 @@ fn a_long_fight_stays_fair_and_fast() {
     // Corrections should come from surprises, not from a check that's never satisfied.
     let replays = game.replays(1).0 as f32 / (ROUNDS as f32 * 0.3);
     assert!(replays < 20.0, "{replays} replays per second");
+}
+
+/// How far apart two machines were about anyone, over the last second and a half.
+fn apart(game: &Match, a: usize, b: usize) -> f32 {
+    let trace = |i: usize| &game.machines[i].world().resource::<Trace>().0;
+    let newest = game.tick(a).min(game.tick(b)) - TICK_RATE as u32 / 2;
+    let mut worst: f32 = 0.0;
+    for tick in newest - TICK_RATE as u32..newest {
+        let (there, here) = (&trace(a)[&tick], &trace(b)[&tick]);
+        assert_eq!(there.len(), here.len(), "on tick {tick}");
+        for (name, place) in there {
+            worst = worst.max(place.distance(here[name]));
+        }
+    }
+    worst
+}
+
+/// Everything a menu allows, one after the other, in the same running game.
+#[test]
+fn one_game_can_play_many_matches() {
+    let port = free_port();
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    let own_port = free_port();
+    let mut game = Match {
+        machines: vec![
+            server(port, None, Trouble::default()),
+            player(Mode::Menu, Trouble::default()),
+            player(join(address), Trouble::default()),
+        ],
+    };
+    // The server's settings differ, to see that they don't stay behind.
+    let own = endless();
+    let theirs = Tuning {
+        run_speed: 12.0,
+        ..endless()
+    };
+    game.machines[0].insert_resource(theirs.clone());
+    let go = |game: &mut Match, mode: Mode| {
+        let mut switch = game.machines[1].world_mut().resource_mut::<Switch>();
+        switch.to(mode);
+        // It should be gone before the new one starts.
+        game.run_until("the old match to end", |game| {
+            let world = game.machines[1].world();
+            !world.resource::<Switch>().is_waiting()
+        });
+    };
+    let tuning = |game: &Match| game.machines[1].world().resource::<Tuning>().clone();
+    let run_about = |game: &mut Match| {
+        game.control(1, |controls| controls.movement = Vec2::Y);
+        game.run(0.5);
+        game.control(1, |controls| controls.movement = Vec2::X);
+        game.run(1.6);
+    };
+
+    game.run(0.5);
+    assert_eq!(game.count::<With<Player>>(1), 0, "in the menu");
+    go(&mut game, Mode::Solo);
+    game.run_until("the dummies", |game| game.count::<With<Player>>(1) == 7);
+
+    for round in 0..3 {
+        go(&mut game, join(address));
+        game.run_until("both to be in", |game| {
+            (0..3).all(|i| game.count::<With<Player>>(i) == 2)
+        });
+        game.run(1.0);
+        assert_eq!(tuning(&game), theirs);
+        assert_eq!(game.count::<With<LocalPlayer>>(1), 1);
+        run_about(&mut game);
+        let off = apart(&game, 0, 1);
+        assert!(off < 0.05, "{off} m apart in round {round}");
+
+        // Leaving frees the place at once, instead of after a few seconds of silence.
+        go(&mut game, Mode::Menu);
+        assert_eq!(game.count::<With<Player>>(1), 0, "after leaving");
+        assert_eq!(tuning(&game), own);
+        game.run(0.5);
+        assert_eq!(game.count::<With<Player>>(0), 1, "still on the server");
+    }
+
+    // From a guest to a host, for the one who was at the server until now.
+    go(&mut game, Mode::Host { port: own_port });
+    let world = game.machines[2].world_mut();
+    let own_address = (Ipv4Addr::LOCALHOST, own_port).into();
+    world.resource_mut::<Switch>().to(join(own_address));
+    game.run_until("the guest", |game| {
+        (1..3).all(|i| game.count::<With<Player>>(i) == 2)
+    });
+    game.run(1.0);
+    run_about(&mut game);
+    let off = apart(&game, 1, 2);
+    assert!(off < 0.05, "{off} m apart when hosting");
+    assert_eq!(game.count::<With<Player>>(0), 0, "on the empty server");
+
+    // The host leaves. The same port can be used again right away.
+    go(&mut game, Mode::Menu);
+    game.run(0.5);
+    let status = game.machines[2].world().resource::<ConnectionStatus>();
+    assert!(status.0.starts_with("Lost the connection"), "{status:?}");
+    go(&mut game, Mode::Host { port: own_port });
+    let world = game.machines[2].world_mut();
+    world.resource_mut::<Switch>().to(join(own_address));
+    game.run_until("the guest again", |game| {
+        (1..3).all(|i| game.count::<With<Player>>(i) == 2)
+    });
+}
+
+/// Two guests on a bad connection play a match against the host, and a rematch.
+#[test]
+fn a_whole_match_goes_the_same_for_everyone() {
+    let mut game = Match::new(false, 2, BAD_WIFI);
+    let phase = |game: &mut Match, i: usize| {
+        let world = game.machines[i].world_mut();
+        *world.query::<&Phase>().single(world).unwrap()
+    };
+    game.machines[0].insert_resource(Tuning {
+        lives: 1.0,
+        countdown: 1.0,
+        results_delay: 1.5,
+        respawn_delay: 0.2,
+        ..default()
+    });
+    for machine in 0..3 {
+        game.control(machine, |controls| controls.movement = Vec2::Y);
+    }
+    let names = ["Player 1", "Player 2", "Player 3"];
+    for round in 0..2 {
+        game.run_until("the match to begin everywhere", |game| {
+            (0..3).all(|i| matches!(phase(game, i), Phase::Playing { .. }))
+        });
+        let Phase::Playing { began_at, .. } = phase(&mut game, 0) else {
+            unreachable!()
+        };
+        game.run(1.0);
+        // Everyone moved to their starting place on that very tick, on every machine.
+        for name in names {
+            let at = |i: usize, tick: u32| {
+                let trace = &game.machines[i].world().resource::<Trace>().0;
+                trace[&tick][name]
+            };
+            let place = at(0, began_at);
+            let nearest = (0..player::PLACES).map(|n| player::spawn_point(n).distance(place));
+            assert!(nearest.fold(f32::MAX, f32::min) < 0.3, "{name} at {place}");
+            for i in 1..3 {
+                let (before, then) = (at(i, began_at - 1), at(i, began_at));
+                assert!(before.distance(at(0, began_at - 1)) < 0.1, "{name} on {i}");
+                assert!(
+                    then.distance(place) < 0.05,
+                    "{name} on {i} in round {round}"
+                );
+            }
+            for i in 0..3 {
+                let score = game.get::<Score>(i, name).unwrap();
+                assert_eq!((score.lives, score.kills), (1, 0), "{name} on {i}");
+            }
+        }
+        // Two get lost in space, which leaves one.
+        for name in ["Player 1", "Player 3"] {
+            game.place(name, Vec3::Y * 5000.0, Vec3::ZERO);
+            game.run(0.3);
+        }
+        game.run_until("the results everywhere", |game| {
+            (0..3).all(|i| matches!(phase(game, i), Phase::Results { .. }))
+        });
+        game.run(0.3);
+        for i in 0..3 {
+            for (name, lives) in names.into_iter().zip([0, 1, 0]) {
+                assert_eq!(game.get::<Score>(i, name).unwrap().lives, lives, "on {i}");
+                let out = game.get::<Dead>(i, name).is_some();
+                assert_eq!(out, lives == 0, "{name} on {i}");
+            }
+        }
+    }
 }

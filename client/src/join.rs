@@ -24,12 +24,6 @@ use orbifrag_core::{
     weapons::{Announced, Exploded, Shot},
 };
 
-const AGAIN: &str = if cfg!(target_family = "wasm") {
-    "Reload the page"
-} else {
-    "Start the game again"
-};
-
 /// How messages travel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Way {
@@ -43,48 +37,57 @@ pub enum Way {
     },
 }
 
-/// Has to be added after lightyear's own plugins, and before [`orbifrag_core::game`].
+/// Present while taking part in someone else's match, or trying to.
 #[derive(Resource, Debug, Clone)]
-pub struct Join {
-    pub host: SocketAddr,
-    pub way: Way,
-    pub trouble: Trouble,
+struct Joined {
+    host: SocketAddr,
 }
 
-impl Plugin for Join {
-    fn build(&self, app: &mut App) {
-        app.insert_resource(self.clone())
-            .insert_resource(PredictionManager::default())
-            .insert_resource(
-                InputTimelineConfig::default()
-                    .with_input_delay(InputDelayConfig::no_input_delay())
-                    // How many ticks before they're needed our inputs should reach the
-                    // host. Clocks may be one tick off before lightyear corrects them,
-                    // so with the usual 1, some came too late even on a good network.
-                    .with_sync_config(SyncConfig {
-                        jitter_margin: 2.0,
-                        ..default()
-                    }),
-            )
-            // Before replaying a tick, lightyear 0.31 puts everyone where the host said
-            // they were after that tick, so that they move twice. It happens when an
-            // input arrives later than the host's result. Measured with a host who
-            // also plays: errors of 16 cm, down to 1 cm without this step. Replays
-            // start from what the host said anyway, which is enough.
-            .configure_sets(
-                FixedPreUpdate,
-                PredictionSystems::SnapToConfirmed.run_if(|| false),
-            )
-            .add_systems(Startup, join)
-            .add_systems(PreUpdate, add_physics.after(ReplicationSystems::Receive))
-            .add_systems(Update, (use_shared_tuning, hear_news))
-            .add_observer(notice_connection)
-            .add_observer(notice_disconnection);
-    }
+/// Being able to join. Nothing happens until [`start`]. Has to be added after lightyear's
+/// own plugins, and before [`orbifrag_core::game`].
+pub fn plugin(app: &mut App) {
+    let joined = resource_exists::<Joined>;
+    // Before replaying a tick, lightyear 0.31 puts everyone where the host said they were
+    // after that tick, so that they move twice. It happens when an input arrives later than
+    // the host's result. Measured with a host who also plays: errors of 16 cm, down to 1 cm
+    // without this step. Replays start from what the host said anyway, which is enough.
+    app.configure_sets(
+        FixedPreUpdate,
+        PredictionSystems::SnapToConfirmed.run_if(|| false),
+    )
+    .add_systems(
+        PreUpdate,
+        add_physics
+            .after(ReplicationSystems::Receive)
+            .run_if(joined),
+    )
+    .add_systems(Update, (use_shared_tuning, hear_news).run_if(joined))
+    .add_observer(notice_connection)
+    .add_observer(notice_disconnection);
 }
 
-fn join(mut commands: Commands, target: Res<Join>, mut status: ResMut<ConnectionStatus>) -> Result {
-    let host = target.host;
+/// Undoes what [`start`] changed.
+pub fn forget(world: &mut World) {
+    world.remove_resource::<Joined>();
+    world.remove_resource::<PredictionManager>();
+    world.insert_resource(InputTimelineConfig::default());
+}
+
+pub fn start(world: &mut World, host: SocketAddr, way: &Way) -> Result {
+    world.insert_resource(Joined { host });
+    world.insert_resource(PredictionManager::default());
+    world.insert_resource(
+        InputTimelineConfig::default()
+            .with_input_delay(InputDelayConfig::no_input_delay())
+            // How many ticks before they're needed our inputs should reach the host.
+            // Clocks may be one tick off before lightyear corrects them, so with the
+            // usual 1, some came too late even on a good network.
+            .with_sync_config(SyncConfig {
+                jitter_margin: 2.0,
+                ..default()
+            }),
+    );
+    let trouble = *world.resource::<Trouble>();
     let login = Authentication::Manual {
         server_addr: host,
         // Only has to differ from everyone else's. The standard library's randomness is the
@@ -98,19 +101,19 @@ fn join(mut commands: Commands, target: Res<Join>, mut status: ResMut<Connection
         token_expire_secs: -1,
         ..default()
     };
-    let client = commands
+    let client = world
         .spawn((
             Name::new("Connection"),
             Client,
             ReplicationReceiver,
-            Link::default().with_conditioner(target.trouble.conditioner()),
+            Link::default().with_conditioner(trouble.conditioner()),
             LocalAddr(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0)),
             PeerAddr(host),
             NetcodeClient::new(login, config)?,
         ))
         .id();
-    let mut connection = commands.entity(client);
-    match &target.way {
+    let mut connection = world.entity_mut(client);
+    match way {
         #[cfg(not(target_family = "wasm"))]
         Way::Udp => connection.insert(UdpIo::default()),
         #[cfg(any(target_family = "wasm", test))]
@@ -119,35 +122,44 @@ fn join(mut commands: Commands, target: Res<Join>, mut status: ResMut<Connection
             target: None,
         }),
     };
-    commands.trigger(Connect { entity: client });
-    status.0 = format!("Joining {host}...");
-    info!("{}", status.0);
+    world.trigger(Connect { entity: client });
+    let status = format!("Joining {host}...");
+    info!("{status}");
+    world.resource_mut::<ConnectionStatus>().0 = status;
     Ok(())
 }
 
-fn notice_connection(_: On<Add<Connected>>, mut status: ResMut<ConnectionStatus>) {
-    info!("Joined the match");
-    status.0.clear();
+fn notice_connection(
+    made: On<Add<Connected>>,
+    own: Query<(), With<NetcodeClient>>,
+    mut status: ResMut<ConnectionStatus>,
+) {
+    // A host gets to see everyone else's connections too.
+    if own.contains(made.entity) {
+        info!("Joined the match");
+        status.0.clear();
+    }
 }
 
 fn notice_disconnection(
     lost: On<Add<Disconnected>>,
-    connections: Query<&Disconnected>,
-    target: Res<Join>,
+    connections: Query<&Disconnected, With<NetcodeClient>>,
+    target: Option<Res<Joined>>,
     mut status: ResMut<ConnectionStatus>,
 ) {
-    let Ok(lost) = connections.get(lost.entity) else {
+    let (Ok(lost), Some(target)) = (connections.get(lost.entity), target) else {
         return;
     };
     let host = target.host;
     // Every connection starts out like this, before it's first made.
-    if matches!(lost.reason, DisconnectedReason::Unknown) {
+    let on_purpose = matches!(lost.reason, DisconnectedReason::UserRequested(_));
+    if on_purpose || matches!(lost.reason, DisconnectedReason::Unknown) {
         return;
     }
     status.0 = if status.0.is_empty() {
-        format!("Lost the connection to {host}.\n{AGAIN} to rejoin.")
+        format!("Lost the connection to {host}.")
     } else if lost.reason == DisconnectedReason::TransportError("ConnectionDenied".into()) {
-        format!("The match at {host} is full.\n{AGAIN} to try once more.")
+        format!("The match at {host} is full.")
     } else {
         format!("Can't join {host}.\nIs someone hosting there,\nwith the same version of the game?")
     };

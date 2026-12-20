@@ -201,13 +201,14 @@ fn give_camera_guns(
 
 fn show_held_gun(
     mut guns: Query<(&mut HeldGun, &mut Transform, &mut Visibility)>,
-    player: Single<(Entity, Has<Dead>), With<LocalPlayer>>,
+    player: Option<Single<(Entity, Has<Dead>), With<LocalPlayer>>>,
     controls: Res<Controls>,
     mut shots: MessageReader<Shot>,
     time: Res<Time>,
 ) {
-    let (player, dead) = *player;
-    let fired = shots.read().any(|shot| shot.shooter == player);
+    // There's nobody to hold one in the menu.
+    let (player, dead) = player.map_or((None, true), |player| (Some(player.0), player.1));
+    let fired = shots.read().any(|shot| Some(shot.shooter) == player);
     for (mut gun, mut transform, mut visibility) in &mut guns {
         let held = gun.weapon == controls.weapon;
         gun.kick = if fired && held {
@@ -330,7 +331,7 @@ fn show_shots(
 
 /// Shows one of a player's [`Rockets`].
 #[derive(Component)]
-struct RocketModel {
+pub struct RocketModel {
     shooter: Entity,
     fired_at: u32,
     age: f32,

@@ -6,6 +6,7 @@
     <title>Orbifrag</title>
     <style>
       html, body { margin: 0; height: 100%; background: #010103; overflow: hidden; }
+      #screen { width: 100%; height: 100%; transform-origin: 0 0; }
       #game { display: block; outline: none; }
       #start, #status {
         position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
@@ -21,15 +22,23 @@
       }
       button:hover, button:focus-visible { background: #24304a; }
       button:disabled { opacity: 0.5; cursor: default; }
+      small { color: #8891a5; font-size: 14px; }
+      a { color: #a9b8dc; }
     </style>
   </head>
   <body>
-    <canvas id="game"></canvas>
+    <!-- src/web_page.rs makes this smaller and stretches it, for slow computers. -->
+    <div id="screen"><canvas id="game"></canvas></div>
     <div id="start">
       <h1>Orbifrag</h1>
       <button id="online" disabled>Play online</button>
       <button id="alone" disabled>Practice alone</button>
       <p id="problem"></p>
+      <!-- The deploy workflow puts these there. -->
+      <small>Runs better as a program:
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-windows.zip">Windows</a> ·
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a>
+      </small>
     </div>
     <div id="status" hidden>Loading…</div>
     <script type="module">
@@ -57,21 +66,58 @@
         }
       }
 
+      // Hidden tabs get no frames, and the server drops whoever is silent for a few seconds. So for
+      // two minutes, a timer asks for frames instead, enough to stay in the match. It's a worker,
+      // because browsers slow down the timers of hidden pages.
+      const AWAY = 2 * 60 * 1000, TIMER = "setInterval(() => postMessage(0), 50)";
+      const askForFrame = window.requestAnimationFrame.bind(window), waiting = new Map();
+      let asked = false, lastId = 0, timer;
+      function frame() {
+        const now = performance.now(), ready = [...waiting.values()];
+        waiting.clear();
+        for (const run of ready) run(now);
+      }
+      window.requestAnimationFrame = (run) => {
+        waiting.set(++lastId, run);
+        if (!asked) askForFrame(() => { asked = false; frame(); });
+        asked = true;
+        return lastId;
+      };
+      window.cancelAnimationFrame = (id) => waiting.delete(id);
+      document.addEventListener("visibilitychange", () => {
+        timer?.terminate();
+        timer = undefined;
+        if (!document.hidden) return;
+        const current = timer = new Worker(URL.createObjectURL(new Blob([TIMER])));
+        const since = performance.now();
+        timer.onmessage = () => {
+          if (current !== timer) return; // Was still on its way.
+          if (performance.now() - since < AWAY) frame();
+          else timer.terminate();
+        };
+      });
+
+      // The game server writes this file, with a new fingerprint every time. Also used by
+      // src/web_page.rs, which reads the result from the canvas.
+      window.findServer = async () => {
+        try {
+          const answer = await fetch("./browsers/server.json", { cache: "no-store" });
+          if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
+          Object.assign(game.dataset, await answer.json());
+        } catch (error) {
+          console.error("Can't find the server:", error);
+          throw "The server isn't running right now. Try again in a minute.";
+        }
+      };
+
       alone.onclick = play;
       online.onclick = async () => {
         online.disabled = true;
         problem.textContent = "";
         try {
-          // The game server writes this file. The fingerprint changes, so it has to be new.
-          const answer = await fetch("./browsers/server.json", { cache: "no-store" });
-          if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
-          const server = await answer.json();
-          // src/web_page.rs reads these.
-          game.dataset.address = server.address;
-          game.dataset.fingerprint = server.fingerprint;
-        } catch (error) {
-          console.error("Can't find the server:", error);
-          problem.textContent = "The server isn't running right now. Try again in a minute.";
+          await findServer();
+        } catch (text) {
+          problem.textContent = text;
           online.disabled = false;
           return;
         }

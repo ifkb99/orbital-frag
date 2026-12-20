@@ -14,7 +14,11 @@ if [[ "$library" != "$tool" ]]; then
   exit 1
 fi
 
-cargo build --profile web --target wasm32-unknown-unknown -p orbifrag
+# Bevy has code that runs once at the start (constructors). The linker thinks that browsers only
+# ever make one call into a program, so it would run all of that again for each of the thousands
+# of calls per second. Exporting the function for it turns that off, which nearly doubles the
+# frame rate on slow computers.
+cargo rustc --profile web --target wasm32-unknown-unknown -p orbifrag -- -C link-arg=--export=__wasm_call_ctors
 wasm-bindgen --target web --no-typescript --remove-name-section --out-name orbifrag --out-dir client/web/pkg \
   target/wasm32-unknown-unknown/web/orbifrag.wasm
 echo "Built client/web/pkg: $(du -h client/web/pkg/*.wasm | cut -f1), $(gzip -c client/web/pkg/*.wasm | wc -c | numfmt --to=iec) to download with compression"

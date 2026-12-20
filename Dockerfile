@@ -4,6 +4,9 @@
 #   server  the game server, without a window
 # and runs the tests:
 #   tests   not an image to keep. If it builds, they passed.
+# and makes the files that people download, with for example
+# `docker build --target windows --output target/downloads .`:
+#   linux, windows
 
 FROM rust:1.100.1-slim-trixie AS rust
 WORKDIR /game
@@ -52,11 +55,13 @@ RUN rustup target add wasm32-unknown-unknown
 # Has to match Cargo.lock. client/web/build.sh checks that.
 RUN cargo install wasm-bindgen-cli --version 0.2.129 --locked
 RUN cargo build --profile web --target wasm32-unknown-unknown --locked -p orbifrag
+RUN apt-get update && apt-get install -y --no-install-recommends brotli && rm -rf /var/lib/apt/lists/*
 COPY core core
 COPY client client
-# nginx sends the .gz files as they are, so they can be compressed as far as possible.
+# nginx sends the .gz and .br files as they are, so they can be compressed as far as possible.
+# Brotli makes the game a third smaller than gzip does, and takes a minute.
 RUN touch core/src/lib.rs client/src/main.rs && client/web/build.sh && rm client/web/build.sh \
-  && find client/web -type f -exec gzip -9 -k {} +
+  && find client/web -type f -exec gzip -9 -k {} + && brotli -q 11 --lgwin=24 client/web/pkg/*.wasm
 
 FROM nginx:alpine AS web
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
@@ -68,10 +73,50 @@ EXPOSE 80
 FROM rust AS tests
 # The client needs these even if it never opens a window.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends g++ make pkg-config libudev-dev libwayland-dev \
+  && apt-get install -y --no-install-recommends g++ make pkg-config libasound2-dev libudev-dev libwayland-dev \
   && rm -rf /var/lib/apt/lists/*
 RUN cargo test --release --locked --workspace
 COPY . .
 # The network tests need a machine to themselves, so they only run while developing.
 RUN touch core/src/lib.rs server/src/main.rs client/src/main.rs \
   && cargo test --release --locked --workspace -- --skip net_tests
+
+# ---- The desktop version, to download ----
+
+# An older Debian, because programs only run on systems at least as new as the one they were
+# made on.
+FROM rust:1.100.1-slim-bookworm AS linux-build
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends g++ make pkg-config libasound2-dev libudev-dev libwayland-dev \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /game
+COPY --from=rust /game .
+RUN cargo build --profile download --locked -p orbifrag
+COPY core core
+COPY client client
+RUN touch core/src/lib.rs client/src/main.rs \
+  && cargo build --profile download --locked -p orbifrag
+COPY server.toml downloads/HOW_TO_PLAY.txt orbifrag/
+RUN cp target/download/orbifrag orbifrag/ && tar -czf /orbifrag-linux.tar.gz orbifrag
+
+FROM scratch AS linux
+COPY --from=linux-build /orbifrag-linux.tar.gz /
+
+FROM rust AS windows-build
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix zip \
+  && rm -rf /var/lib/apt/lists/* \
+  && rustup target add x86_64-pc-windows-gnu
+RUN cargo build --profile download --locked -p orbifrag --target x86_64-pc-windows-gnu
+COPY core core
+COPY client client
+RUN touch core/src/lib.rs client/src/main.rs \
+  && cargo build --profile download --locked -p orbifrag --target x86_64-pc-windows-gnu
+COPY server.toml downloads/HOW_TO_PLAY.txt orbifrag/
+# Notepad used to need these line ends, and it's still the usual way to open them.
+RUN sed -i 's/$/\r/' orbifrag/server.toml orbifrag/HOW_TO_PLAY.txt \
+  && cp target/x86_64-pc-windows-gnu/download/orbifrag.exe orbifrag/ \
+  && zip -qr /orbifrag-windows.zip orbifrag
+
+FROM scratch AS windows
+COPY --from=windows-build /orbifrag-windows.zip /

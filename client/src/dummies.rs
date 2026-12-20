@@ -10,8 +10,7 @@ use orbifrag_core::{
 };
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, spawn_dummies)
-        .add_systems(FixedUpdate, run_laps.before(Simulation));
+    app.add_systems(FixedUpdate, run_laps.before(Simulation));
 }
 
 /// Runs around its asteroid, on the circle around this axis.
@@ -20,7 +19,7 @@ struct Runner {
     around: Vec3,
 }
 
-fn spawn_dummies(mut commands: Commands) {
+pub fn spawn(mut commands: Commands) {
     // Which asteroid, and which way out from its centre. The player starts on top of the
     // first one, looking towards the second.
     let standing = [
@@ -78,6 +77,7 @@ mod tests {
     fn the_runner_keeps_running_around_its_asteroid() {
         let mut app = App::new();
         app.add_plugins((windowless::plugin, simulation::plugin, plugin))
+            .add_systems(Startup, spawn)
             .init_resource::<Referee>()
             .add_systems(FixedFirst, |mut tick: ResMut<CurrentTick>| tick.0 += 1)
             // Every update is exactly one tick.

@@ -25,6 +25,7 @@ use crate::{
     combat::{Dead, Health, Hurt},
     controls::PlayerInput,
     player::{Player, SpawnPoint},
+    rules::{Phase, Score},
     simulation::{CurrentTick, Simulation},
     tuning::Tuning,
     weapons::{Exploded, Gun, Rockets, Shot},
@@ -34,10 +35,10 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0002;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0004;
 
 /// A pretend bad connection, for testing.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct Trouble {
     /// Added to the time a message takes there and back, in milliseconds.
     pub ping_ms: u64,
@@ -132,6 +133,8 @@ fn protocol(app: &mut App) {
     app.component::<SpawnPoint>().replicate();
     app.component::<SharedTuning>().replicate();
     app.component::<Health>().replicate();
+    app.component::<Phase>().replicate();
+    app.component::<Score>().replicate();
 
     // What has to be rewound. LightyearAvianPlugin adds position, rotation and velocity.
     app.component::<Gun>().replicate().predict();

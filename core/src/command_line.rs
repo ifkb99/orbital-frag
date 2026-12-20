@@ -31,6 +31,7 @@ pub fn read<T>(
     usage: &str,
     understand: impl FnOnce(Options) -> Result<T, String>,
 ) -> Result<T, AppExit> {
+    crate::config::find_folder();
     let words: Vec<String> = std::env::args().skip(1).collect();
     if words.iter().any(|word| word == "--help" || word == "-h") {
         println!("{usage}");

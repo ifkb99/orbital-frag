@@ -1,3 +1,10 @@
+# `cargo play`, `cargo play host`, `cargo serve`. With the same options every time, they all
+# share one build of the engine. Leaving out "dev", or building only one of the two
+# programs, compiles another whole copy.
+[alias]
+play = "run --features dev --bin orbifrag --"
+serve = "run --features dev --bin orbifrag-server --"
+
 # Browser builds get their random numbers from the browser.
 [target.wasm32-unknown-unknown]
 rustflags = ['--cfg=getrandom_backend="wasm_js"']

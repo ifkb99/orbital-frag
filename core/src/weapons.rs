@@ -182,6 +182,7 @@ pub fn fire(
                     hits.0.push(Hit {
                         victim,
                         attacker: Some(shooter),
+                        weapon: Some(Weapon::Shotgun),
                         damage,
                         push,
                     });
@@ -272,6 +273,7 @@ pub fn fly_rockets(
                 hits.0.push(Hit {
                     victim,
                     attacker: Some(owner),
+                    weapon: Some(Weapon::RocketLauncher),
                     damage: tuning.rocket_damage * strength * own,
                     push: away.normalize_or(-*direction) * tuning.rocket_knockback * strength,
                 });

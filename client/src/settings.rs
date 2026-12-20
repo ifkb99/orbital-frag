@@ -1,29 +1,227 @@
-//! One player's own preferences. Never sent over the network.
+//! One player's own preferences. Never sent over the network, and kept for the next time.
+
+use std::ops::RangeInclusive;
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LocalSettings {
-    /// Radians turned per pixel of mouse movement.
+    /// Degrees turned per 100 pixels of mouse movement.
     pub mouse_sensitivity: f32,
-    /// Radians rolled per second while holding a roll key.
+    /// Degrees rolled per second while holding a roll key.
     pub roll_speed: f32,
-    pub vertical_fov_degrees: f32,
+    /// From top to bottom, in degrees.
+    pub field_of_view: f32,
     /// Frame rate cap. 0 means no cap. Browsers ignore it and follow the screen.
-    #[cfg_attr(
-        target_family = "wasm",
-        expect(dead_code, reason = "browsers pace frames")
-    )]
     pub max_fps: f32,
+    pub fullscreen: bool,
+    /// In pixels. Browsers ignore it, because the page decides.
+    pub resolution: Option<(u32, u32)>,
+    /// How finely browsers draw, where 1 is every pixel of the screen.
+    pub sharpness: f32,
+    /// From 0, silent, to 1.
+    pub volume: f32,
+    /// Where to join, as last typed.
+    pub address: String,
 }
+
+pub const SENSITIVITIES: RangeInclusive<f32> = 0.5..=40.0;
+pub const ROLL_SPEEDS: RangeInclusive<f32> = 20.0..=360.0;
+pub const FIELDS_OF_VIEW: RangeInclusive<f32> = 50.0..=110.0;
+pub const FRAME_RATES: RangeInclusive<f32> = 0.0..=500.0;
+pub const VOLUMES: RangeInclusive<f32> = 0.0..=1.0;
+pub const SHARPNESSES: RangeInclusive<f32> = 0.25..=1.0;
+const SMALLEST_FRAME_RATE: f32 = 30.0;
 
 impl Default for LocalSettings {
     fn default() -> Self {
         Self {
-            mouse_sensitivity: 0.0015,
-            roll_speed: 1.5,
-            vertical_fov_degrees: 75.0,
+            mouse_sensitivity: 8.6,
+            roll_speed: 86.0,
+            field_of_view: 75.0,
             max_fps: 240.0,
+            fullscreen: false,
+            resolution: None,
+            sharpness: 1.0,
+            volume: 0.7,
+            // The public server.
+            address: "72.62.114.183".into(),
         }
+    }
+}
+
+impl LocalSettings {
+    /// Anything can be in a file that was edited by hand.
+    fn sane(mut self) -> Self {
+        let normal = Self::default();
+        for (value, range, normal) in [
+            (
+                &mut self.mouse_sensitivity,
+                SENSITIVITIES,
+                normal.mouse_sensitivity,
+            ),
+            (&mut self.roll_speed, ROLL_SPEEDS, normal.roll_speed),
+            (
+                &mut self.field_of_view,
+                FIELDS_OF_VIEW,
+                normal.field_of_view,
+            ),
+            (&mut self.max_fps, FRAME_RATES, normal.max_fps),
+            (&mut self.sharpness, SHARPNESSES, normal.sharpness),
+            (&mut self.volume, VOLUMES, normal.volume),
+        ] {
+            *value = if value.is_finite() {
+                value.clamp(*range.start(), *range.end())
+            } else {
+                normal
+            };
+        }
+        // Nobody could get back out of the settings at 1 frame per second.
+        if self.max_fps > 0.0 {
+            self.max_fps = self.max_fps.max(SMALLEST_FRAME_RATE);
+        }
+        if let Some((width, height)) = self.resolution
+            && (width < 640 || height < 360 || width > 16384 || height > 16384)
+        {
+            self.resolution = None;
+        }
+        self
+    }
+
+    /// The ones from last time, if there are any.
+    pub fn load() -> Self {
+        let Some(text) = storage::read() else {
+            return Self::default();
+        };
+        match toml::from_str::<Self>(&text) {
+            Ok(settings) => settings.sane(),
+            // Too early to log anything.
+            Err(error) => {
+                eprintln!("Can't use the saved settings: {error}");
+                Self::default()
+            }
+        }
+    }
+
+    fn save(&self) {
+        let result = toml::to_string(self)
+            .map_err(|error| error.to_string())
+            .and_then(|text| storage::write(&text));
+        if let Err(error) = result {
+            warn!("Can't save your settings: {error}");
+        }
+    }
+}
+
+/// Keeps changes for the next time. [`LocalSettings`] has to be there already.
+pub fn plugin(app: &mut App) {
+    app.add_systems(Last, keep);
+}
+
+fn keep(
+    settings: Res<LocalSettings>,
+    mut exits: MessageReader<AppExit>,
+    time: Res<Time<Real>>,
+    mut unsaved_for: Local<Option<f32>>,
+) {
+    /// Seconds without further changes, so that dragging a slider saves once.
+    const CALM: f32 = 0.5;
+
+    if settings.is_changed() && !settings.is_added() {
+        *unsaved_for = Some(0.0);
+    }
+    let Some(waited) = &mut *unsaved_for else {
+        return;
+    };
+    *waited += time.delta_secs();
+    if *waited > CALM || exits.read().next().is_some() {
+        settings.save();
+        *unsaved_for = None;
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+mod storage {
+    use std::{fs, path::PathBuf};
+
+    /// In the place this system has for it, so it doesn't matter where the game is started.
+    fn file() -> Option<PathBuf> {
+        Some(dirs::config_dir()?.join("orbifrag").join("settings.toml"))
+    }
+
+    pub fn read() -> Option<String> {
+        fs::read_to_string(file()?).ok()
+    }
+
+    pub fn write(text: &str) -> Result<(), String> {
+        let file = file().ok_or("this system has no place for settings")?;
+        let folder = file.parent().expect("it's in a folder");
+        fs::create_dir_all(folder)
+            .and_then(|()| fs::write(&file, text))
+            .map_err(|error| format!("{}: {error}", file.display()))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+mod storage {
+    const KEY: &str = "orbifrag-settings";
+
+    fn storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok()?
+    }
+
+    pub fn read() -> Option<String> {
+        storage()?.get_item(KEY).ok()?
+    }
+
+    pub fn write(text: &str) -> Result<(), String> {
+        let storage = storage().ok_or("this browser doesn't allow it")?;
+        storage
+            .set_item(KEY, text)
+            .map_err(|_| "this browser has no room for them".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_come_back_the_same() {
+        let settings = LocalSettings {
+            mouse_sensitivity: 3.25,
+            fullscreen: true,
+            resolution: Some((2560, 1440)),
+            address: "192.168.1.20:7000".into(),
+            ..default()
+        };
+        for settings in [settings, LocalSettings::default()] {
+            let text = toml::to_string(&settings).unwrap();
+            assert_eq!(toml::from_str::<LocalSettings>(&text).unwrap(), settings);
+            assert_eq!(settings.clone().sane(), settings);
+        }
+    }
+
+    #[test]
+    fn old_and_broken_files_still_give_a_playable_game() {
+        // From a version that didn't have the rest yet, and one that had more.
+        let text = "field_of_view = 90.0\nsmell = 0.5";
+        let read = toml::from_str::<LocalSettings>(text).unwrap();
+        assert_eq!(read.field_of_view, 90.0);
+        assert_eq!(read.max_fps, 240.0);
+
+        let text = "mouse_sensitivity = nan\nfield_of_view = 4000.0\nmax_fps = 1.0\n\
+                    volume = 3.0\n\
+                    resolution = [3, 4]";
+        let read = toml::from_str::<LocalSettings>(text).unwrap().sane();
+        let expected = LocalSettings {
+            field_of_view: 110.0,
+            max_fps: 30.0,
+            volume: 1.0,
+            ..default()
+        };
+        assert_eq!(read, expected);
     }
 }

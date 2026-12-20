@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     arena,
-    player::{Player, SpawnPoint},
+    player::{Appeared, Grounded, Player, SpawnPoint},
+    rules::{Phase, Score, ticks},
     simulation::CurrentTick,
     tuning::Tuning,
-    weapons::Gun,
+    weapons::{Gun, Weapon},
 };
 
 pub fn plugin(app: &mut App) {
@@ -30,7 +31,16 @@ pub struct Health(pub f32);
 /// Waiting to respawn. Until then the player can't move, shoot or be hit.
 #[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dead {
-    until_tick: u32,
+    /// Until the next match, if there's none.
+    pub until_tick: Option<u32>,
+}
+
+/// The last other player who hit this one, until they land. If they get lost in space
+/// before that, it counts as a kill. Only the host keeps it.
+#[derive(Component)]
+pub struct HitBy {
+    attacker: Entity,
+    tick: u32,
 }
 
 /// Everything that hit someone this tick. Weapons add to it and [`apply_hits`] empties
@@ -42,6 +52,7 @@ pub struct Hit {
     pub victim: Entity,
     /// Nobody, if they drifted out of the arena.
     pub attacker: Option<Entity>,
+    pub weapon: Option<Weapon>,
     pub damage: f32,
     /// Change in the victim's velocity, in m/s.
     pub push: Vec3,
@@ -53,9 +64,13 @@ pub struct Hit {
 pub struct Hurt {
     pub victim: Entity,
     pub attacker: Option<Entity>,
+    /// None if space did it.
+    pub weapon: Option<Weapon>,
     /// How much health it took.
     pub damage: f32,
     pub killed: bool,
+    /// They drifted out of the arena. Then the attacker is whoever knocked them off.
+    pub lost: bool,
 }
 
 pub fn kill_lost_players(
@@ -68,6 +83,7 @@ pub fn kill_lost_players(
             hits.0.push(Hit {
                 victim,
                 attacker: None,
+                weapon: None,
                 damage: f32::INFINITY,
                 push: Vec3::ZERO,
             });
@@ -75,18 +91,36 @@ pub fn kill_lost_players(
     }
 }
 
+pub fn forget_landed_hits(
+    mut commands: Commands,
+    players: Query<(Entity, &Grounded, &HitBy)>,
+    tick: Res<CurrentTick>,
+) {
+    /// Seconds it can take for someone to be pushed off the ground.
+    const TAKEOFF: f32 = 0.5;
+
+    for (player, grounded, hit) in &players {
+        if grounded.0 && tick.0 > hit.tick + ticks(TAKEOFF) {
+            commands.entity(player).remove::<HitBy>();
+        }
+    }
+}
+
 pub fn apply_hits(
     mut commands: Commands,
     mut hits: ResMut<Hits>,
-    mut players: Query<(&mut Health, &mut LinearVelocity), Without<Dead>>,
+    mut players: Query<(&mut Health, &mut LinearVelocity, Option<&HitBy>), Without<Dead>>,
+    mut scores: Query<&mut Score>,
+    phase: Option<Single<&Phase>>,
     mut hurt: MessageWriter<Hurt>,
     referee: Option<Res<Referee>>,
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
-    time: Res<Time>,
 ) {
+    let phase = phase.map_or(Phase::Endless, |phase| **phase);
+    let mut killers = Vec::new();
     for hit in hits.0.drain(..) {
-        let Ok((mut health, mut velocity)) = players.get_mut(hit.victim) else {
+        let Ok((mut health, mut velocity, hit_by)) = players.get_mut(hit.victim) else {
             continue;
         };
         if health.0 <= 0.0 {
@@ -94,24 +128,76 @@ pub fn apply_hits(
             continue;
         }
         velocity.0 += hit.push;
-        if referee.is_none() {
+        let lost = hit.attacker.is_none();
+        let safe = matches!(phase, Phase::Results { .. }) && !lost;
+        if referee.is_none() || safe {
             continue;
+        }
+        let attacker = hit.attacker.or(hit_by.map(|hit| hit.attacker));
+        let other = attacker.filter(|attacker| *attacker != hit.victim);
+        if let (Some(attacker), false) = (other, lost) {
+            let tick = tick.0;
+            commands.entity(hit.victim).insert(HitBy { attacker, tick });
         }
         let damage = hit.damage.min(health.0);
         health.0 -= damage;
         let killed = health.0 <= 0.0;
         if killed {
             velocity.0 = Vec3::ZERO;
-            let wait = (tuning.respawn_delay / time.delta_secs()).round() as u32;
-            let until_tick = tick.0 + wait;
-            commands.entity(hit.victim).insert(Dead { until_tick });
+            killers.extend(other);
+            let playing = matches!(phase, Phase::Playing { .. });
+            if (playing || phase == Phase::Endless)
+                && let Some(mut score) = other.and_then(|it| scores.get_mut(it).ok())
+            {
+                score.kills += 1;
+            }
+            let mut out = false;
+            if playing && let Ok(mut score) = scores.get_mut(hit.victim) {
+                score.lives = score.lives.saturating_sub(1);
+                out = score.lives == 0;
+            }
+            let until_tick = (!out).then(|| tick.0 + ticks(tuning.respawn_delay));
+            commands
+                .entity(hit.victim)
+                .insert(Dead { until_tick })
+                .remove::<HitBy>();
         }
         hurt.write(Hurt {
             victim: hit.victim,
-            attacker: hit.attacker,
+            attacker,
+            weapon: hit.weapon,
             damage,
             killed,
+            lost,
         });
+    }
+    for killer in killers {
+        if let Ok((mut health, ..)) = players.get_mut(killer) {
+            heal(&mut health, tuning.health_for_kill);
+        }
+    }
+}
+
+/// Only the living: whoever died in the same moment stays dead.
+fn heal(health: &mut Mut<Health>, amount: f32) {
+    if health.0 > 0.0 {
+        let healed = Health((health.0 + amount).min(FULL_HEALTH));
+        health.set_if_neq(healed);
+    }
+}
+
+pub fn recover(
+    mut players: Query<&mut Health, (With<Player>, Without<Dead>)>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+) {
+    /// Seconds between two times, because every change has to be sent to everyone.
+    const EVERY: f32 = 0.25;
+
+    if tuning.health_recovery > 0.0 && tick.0.is_multiple_of(ticks(EVERY)) {
+        for mut health in &mut players {
+            heal(&mut health, tuning.health_recovery * EVERY);
+        }
     }
 }
 
@@ -125,13 +211,17 @@ pub fn respawn(
         &mut LinearVelocity,
         &mut Health,
         &mut Gun,
+        &mut Appeared,
     )>,
     tick: Res<CurrentTick>,
 ) {
-    for (player, dead, spawn, mut position, mut velocity, mut health, mut gun) in &mut players {
-        if tick.0 <= dead.until_tick {
+    for (player, dead, spawn, mut position, mut velocity, mut health, mut gun, mut seen) in
+        &mut players
+    {
+        if dead.until_tick.is_none_or(|until| tick.0 <= until) {
             continue;
         }
+        seen.0 = tick.0;
         position.0 = spawn.0;
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);

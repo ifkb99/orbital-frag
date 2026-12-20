@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// The simulation without a window, where every update is exactly one tick.
-fn windowless() -> App {
+pub fn windowless() -> App {
     let mut app = App::new();
     app.add_plugins((crate::windowless::plugin, crate::simulation::plugin))
         .init_resource::<Referee>()

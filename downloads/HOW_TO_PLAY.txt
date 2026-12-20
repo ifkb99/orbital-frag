@@ -1,0 +1,27 @@
+ORBIFRAG
+
+Start orbifrag (orbifrag.exe on Windows). The menu lets you join, host or
+practise. The address that's already filled in is the public server.
+
+Windows warns about programs it doesn't know. To start the game anyway, click
+"More info", then "Run anyway".
+
+Controls
+  WASD              move
+  Space             jump (hold it to keep hopping)
+  Right click, F    mag boots on/off
+  Left click        shoot
+  1, 2              rocket launcher, shotgun
+  Q, E              roll, with the boots off
+  Tab               scores
+  Esc               menu
+
+Playing on your own network
+  One of you clicks "Host a match". The menu then shows an address, and the others
+  type it in and click "Join". If that doesn't work, the host's firewall has to let
+  in UDP port 5888. Windows asks about it the first time: allow private networks.
+  Everyone needs the same version of the game.
+
+Files
+  server.toml       the rules for matches you host, with an explanation for each
+  logs              if something goes wrong, the newest file in here says why

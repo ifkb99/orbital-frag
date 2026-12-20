@@ -44,7 +44,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 
 **Done when:** the game runs without errors and you can look around the arena with a free camera.
 
-**To run it:** `cargo run --features dev` on the desktop. For the browser, `client/web/build.sh`, then `python3 -m http.server --directory client/web 8000` and open http://localhost:8000.
+**To run it:** `cargo play` on the desktop. For the browser, `client/web/build.sh`, then `python3 -m http.server --directory client/web 8000` and open http://localhost:8000.
 
 ## Phase 1: Movement (single player) (built)
 
@@ -137,13 +137,14 @@ Starting numbers, measured by the automated tests' simulation at the default set
 
 | | While developing | With the standalone build |
 |---|---|---|
-| Play, and let others join | `cargo run --features dev -- host` | `orbifrag host` |
-| Join | `cargo run --features dev -- join 192.168.1.20` | `orbifrag join 192.168.1.20` |
-| Host without a window | `cargo run -p orbifrag-server` | `orbifrag-server` |
+| Choose in the menu | `cargo play` | `orbifrag` |
+| Play, and let others join | `cargo play host` | `orbifrag host` |
+| Join | `cargo play join 192.168.1.20` | `orbifrag join 192.168.1.20` |
+| Host without a window | `cargo serve` | `orbifrag-server` |
 
-The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbifrag` (and `server.toml` for whoever hosts). For hosting without a window, `cargo build --release -p orbifrag-server` makes `target/release/orbifrag-server`. The development build only runs where it was built.
+The standalone build is the one to copy to another machine: `cargo build --profile download -p orbifrag`, then take `target/download/orbifrag` (and `server.toml` for whoever hosts). For hosting without a window, `cargo build --release -p orbifrag-server` makes `target/release/orbifrag-server`. The development build only runs where it was built.
 
-`--port` picks another port (UDP 5888 unless you say otherwise; a firewall on the host has to let it in). `--ping 60 --loss 3` pretends that the connection is bad. Without anything, you play alone with the dummies, which aren't in multiplayer.
+`--port` picks another port (UDP 5888 unless you say otherwise; a firewall on the host has to let it in). `--ping 60 --loss 3` pretends that the connection is bad. Practising alone, there are dummies to shoot at, which aren't in multiplayer.
 
 How it works:
 
@@ -165,9 +166,8 @@ Also tried: two copies of the standalone build on one machine, 10 minutes of mov
 
 Known and left for later:
 
-- When someone quits or crashes, the others see them stand still for a few seconds before they disappear.
+- When someone crashes or loses their connection, the others see them stand still for a few seconds before they disappear.
 - On a bad connection, about 1 in 25 explosions is shown on your screen without having happened: a rocket that seemed to hit someone who just dodged it. It does no damage, and the rocket's real explosion is still shown.
-- After losing the connection, you have to start the game again to rejoin. The menu in Phase 4 is the place for that.
 
 **Done when:** two machines on your LAN can fight for 10 minutes with no visible rubber-banding, wrong hits or disconnects.
 
@@ -218,36 +218,118 @@ So that friends can playtest by opening a link: https://orbifrag.nyaaa.fun, then
 - Only `orbifrag-server` lets browsers in, because they also need a website that tells them how to join. `orbifrag host` is for desktop players.
 - Tried with Chrome and Firefox
 
-**Known and left for later (Phase 6):** browsers stop the game in a hidden tab, so whoever looks away for more than a few seconds is out of the match and has to reload the page.
+**Known and left for Phase 6, which fixed it:** browsers stop the game in a hidden tab, so whoever looks away for more than a few seconds is out of the match and has to reload the page.
 
 **Done when:** a friend opens the link and plays against someone on the desktop version.
 
-## Phase 4: Match rules
+## Phase 4: Match rules (built)
 
-- Match flow: waiting, countdown, playing, results, restart
-- 10-minute timer and X lives each
-- Kill credit, including for knocking someone out of bounds
-- Spawn points away from enemies
-- HUD: health, lives, timer, scoreboard
-- Simple menu: host, join, quit
+The question it answers: do lives and a clock make each fight matter? Not in it: teams, names, lobbies and voting.
 
-**Done when:** a full match runs from menu to results to rematch without restarting the game.
+**How a match goes**
 
-## Phase 5: Playtest and finish the MVP
+1. Waiting: with fewer than two players, you can move, shoot and respawn freely. Nothing counts.
+2. Countdown: 5 seconds, still warming up.
+3. Playing: everyone starts in a place of their own, with 20 lives, for at most 10 minutes. At 0 lives you're out, and you watch the others.
+4. Results: 12 seconds in which nobody can hurt each other. Then the next match begins by itself.
 
-- Play with real people, watch what they never use, and fix causes before tuning numbers
-- Basic sound: weapons, boots on/off, hits, speed
-- Release build that others on the LAN can run
+**Rules**
+
+- The last one standing wins. When time is up, it's whoever has the most lives, then the most kills. If those are equal too, it's a draw.
+- Getting lost in space counts as a kill for the last player who hit you, unless you landed in between. It costs a life either way, and so does blowing yourself up.
+- You come back at the starting place furthest from everyone else.
+- Whoever joins during a match gets as many lives as the player with the fewest, so they can play right away without an advantage. Someone who is out could leave and join again to get back in; among friends that's fine.
+- `lives`, `match_minutes`, `countdown` and `results_delay` are settings of the server, like the rest. 0 lives means fighting without an end, and 0 minutes means no time limit. Practising alone never ends.
+
+**How it works**
+
+- The host announces when the countdown ends as a tick, ahead of time. So everyone starts on the same tick, without waiting for a message (`rules.rs`).
+- Starting, leaving and joining matches all happen in one running game (`play.rs`). Leaving tells the others at once, so your place is free right away.
+
+**Menu**
+
+- Starting the game without anything after its name opens the menu: join, host, practise, settings, quit. `orbifrag host` and `orbifrag join` still go straight into a match, and `orbifrag practice` is what starting without anything used to do.
+- Esc shows the menu during a match, next to the debug menu. Everyone sees the server's settings there, but only the host can change them.
+- In a browser, the page is the main menu at first. After that, the game has its own (since Phase 6).
+- Settings are each player's own, and are remembered: on Linux in `~/.config/orbifrag/settings.toml`, in a browser in its storage. Mouse sensitivity, roll speed, field of view, fullscreen, resolution, frame rate cap. Browsers have sharpness instead of the last three, which helps slow computers.
+- Window managers that tile, such as i3, decide the size of windows themselves. There the resolution only matters in fullscreen.
+
+**Tests:** pull requests to `main` now run the tests before merging, except the ones that play over a network. Those need a machine to themselves, so they only run while developing.
+
+**Done when:** a full match runs from menu to results to rematch without restarting the game, and your settings are still there the next time you start it.
+
+## Phase 5: Playtest and finish the MVP (built, needs a playtest)
+
+The question it answers: does a group that finishes a match want another? Not in it: music, an announcer, new weapons and new maps. `PLAN.md` has ideas for those.
+
+**Sound**
+
+- The game makes all its sounds itself when it starts, out of noise and simple waves (`synth.rs`). So there are no files to ship, and changing a sound means changing a number. `cargo test -p orbifrag write_them -- --ignored` writes them to `target/sounds`, to listen to them outside the game.
+- They're a bit crunchy on purpose.
+- Shots, explosions and deaths come from where they happen, and far away only the rumble is left. You can hear a rocket coming.
+- A hit on someone else ticks, lower for more damage. A kill goes up at the end.
+- Boots, landings and hops only make a sound for yourself. The faster you fly, the louder the rush.
+- Beeps for the last 3 seconds before a match, and signals for its start and end.
+- Volume is in the settings menu.
+
+**Downloads**
+
+- Every deploy also makes the desktop version for Windows and Linux and puts it on GitHub, under one release that's always the newest. The page links to it. So what people download always matches the public server.
+- To make them here: `docker build --target windows --output target/downloads .`, or `linux`.
+- Windows warns about the game, because it isn't signed. Signing costs money every year, so that waits until strangers play.
+
+**Health**
+
+- Two new server settings, both 0 until a playtest says otherwise: `health_recovery` (how much comes back each second) and `health_for_kill`.
+
+**The playtest**
+
+1. The host can change every setting while everyone plays. Change one thing at a time, and play a whole match before judging it.
+2. After each match, the host's log has a line for each player: boot use, speed, and shots, damage and kills for each weapon. On the public server that's `docker logs`.
+3. Watch without helping. What people don't understand in their first minute is what the game has to explain better.
+
+What to look for, and what to try first:
+
+| If you see | Then |
+|---|---|
+| Someone never turns the boots off | They don't know why they should. Is being in the air worth it? |
+| Almost all kills come from one weapon | Look at what the other one is for before changing its damage |
+| Nobody rocket jumps, or only once per life | It costs too much: try `health_for_kill` 50, or `health_recovery` 2 |
+| Fights stop because people lose each other | The arena is too big for that many players, or rockets are too slow |
+| Matches always run out of time | Fewer `lives` |
+| Many deaths in space that feel unfair | `arena_radius`, or a warning before the edge |
+
+Ask everyone the same: When did you feel in control? When did you die without knowing why? What did you want to do but couldn't? Another match?
 
 **Done when:** a group finishes a match and wants another.
 
-## Phase 6: Better online play (after the MVP)
+## Phase 6: Better online play (built, needs a match on the real server)
 
 Phase 3.7 made it possible to play in a browser. This makes it good. Nothing here blocks the MVP.
 
-- Browser basics: sensible behaviour when the tab loses focus, rejoining without reloading, a smaller download
-- Performance pass, since a browser runs the physics on a single thread
-- Check which browsers work
+**Looking away and coming back**
+
+- In a hidden tab, the game keeps going for two minutes, without drawing anything. After that, the server lets the player go, so that a forgotten tab doesn't take up a place.
+- "Try again", "Leave" and "Play online" work without loading the page again. If the server was updated in the meantime, the page loads itself again, because an old page can't join a new server.
+
+**Speed**
+
+- Every call from the browser into the game ran all of Bevy's start-up code again, thousands of times per second. `client/web/build.sh` explains why, and turns it off. In a full match with a processor slowed down 4 times, that took the frame rate from 23 to 42.
+- The simulation was never the problem: it takes about 2% of the time on a fast computer, even with 8 players fighting. What's left is Bevy's drawing. "Sharpness" in the settings helps if the graphics card is the slow part.
+
+**Download**
+
+- 7.8 MB instead of 12.5 MB, with Brotli compression.
+
+**Browsers**
+
+| Browser | Works? |
+|---|---|
+| Chrome | Yes, tested |
+| Edge, Brave, Opera | Should, they use the same engine as Chrome |
+| Firefox | Yes, tested |
+| Safari | Unknown. It needs WebTransport with a certificate that the server made itself. Someone with a Mac has to try |
+| Phones | No, there are no touch controls |
 
 **Done when:** a friend on another network opens a link and finishes a match against someone on the desktop version.
 
@@ -280,6 +362,6 @@ Each has a default, so none of them blocks Phase 0.
 | 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | Tabled |
 | 2 | Is ammo limited? | Unlimited, limited by fire rate, so recoil is always available as a way to move | Phase 2 |
 | 3 | Does your own rocket hurt you? | Yes, at reduced damage, like Quake | Phase 2 |
-| 4 | How many lives, and who wins at 10 minutes? | 5 lives. Last one standing wins; on time, most lives left, then most kills. | Phase 4 |
+| 4 | How many lives, and who wins at 10 minutes? | Decided: 20 lives. Last one standing wins; on time, most lives left, then most kills. Both are settings. | Phase 4 |
 | 5 | How many players? | Design for 2 to 8 | Phase 3 |
-| 6 | Does health come back during a life? | No, for now. There are no pickups in the MVP, so every rocket jump costs you for good. Options: slow recovery, health for kills, or cheaper rocket jumps. | Phase 4 |
+| 6 | Does health come back during a life? | No, for now. Slow recovery and health for kills are both server settings to try in a playtest. Without either, every rocket jump costs you for good. | Phase 5 |

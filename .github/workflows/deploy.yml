@@ -1,29 +1,74 @@
-# Every push to main: test, build the two Docker images, push them to ghcr.io, then SSH to
-# the server and have it run them. deploy/README.md has the one-time server setup.
+# Every pull request to main: test. Every push to main: test, unless a pull request already did, build the two Docker images, push them to ghcr.io, then SSH to
+# the server and have it run them. Then put the desktop versions up for download, so that
+# they always match the server. deploy/README.md has the one-time server setup.
 name: Deploy
 
 on:
   push:
     branches: [main]
     paths-ignore: ["**.md"]
+  pull_request:
+    branches: [main]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
-# One deploy at a time, in push order
+# One deploy at a time, in push order. For a pull request, only its newest version matters.
 concurrency:
-  group: deploy
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/orbifrag
   SITE: https://orbifrag.nyaaa.fun
 
 jobs:
+  # Decides which parts of the Dockerfile to build. Tests that passed in a pull request don't
+  # run again for the same files. They do for anything else: a push straight to main, or a
+  # main that had changes which the pull request didn't.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: repos/${{ github.repository }}
+          IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+        run: |
+          tested() {
+            local head
+            head=$(gh api "$REPO/commits/$GITHUB_SHA/pulls" \
+              --jq "[.[] | select(.merge_commit_sha == \"$GITHUB_SHA\")][0].head.sha // empty") || return 1
+            [ -n "$head" ] || return 1
+            [ "$(files "$GITHUB_SHA")" = "$(files "$head")" ] || return 1
+            gh api "$REPO/commits/$head/check-runs?check_name=image%20(tests)" \
+              --jq '.check_runs[0].conclusion' | grep -qx success
+          }
+          # The same for two commits with exactly the same files.
+          files() { gh api "$REPO/commits/$1" --jq .commit.tree.sha || echo "unknown $1"; }
+
+          if [ "$IS_PULL_REQUEST" = true ]; then
+            targets='["tests"]'
+          elif tested; then
+            echo "::notice::The tests passed in the pull request, for the same files"
+            targets='["web", "server"]'
+          else
+            targets='["web", "server", "tests"]'
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
   # Each on its own machine, because building the engine takes a while. "tests" isn't an
   # image to keep, but a build that only works if the tests pass.
   image:
+    needs: plan
     strategy:
       matrix:
-        target: [web, server, tests]
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -45,10 +90,37 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ matrix.target }}-${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,scope=${{ matrix.target }},mode=max
+          # Pull requests can't share theirs with main, so it would only take up space.
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,scope={0},mode=max', matrix.target) || '' }}
+
+  downloads:
+    if: github.event_name != 'pull_request'
+    strategy:
+      matrix:
+        target: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      # Without a cache, because GitHub has no room for two more copies of the engine.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          outputs: type=local,dest=out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
 
   deploy:
     needs: image
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     env:
       HOST: 72.62.114.183
@@ -88,3 +160,31 @@ jobs:
             sleep 5
           done
           echo "::error::$SITE did not answer after the deploy"; exit 1
+
+  # One release that always has the newest files, so links to them stay the same.
+  release:
+    needs: [deploy, downloads]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Replace the files people download
+        run: |
+          cat > notes.md <<END
+          The newest version of Orbifrag, the same as on the public server. Replaced with every deploy; this one was made from $GITHUB_SHA.
+
+          Unpack it and start \`orbifrag\`. HOW_TO_PLAY.txt explains the rest. Or play in a browser: $SITE
+          END
+          if gh release view newest > /dev/null 2>&1; then
+            gh release edit newest --notes-file notes.md
+          else
+            gh release create newest --target "$GITHUB_SHA" --title "Newest version" --notes-file notes.md
+          fi
+          gh release upload newest files/* --clobber
