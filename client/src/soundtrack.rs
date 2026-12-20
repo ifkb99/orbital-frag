@@ -18,6 +18,7 @@ use orbifrag_core::{
 };
 
 use crate::{
+    dummies::Dummy,
     effects::RocketModel,
     music::{Conductor, Style},
     play::Mode,
@@ -134,7 +135,16 @@ fn listen(
     tuning: Res<Tuning>,
     me: Option<Single<(&Health, Has<Dead>), With<LocalPlayer>>>,
     eyes: Option<Single<&Transform, With<Camera3d>>>,
-    others: Query<&Transform, (With<Player>, Without<LocalPlayer>, Without<Dead>)>,
+    // Practice dummies would keep a fight going forever. Hitting them still counts.
+    others: Query<
+        &Transform,
+        (
+            With<Player>,
+            Without<LocalPlayer>,
+            Without<Dead>,
+            Without<Dummy>,
+        ),
+    >,
     terrain: Res<Terrain>,
     heat: Res<Heat>,
     desk: Res<Desk>,

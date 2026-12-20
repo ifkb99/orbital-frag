@@ -298,6 +298,7 @@ const FRENZY_IN_A: Score = Score {
     transpose: 5,
     low_transpose: -7,
     drone: "a,",
+    loudness: 0.81,
     ..FRENZY
 };
 
@@ -306,6 +307,7 @@ const FORGE_IN_A: Score = Score {
     transpose: -3,
     low_transpose: -3,
     drone: "a,",
+    loudness: 0.985,
     ..FORGE
 };
 
@@ -904,6 +906,10 @@ impl Band {
         self.roll = false;
         self.beat_cutoff = if self.tier >= 2 { 16_000.0 } else { 500.0 };
         self.beat.play(Slice::SILENT);
+        // What was ringing when it last left would come back otherwise.
+        self.hits.playing.clear();
+        self.echo.clear();
+        self.room.clear();
     }
 
     fn start_tick(&mut self) {
@@ -1978,6 +1984,13 @@ struct Echo {
 }
 
 impl Echo {
+    fn clear(&mut self) {
+        for line in &mut self.lines {
+            line.fill(0.0);
+        }
+        self.dull = OnePole::default();
+    }
+
     fn new(length: usize) -> Self {
         Self {
             lines: [vec![0.0; length], vec![0.0; length]],
@@ -2038,6 +2051,17 @@ impl AllPass {
 }
 
 impl Room {
+    fn clear(&mut self) {
+        let combs = self.combs.iter_mut().flatten().map(|it| &mut it.line);
+        let passes = self.passes.iter_mut().flatten().map(|it| &mut it.line);
+        for line in combs.chain(passes) {
+            line.fill(0.0);
+        }
+        for comb in self.combs.iter_mut().flatten() {
+            comb.dull = 0.0;
+        }
+    }
+
     fn new() -> Self {
         let comb = |length: usize| Comb {
             line: vec![0.0; length],
