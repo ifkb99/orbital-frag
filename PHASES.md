@@ -228,7 +228,7 @@ The question it answers: do lives and a clock make each fight matter? Not in it:
 
 **How a match goes**
 
-1. Waiting: with fewer than two players, you can move, shoot and respawn freely. Nothing counts.
+1. Waiting: with fewer than two players, you can move, shoot and respawn freely. Nothing counts. Someone who closed the game or reloaded the page doesn't count as a second player, although the server only drops them after five seconds.
 2. Countdown: 5 seconds, still warming up.
 3. Playing: everyone starts in a place of their own, with 20 lives, for at most 10 minutes. At 0 lives you're out, and you watch the others.
 4. Results: 12 seconds in which nobody can hurt each other. Then the next match begins by itself.

@@ -1189,6 +1189,44 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// Someone who closes the game and comes back is there twice for a few seconds.
+#[test]
+fn coming_back_alone_does_not_start_a_match() {
+    let port = free_port();
+    let host = (Ipv4Addr::LOCALHOST, port).into();
+    let mut game = Match {
+        machines: vec![server(port, None, Trouble::default())],
+    };
+    let phase = |game: &mut Match| {
+        let world = game.machines[0].world_mut();
+        *world.query::<&Phase>().single(world).unwrap()
+    };
+    let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+    tuning.lives = 20.0;
+    game.step();
+    game.machines.push(player(join(host), Trouble::default()));
+    game.run_until("the first to join", |game| {
+        game.count::<With<Player>>(1) == 1
+    });
+    game.run(2.0);
+    assert_eq!(phase(&mut game), Phase::Waiting);
+
+    // Without saying goodbye.
+    game.machines.pop();
+    game.machines.push(player(join(host), Trouble::default()));
+    game.run_until("them to be there twice", |game| {
+        game.count::<With<Player>>(0) == 2
+    });
+    game.run_until("the old one to be gone", |game| {
+        assert_eq!(phase(game), Phase::Waiting);
+        game.count::<With<Player>>(0) == 1
+    });
+    game.machines.push(player(join(host), Trouble::default()));
+    game.run_until("the match to begin with two", |game| {
+        matches!(phase(game), Phase::Countdown { .. })
+    });
+}
+
 #[test]
 fn joining_nobody_says_so() {
     let host = (Ipv4Addr::LOCALHOST, 9).into();

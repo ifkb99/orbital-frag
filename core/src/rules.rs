@@ -66,6 +66,11 @@ impl Phase {
 #[derive(Component)]
 pub struct Practice;
 
+/// On players who just joined, or whom the host hasn't heard from lately. Nobody starts a
+/// match with them. Only exists on the host.
+#[derive(Component)]
+pub struct Absent;
+
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Score {
     /// Only count during a match. Without any, you're out until the next one.
@@ -92,13 +97,14 @@ pub fn lives_for_latecomer(scores: impl Iterator<Item = Score>) -> u32 {
 pub fn advance(
     phase: Single<(&mut Phase, Has<Practice>)>,
     mut players: Query<(&Name, &mut Score, Option<&mut Dead>), With<Player>>,
+    present: Query<(), (With<Player>, Without<Absent>)>,
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
 ) {
     let (mut phase, practice) = phase.into_inner();
     let now = tick.0;
     let count = players.iter().len();
-    let enough = count >= FEWEST_PLAYERS;
+    let enough = present.iter().len() >= FEWEST_PLAYERS;
     let lives = tuning.lives.round() as u32;
     let next = match *phase {
         _ if practice || lives == 0 => Phase::Endless,
