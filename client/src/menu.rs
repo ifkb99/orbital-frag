@@ -15,6 +15,8 @@ use orbifrag_core::{net::ConnectionStatus, rules::Phase};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::command_line::find;
+#[cfg(target_family = "wasm")]
+use crate::web_page::find_server;
 use crate::{
     input::{is_captured, set_captured},
     panel,
@@ -42,6 +44,8 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Screen>()
         .add_systems(Update, notice_trouble)
         .add_systems(EguiPrimaryContextPass, show.before(panel::show));
+    #[cfg(target_family = "wasm")]
+    app.add_systems(Update, join_found_server.run_if(resource_exists::<Search>));
 }
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -54,13 +58,37 @@ enum Screen {
 /// What a click on the menu asks for.
 enum Wish {
     Play,
-    #[cfg(not(target_family = "wasm"))]
     Switch(Mode),
+    /// Like [`Wish::Switch`], to the website's server.
+    #[cfg(target_family = "wasm")]
+    PlayOnline,
     Open(Screen),
     /// Back to where you choose what to play.
     Leave,
     #[cfg(not(target_family = "wasm"))]
     Quit,
+}
+
+/// Where the server is now, once the page knows.
+#[cfg(target_family = "wasm")]
+#[derive(Resource)]
+struct Search(bevy::tasks::Task<Result<Mode, String>>);
+
+#[cfg(target_family = "wasm")]
+fn join_found_server(
+    mut search: ResMut<Search>,
+    mut commands: Commands,
+    mut switch: ResMut<Switch>,
+    mut status: ResMut<ConnectionStatus>,
+) {
+    let Some(found) = bevy::tasks::futures::check_ready(&mut search.0) else {
+        return;
+    };
+    commands.remove_resource::<Search>();
+    match found {
+        Ok(server) => switch.to(server),
+        Err(problem) => status.0 = problem,
+    }
 }
 
 /// Lets go of the mouse when the connection is gone, so that you can do something about it.
@@ -89,12 +117,17 @@ fn show(
     mut status: ResMut<ConnectionStatus>,
     mut screen: ResMut<Screen>,
     mut exit: MessageWriter<AppExit>,
+    #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
+    #[cfg(target_family = "wasm")] mut commands: Commands,
 ) -> Result {
     if is_captured(&cursor) {
         screen.set_if_neq(Screen::Main);
         return Ok(());
     }
     let in_menu = *mode == Mode::Menu;
+    let busy = !joining.is_empty();
+    #[cfg(target_family = "wasm")]
+    let busy = busy || search.is_some();
     let mut wish = None;
     // Next to the tuning panel, which is only there during a match.
     let playing = playing.is_some();
@@ -123,34 +156,37 @@ fn show(
                 wish = match *screen {
                     Screen::Settings => show_settings(ui, &mut edited, &monitors),
                     Screen::Main if in_menu => show_start(ui, &mut edited, &mut status),
-                    Screen::Main => {
-                        let joining = !joining.is_empty();
-                        show_pause(ui, &mode, &status, joining)
-                    }
+                    Screen::Main => show_pause(ui, &mode, &status, busy),
                 };
                 settings.set_if_neq(edited);
             });
         });
+    // Something else was chosen in the meantime.
+    #[cfg(target_family = "wasm")]
+    if matches!(wish, Some(Wish::Switch(_) | Wish::Leave)) {
+        commands.remove_resource::<Search>();
+    }
     match wish {
         None => {}
         Some(Wish::Play) => set_captured(&mut cursor, true),
         Some(Wish::Open(next)) => *screen = next,
-        #[cfg(not(target_family = "wasm"))]
         Some(Wish::Switch(next)) => switch.to(next),
-        Some(Wish::Leave) => {
-            #[cfg(not(target_family = "wasm"))]
-            switch.to(Mode::Menu);
-            // The page has the choice of what to play, and the server's newest address.
-            #[cfg(target_family = "wasm")]
-            crate::web_page::reload();
+        #[cfg(target_family = "wasm")]
+        Some(Wish::PlayOnline) => {
+            if !busy {
+                status.0 = "Looking for the server...".into();
+                let search = bevy::tasks::IoTaskPool::get().spawn(find_server());
+                commands.insert_resource(Search(search));
+            }
         }
+        Some(Wish::Leave) => switch.to(Mode::Menu),
         #[cfg(not(target_family = "wasm"))]
         Some(Wish::Quit) => {
             exit.write(AppExit::Success);
         }
     }
     #[cfg(target_family = "wasm")]
-    let _ = (&mut exit, &mut switch);
+    let _ = &mut exit;
     Ok(())
 }
 
@@ -160,10 +196,20 @@ fn button(ui: &mut Ui, text: &str) -> bool {
         .clicked()
 }
 
-/// Browsers have a page for this instead. They only get here if starting went wrong.
+/// The first time, the page around the game has these buttons instead.
 #[cfg(target_family = "wasm")]
 fn show_start(ui: &mut Ui, _: &mut LocalSettings, _: &mut ConnectionStatus) -> Option<Wish> {
-    button(ui, "Back").then_some(Wish::Leave)
+    let mut wish = None;
+    if button(ui, "Play online") {
+        wish = Some(Wish::PlayOnline);
+    }
+    if button(ui, "Practice alone") {
+        wish = Some(Wish::Switch(Mode::Solo));
+    }
+    if button(ui, "Settings") {
+        wish = Some(Wish::Open(Screen::Settings));
+    }
+    wish
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -206,19 +252,18 @@ fn show_start(
     wish
 }
 
-fn show_pause(ui: &mut Ui, mode: &Mode, status: &ConnectionStatus, joining: bool) -> Option<Wish> {
+fn show_pause(ui: &mut Ui, mode: &Mode, status: &ConnectionStatus, busy: bool) -> Option<Wish> {
     let mut wish = None;
     // Still joining, or it went wrong.
     let connected = mode.decides() || status.0.is_empty();
     if connected && button(ui, "Play") {
         wish = Some(Wish::Play);
     }
-    if !connected && !joining && button(ui, "Try again") {
+    if !connected && !busy && button(ui, "Try again") {
         #[cfg(not(target_family = "wasm"))]
         let again = Wish::Switch(mode.clone());
-        // The server may have a new certificate, which only the page finds out about.
         #[cfg(target_family = "wasm")]
-        let again = Wish::Leave;
+        let again = Wish::PlayOnline;
         wish = Some(again);
     }
     if button(ui, "Settings") {

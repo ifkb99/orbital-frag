@@ -678,6 +678,17 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     let (browser, _) = join_like_a_browser(&file);
     game.machines.push(browser);
     game.run_until("the next browser to join", everyone);
+
+    // It leaves and comes back, without loading the page again.
+    let mode = game.machines[2].world().resource::<Mode>().clone();
+    for (next, players) in [(Mode::Menu, 1), (mode, 2)] {
+        let mut switch = game.machines[2].world_mut().resource_mut::<Switch>();
+        switch.to(next);
+        game.run_until("the server to notice", |game| {
+            game.count::<With<Player>>(0) == players
+        });
+    }
+    game.run_until("the browser to be back", everyone);
     let status = &game.machines[1].world().resource::<ConnectionStatus>().0;
     assert_eq!(status, "", "the one who never left");
     std::fs::remove_dir_all(folder).unwrap();

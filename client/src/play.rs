@@ -59,10 +59,6 @@ pub struct Switch {
 }
 
 impl Switch {
-    #[cfg_attr(
-        target_family = "wasm",
-        expect(dead_code, reason = "browsers start anew from the page")
-    )]
     pub fn to(&mut self, mode: Mode) {
         self.to = Some(mode);
     }

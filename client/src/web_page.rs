@@ -1,36 +1,72 @@
 //! What the page around the game (web/index.html) has to say to it.
 
+use bevy::prelude::*;
+use orbifrag_core::net::PROTOCOL;
+use wasm_bindgen::prelude::wasm_bindgen;
+
 use crate::{join::Way, play::Mode};
+
+pub fn plugin(app: &mut App) {
+    app.add_systems(PostUpdate, rest_while_hidden);
+}
+
+/// The page keeps the game going for a while when its tab is hidden. Pictures that nobody
+/// sees would pile up, and freeze the game for as long when the player comes back.
+fn rest_while_hidden(mut cameras: Query<&mut Camera>) {
+    let hidden = web_sys::window()
+        .and_then(|window| window.document())
+        .is_some_and(|document| document.hidden());
+    for mut camera in &mut cameras {
+        if camera.is_active == hidden {
+            camera.is_active = !hidden;
+        }
+    }
+}
 
 fn element(id: &str) -> Option<web_sys::Element> {
     web_sys::window()?.document()?.get_element_by_id(id)
 }
 
-/// The page puts this on the canvas if the player chose to play online. It comes from the
-/// file that the core's `browsers.rs` writes.
-pub fn mode() -> Mode {
-    let canvas = element("game");
-    let read = |name| {
-        canvas
-            .as_ref()
-            .and_then(|canvas| canvas.get_attribute(name))
-    };
-    match (read("data-address"), read("data-fingerprint")) {
-        (Some(address), Some(fingerprint)) => Mode::Join {
-            host: address.parse().expect("an IP address and a port"),
-            way: Way::WebTransport { fingerprint },
-        },
-        _ => Mode::Solo,
-    }
+#[wasm_bindgen]
+extern "C" {
+    /// Reads the file that the core's `browsers.rs` writes, and puts what it says on the
+    /// canvas. Fails with a text for the player.
+    #[wasm_bindgen(js_name = findServer, catch)]
+    async fn ask_for_server() -> Result<(), wasm_bindgen::JsValue>;
 }
 
-/// Back to the page as it was before the game started.
-pub fn reload() {
-    if let Some(window) = web_sys::window()
-        && window.location().reload().is_err()
+fn on_canvas(name: &str) -> Option<String> {
+    element("game")?.get_attribute(name)
+}
+
+/// How to get to the server, if the page already looked for it.
+fn server() -> Option<Mode> {
+    Some(Mode::Join {
+        host: on_canvas("data-address")?.parse().ok()?,
+        way: Way::WebTransport {
+            fingerprint: on_canvas("data-fingerprint")?,
+        },
+    })
+}
+
+/// What the player chose on the page.
+pub fn mode() -> Mode {
+    server().unwrap_or(Mode::Solo)
+}
+
+/// Looks for the server again, because it may have a new certificate by now. If it was
+/// updated, only a new page can join it, so this one goes away.
+pub async fn find_server() -> Result<Mode, String> {
+    ask_for_server()
+        .await
+        .map_err(|problem| problem.as_string().unwrap_or_default())?;
+    if on_canvas("data-protocol") != Some(format!("{PROTOCOL:x}"))
+        && let Some(window) = web_sys::window()
+        && window.location().reload().is_ok()
     {
-        bevy::log::error!("Can't reload the page");
+        return Err("The game was updated. Loading the new version...".into());
     }
+    server().ok_or("The server's address makes no sense.".into())
 }
 
 /// Pixels of the screen for each one of the page.

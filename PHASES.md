@@ -218,7 +218,7 @@ So that friends can playtest by opening a link: https://orbifrag.nyaaa.fun, then
 - Only `orbifrag-server` lets browsers in, because they also need a website that tells them how to join. `orbifrag host` is for desktop players.
 - Tried with Chrome and Firefox
 
-**Known and left for later (Phase 6):** browsers stop the game in a hidden tab, so whoever looks away for more than a few seconds is out of the match and has to reload the page.
+**Known and left for Phase 6, which fixed it:** browsers stop the game in a hidden tab, so whoever looks away for more than a few seconds is out of the match and has to reload the page.
 
 **Done when:** a friend opens the link and plays against someone on the desktop version.
 
@@ -250,7 +250,7 @@ The question it answers: do lives and a clock make each fight matter? Not in it:
 
 - Starting the game without anything after its name opens the menu: join, host, practise, settings, quit. `orbifrag host` and `orbifrag join` still go straight into a match, and `orbifrag practice` is what starting without anything used to do.
 - Esc shows the menu during a match, next to the debug menu. Everyone sees the server's settings there, but only the host can change them.
-- In a browser, the page is the main menu, and leaving a match goes back to it.
+- In a browser, the page is the main menu at first. After that, the game has its own (since Phase 6).
 - Settings are each player's own, and are remembered: on Linux in `~/.config/orbifrag/settings.toml`, in a browser in its storage. Mouse sensitivity, roll speed, field of view, fullscreen, resolution, frame rate cap. Browsers have sharpness instead of the last three, which helps slow computers.
 - Window managers that tile, such as i3, decide the size of windows themselves. There the resolution only matters in fullscreen.
 
@@ -303,13 +303,33 @@ Ask everyone the same: When did you feel in control? When did you die without kn
 
 **Done when:** a group finishes a match and wants another.
 
-## Phase 6: Better online play (after the MVP)
+## Phase 6: Better online play (built, needs a match on the real server)
 
 Phase 3.7 made it possible to play in a browser. This makes it good. Nothing here blocks the MVP.
 
-- Browser basics: sensible behaviour when the tab loses focus, rejoining without reloading, a smaller download
-- Performance pass, since a browser runs the physics on a single thread
-- Check which browsers work
+**Looking away and coming back**
+
+- In a hidden tab, the game keeps going for two minutes, without drawing anything. After that, the server lets the player go, so that a forgotten tab doesn't take up a place.
+- "Try again", "Leave" and "Play online" work without loading the page again. If the server was updated in the meantime, the page loads itself again, because an old page can't join a new server.
+
+**Speed**
+
+- Every call from the browser into the game ran all of Bevy's start-up code again, thousands of times per second. `client/web/build.sh` explains why, and turns it off. In a full match with a processor slowed down 4 times, that took the frame rate from 23 to 42.
+- The simulation was never the problem: it takes about 2% of the time on a fast computer, even with 8 players fighting. What's left is Bevy's drawing. "Sharpness" in the settings helps if the graphics card is the slow part.
+
+**Download**
+
+- 7.8 MB instead of 12.5 MB, with Brotli compression.
+
+**Browsers**
+
+| Browser | Works? |
+|---|---|
+| Chrome | Yes, tested |
+| Edge, Brave, Opera | Should, they use the same engine as Chrome |
+| Firefox | Yes, tested |
+| Safari | Unknown. It needs WebTransport with a certificate that the server made itself. Someone with a Mac has to try |
+| Phones | No, there are no touch controls |
 
 **Done when:** a friend on another network opens a link and finishes a match against someone on the desktop version.
 

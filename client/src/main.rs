@@ -97,5 +97,7 @@ fn presentation(app: &mut App) {
         settings::plugin,
         #[cfg(not(target_family = "wasm"))]
         pacing::plugin,
+        #[cfg(target_family = "wasm")]
+        web_page::plugin,
     ));
 }
