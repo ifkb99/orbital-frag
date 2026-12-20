@@ -335,22 +335,124 @@ Phase 3.7 made it possible to play in a browser. This makes it good. Nothing her
 
 **p2p later:** browsers can't accept connections, so p2p needs WebRTC, which lightyear 0.31 doesn't include, plus a small server to introduce players to each other. Revisit it if lightyear gains WebRTC, or if running a server becomes a burden.
 
-## Later features
+## Phases 7 to 11: fun with two to four players
 
-In suggested order. Each one changes movement, so each gets its own try-it-and-see pass.
+| | |
+|---|---|
+| **Question** | Do two friends want a rematch, again and again? |
+| **Players** | 1v1 first, 4 at most. Anything that's only fun with 8 can wait |
+| **Feeling** | "I got there because I fly well, and I hit them because I saw where they were going" |
+| **Scope** | One map done really well, and the ways to move and fight in it |
+| **Not in it** | Teams, match types, server browser, lobbies, trained AI, music, announcer, player animation, laser, melee, insides of asteroids. They stay in `IDEAS.md` |
 
-1. Jump pak: short bursts of acceleration
-2. Grapple hook: asteroids first, then players (harder over a network)
-3. Scroll wheel for magnet strength
-4. More maps and weapons, finding LAN games automatically
+How every phase here goes:
 
-**Not in the MVP:** polish for online play (Phase 6), bots, accounts, progression, gamepad support, art beyond simple shapes.
+1. Build the smallest version, with its numbers in the tuning panel.
+2. You try it, alone and then with a friend. I can check that it works and stays in sync, but not whether it's fun.
+3. Keep it, change it or throw it out, before the next phase starts. Throwing something out is a good result: a few strong parts beat many weak ones.
+
+Every phase changes what machines tell each other, so each deploy means a new download for desktop players. Browser players get it by themselves.
+
+## Phase 7: Jump pak
+
+**The question:** is it more fun to change course in the air with a burst than only with guns?
+
+- One key (Shift) gives a short, strong push the way your movement keys point, or where you look if you press none. It's a burst, not flying.
+- It works with the boots on and off. With the boots off, it's the first way to steer that doesn't cost a shot.
+- It has two charges, which come back over time. The HUD shows them, and others can see and hear your burst.
+- Settings: push, length, charges, time to refill. 0 charges turns it off.
+- The log after each match also says how often each player used it, as it does for the boots.
+
+**What to try:** cross from one asteroid to the next. Dodge a rocket in the open. Then do the same with the pak turned off. Do you miss it? Do you still rocket jump?
+
+**Done when:** you miss it when it's off, and rocket jumps are still worth their health.
+
+## Phase 8: Grapple to asteroids
+
+**The question:** does it add something that the boots, guns and pak don't?
+
+- Hold a key to hook onto what you aim at, up to a maximum distance. It reels you in, and you keep your speed when you let go. Swinging around an asteroid to turn at full speed should be the best use of it.
+- It hooks onto asteroids and, from Phase 10, structures. Not onto players.
+- Others see the rope, so a grappling player is easier to predict and hit.
+- Settings: range, pull, time before the next one. A range of 0 turns it off.
+
+**What to try:** turn sharply around an asteroid without losing speed. Save yourself from drifting off. Chase someone.
+
+**Done when:** you can name a moment where only the grapple would do. If you can't, it goes, or it replaces the pak.
+
+## Phase 9: Weapons
+
+**The question:** does each weapon have its own moment?
+
+| Weapon | Its moment | What it does to you |
+|---|---|---|
+| Rocket launcher | Hitting the ground next to someone, and launching yourself | A big jump, for health |
+| Shotgun | Close, in passing | One hard kick |
+| Machine gun (new) | Someone in the air, at medium range | A steady push, so holding it is also an engine |
+
+- First, rockets become general projectiles. Then both others are mostly numbers.
+- The shotgun gets a setting for how fast its pellets fly. 0 is instant, as now. So you can compare both in one evening instead of deciding up front.
+- The machine gun fires projectiles that you have to lead. It's weaker up close than the shotgun.
+- The network has to stay calm with four people holding the trigger, so that's measured.
+
+**What to try:** win a match with each weapon alone. Then see in the log which ones people really use.
+
+**Done when:** nobody wins with only one weapon, and nobody asks what one is for.
+
+## Phase 10: The map
+
+**The question:** how much open space, and how much to hide behind?
+
+**First, so that trying is cheap**
+
+- The map moves out of the code into a file, which the host sends to everyone. The host can change it while people play, like `server.toml`. Otherwise, everyone would need a new version for every idea.
+- What now depends on the three asteroids has to come from the file: where you appear, where you look first, the middle of the arena and the practice dummies.
+
+**Two more asteroids**
+
+- Both small, and inside the space we have instead of around it. With two players, a bigger arena mostly means looking for each other.
+- The emptiest part is between the medium and the small asteroid, 93 m apart, while the other gaps are about 50 m. A first guess is one of 9 m radius at (30, 62, -20) and one of 11 m at (35, 20, -85). Then every asteroid has another one about 50 m away or closer, and no gap is below 30 m.
+
+**Structures, in three steps**
+
+1. **Cover:** walls, pillars and arches on the surface. Down stays the middle of the asteroid.
+2. **Things to stand on:** platforms, ramps and roofs. Now the game only counts you as standing when you're on the asteroid itself, so a roof would be like ice. It has to look at what's really under your feet.
+3. **In between:** a few pieces that float in open space, as cover on the way and something to grapple. The boots don't pull towards them.
+
+**A reason to move**
+
+- Health packs at a few places, which come back after a while. In a duel, whoever knows when they return decides where the next fight is. Without them, the best plan is to sit behind a wall. They're also the answer to try first for open decision 6.
+
+**Finding the balance**
+
+- Three versions of the same map, from open to crowded, to play one after another.
+- The log says how long it took until the first hit, how long people went without seeing each other, and where they died.
+- If people lose each other, try less cover first. A marker for the direction of the nearest opponent comes second.
+
+**Done when:** in a 1v1, you meet within seconds, you can get away but not hide, and every asteroid gets used.
+
+## Phase 11: Bots
+
+**The question:** can you playtest a change without calling a friend?
+
+- They're written by hand and press the same buttons as a player: no flying or aiming that you couldn't do.
+- They move around with the boots, pak and grapple, lead their shots, take cover and fetch health.
+- Three levels. They differ in reaction time, aim and how well they move, not in health or damage.
+- `bots` in `server.toml` fills a match up to that many players. One leaves when a person joins. So a stranger who opens the page always has someone to play against.
+- They can also play each other without a screen, much faster than real time. That finds crashes, places where they get stuck, weapons that win too often and parts of the map that nobody visits. It doesn't say what's fun.
+
+**Done when:** the middle level beats you sometimes, and you can tell why.
+
+## After that
+
+Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
 
 ## Decided
 
 - **Drifting away:** boots pull from any distance, so turning them on always brings you back. Going far outside the arena kills you.
 - **Camera with boots off:** you keep your orientation and look freely in any direction. It only re-levels when the boots are on.
 - **Gravity:** full strength at ground level and weaker with distance. How quickly it fades is a server setting: a free number on a slider, with suggested values in the config file's comments.
+- **Order after the MVP:** gameplay first: movement, weapons, the map, then bots written by hand. For 1v1 and up to 4 players. Two more asteroids, and a balance between open space and structures.
 - **Steering with boots off:** none. Only guns, and later the jump pak and grapple, change your path. Air strafing needs the boots on.
 
 ## Open decisions
@@ -363,5 +465,9 @@ Each has a default, so none of them blocks Phase 0.
 | 2 | Is ammo limited? | Unlimited, limited by fire rate, so recoil is always available as a way to move | Phase 2 |
 | 3 | Does your own rocket hurt you? | Yes, at reduced damage, like Quake | Phase 2 |
 | 4 | How many lives, and who wins at 10 minutes? | Decided: 20 lives. Last one standing wins; on time, most lives left, then most kills. Both are settings. | Phase 4 |
-| 5 | How many players? | Design for 2 to 8 | Phase 3 |
+| 5 | How many players? | Decided: design for 1v1 and up to 4. Servers still let 8 in. | Phase 7 |
 | 6 | Does health come back during a life? | No, for now. Slow recovery and health for kills are both server settings to try in a playtest. Without either, every rocket jump costs you for good. | Phase 5 |
+| 7 | Jump pak, grapple, or both? | Build the pak, then the grapple, and keep each only if you'd miss it | Phase 8 |
+| 8 | Does the shotgun fire projectiles? | A setting for the speed of its pellets, so that you can compare | Phase 9 |
+| 9 | What counts as a structure? | Decided: cover and things to stand on, outside. No insides for now | Phase 10 |
+| 10 | Are there health packs? | Yes, at a few places | Phase 10 |

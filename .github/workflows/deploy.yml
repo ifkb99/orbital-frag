@@ -187,4 +187,5 @@ jobs:
           else
             gh release create newest --target "$GITHUB_SHA" --title "Newest version" --notes-file notes.md
           fi
-          gh release upload newest files/* --clobber
+          # Only these. Docker also leaves records of the builds there.
+          gh release upload newest files/orbifrag-* --clobber
