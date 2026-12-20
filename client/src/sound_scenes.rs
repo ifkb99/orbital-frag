@@ -20,6 +20,7 @@ use orbifrag_core::{
 
 use crate::{
     effects::RocketModel,
+    music,
     settings::LocalSettings,
     sound::{self, Played},
     synth::{self, Sound},
@@ -454,6 +455,33 @@ fn write_scenes_to_files() {
     }
     std::fs::write("../target/sounds/scenes.txt", &list).unwrap();
     println!("{list}");
+}
+
+/// The duel with each take on the music under it, simply added at 40% of its loudness:
+/// `cargo test -p orbifrag write_duel_with_music -- --ignored`
+#[test]
+#[ignore = "writes files"]
+fn write_duel_with_music() {
+    let duel = duel();
+    for style in music::Style::ALL {
+        let mut band = music::Band::new(style);
+        // Already in the fight when it starts.
+        for _ in 0..synth::RATE * 6 {
+            band.next(1.0, 0.0);
+        }
+        let mixed: Vec<[f32; 2]> = (duel.heard.iter())
+            .map(|[left, right]| {
+                let [music_left, music_right] = band.next(1.0, 0.0);
+                [left + music_left * 0.4, right + music_right * 0.4]
+            })
+            .collect();
+        let name = format!("duel-{style:?}").to_lowercase();
+        Scene {
+            heard: mixed,
+            ..Scene::new(&[])
+        }
+        .save(&name);
+    }
 }
 
 fn rocket_model(shooter: Entity) -> RocketModel {

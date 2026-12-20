@@ -16,6 +16,8 @@ mod join;
 mod look;
 mod menu;
 #[cfg(test)]
+mod music;
+#[cfg(test)]
 mod net_tests;
 #[cfg(not(target_family = "wasm"))]
 mod pacing;
