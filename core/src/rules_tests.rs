@@ -8,7 +8,9 @@ use crate::{
     player::{self, Number},
     rules::{NO_END, Phase, Practice, Score, ticks},
     simulation_tests::windowless,
+    tally::Tallies,
     tuning::Tuning,
+    weapons::Weapon,
 };
 
 struct Match {
@@ -82,6 +84,7 @@ impl Match {
         self.app.world_mut().resource_mut::<Hits>().0.push(Hit {
             victim,
             attacker,
+            weapon: Some(Weapon::Shotgun),
             damage,
             push,
         });
@@ -302,4 +305,88 @@ fn turning_matches_off_lets_everyone_play_again() {
     game.run(0.2);
     assert_eq!(game.phase(), Phase::Endless);
     assert!(game.get::<Dead>(1).is_none());
+}
+
+#[test]
+fn health_comes_back_only_if_the_server_wants_it() {
+    let health_after = |recovery: f32, for_kill: f32| {
+        let mut game = Match::begun(3, |tuning| {
+            (tuning.health_recovery, tuning.health_for_kill) = (recovery, for_kill)
+        });
+        game.hit(1, 0, 50.0, Vec3::ZERO);
+        game.run(2.0);
+        let recovered = game.get::<Health>(0).unwrap().0;
+        game.kill(0, 1);
+        (recovered, game.get::<Health>(0).unwrap().0)
+    };
+    assert_eq!(health_after(0.0, 0.0), (50.0, 50.0));
+    let (recovered, after) = health_after(4.0, 0.0);
+    assert!((57.0..=59.0).contains(&recovered) && after < 60.0);
+    assert_eq!(health_after(0.0, 30.0), (50.0, 80.0));
+    // Never more than full.
+    assert_eq!(health_after(40.0, 70.0), (FULL_HEALTH, FULL_HEALTH));
+}
+
+#[test]
+fn killing_yourself_or_each_other_gives_no_health() {
+    let mut game = Match::begun(2, |tuning| {
+        (tuning.health_recovery, tuning.health_for_kill) = (20.0, 50.0)
+    });
+    game.kill(0, 0);
+    assert_eq!(game.get(0), Some(Health(0.0)));
+    game.run(0.3);
+    // Both in the same tick.
+    let (a, b) = (game.players[0], game.players[1]);
+    for (attacker, victim) in [(a, b), (b, a)] {
+        game.app.world_mut().resource_mut::<Hits>().0.push(Hit {
+            victim,
+            attacker: Some(attacker),
+            weapon: Some(Weapon::RocketLauncher),
+            damage: 1000.0,
+            push: Vec3::ZERO,
+        });
+    }
+    game.app.update();
+    for player in 0..2 {
+        assert_eq!(game.get(player), Some(Health(0.0)));
+        assert!(game.get::<Dead>(player).is_some());
+    }
+}
+
+#[test]
+fn the_host_counts_what_everyone_did_in_a_match() {
+    let mut game = Match::new(2, |tuning| tuning.lives = 3.0);
+    game.run(0.5);
+    // The warm-up doesn't count.
+    game.hit(0, 1, 10.0, Vec3::ZERO);
+    game.run(0.6);
+    game.hit(0, 1, 30.0, Vec3::ZERO);
+    game.hit(1, 1, 20.0, Vec3::ZERO);
+    game.kill(0, 1);
+    game.run(0.3);
+    game.lose_in_space(1);
+    game.run(0.3);
+    game.kill(1, 1);
+    game.run(0.1);
+    assert!(matches!(game.phase(), Phase::Results { .. }));
+    // Nor does what comes after it.
+    game.hit(0, 1, 10.0, Vec3::ZERO);
+
+    let tallies = &game.app.world().resource::<Tallies>().0;
+    let (first, second) = (&tallies[&game.players[0]], &tallies[&game.players[1]]);
+    assert_eq!((first.shotgun.damage, first.shotgun.kills), (80.0, 1));
+    assert_eq!((first.rockets.damage, first.killed), (0.0, 0));
+    assert_eq!((second.shotgun.damage, second.rocket_jumps), (0.0, 1));
+    let deaths = (
+        second.killed,
+        second.lost_in_space,
+        second.blew_themselves_up,
+    );
+    assert_eq!(deaths, (1, 1, 1));
+    assert!(second.alive < first.alive && first.alive < 1.0);
+    let line = first.to_string();
+    assert!(
+        line.starts_with("Player 1: alive for 1 s") && line.contains("80 damage, 1 kills"),
+        "{line}"
+    );
 }

@@ -3,7 +3,7 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::{arena, combat, movement, rules, tuning, weapons};
+use crate::{arena, combat, movement, rules, tally, tuning, weapons};
 
 /// Simulation ticks per second. The frame rate is independent of this.
 pub const TICK_RATE: f64 = 64.0;
@@ -25,6 +25,7 @@ pub fn plugin(app: &mut App) {
             arena::plugin,
             combat::plugin,
             weapons::plugin,
+            tally::plugin,
         ))
         // In a fixed order, so that the same inputs always give the same result. The
         // physics step follows in FixedPostUpdate.
@@ -40,6 +41,7 @@ pub fn plugin(app: &mut App) {
                 combat::forget_landed_hits.run_if(rules::decides),
                 combat::kill_lost_players.run_if(rules::decides),
                 combat::apply_hits,
+                combat::recover.run_if(rules::decides),
                 combat::respawn,
                 rules::choose_places.run_if(rules::decides),
             )

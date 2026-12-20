@@ -21,6 +21,7 @@ use crate::{
     play::{Mode, Switch},
     settings::{
         FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES, SHARPNESSES,
+        VOLUMES,
     },
 };
 
@@ -275,9 +276,12 @@ fn show_settings(
             ROLL_SPEEDS,
             "°/s",
         );
+        let percent = |value: f64, _| format!("{:.0}%", value * 100.0);
+        ui.label("Volume");
+        ui.add(Slider::new(&mut settings.volume, VOLUMES).custom_formatter(percent));
+        ui.end_row();
         if in_browser {
             ui.label("Sharpness");
-            let percent = |value: f64, _| format!("{:.0}%", value * 100.0);
             ui.add(Slider::new(&mut settings.sharpness, SHARPNESSES).custom_formatter(percent));
             ui.end_row();
             return;

@@ -21,7 +21,11 @@ Every push to `main` (except for `.md` files) runs `.github/workflows/deploy.yml
 both images, pushes them to ghcr.io, and if all of that worked, has the VPS run them with `deploy.sh`. If the new version doesn't
 answer, `deploy.sh` puts the previous one back.
 
-**A deploy ends the match that's being played.** Everyone has to start the game again to rejoin.
+**A deploy ends the match that's being played.** Everyone has to join again. If something about the messages between
+game and server changed, desktop players also need the new version.
+
+After the deploy, the same workflow puts the desktop versions for Windows and Linux on GitHub, under the release
+`newest`. The page links to them.
 
 ## One-time setup
 

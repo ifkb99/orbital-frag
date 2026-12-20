@@ -1,3 +1,9 @@
+// The finished game shouldn't open a terminal next to its window.
+#![cfg_attr(
+    all(target_family = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 #[cfg(not(target_family = "wasm"))]
 mod command_line;
 mod dummies;
@@ -16,7 +22,10 @@ mod perf;
 mod play;
 mod scenery;
 mod settings;
+mod sound;
+mod synth;
 mod view;
+mod voice;
 #[cfg(target_family = "wasm")]
 mod web_page;
 
@@ -81,6 +90,7 @@ fn presentation(app: &mut App) {
         view::plugin,
         scenery::plugin,
         effects::plugin,
+        sound::plugin,
         hud::plugin,
         panel::plugin,
         menu::plugin,

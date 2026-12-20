@@ -21,6 +21,7 @@ mod rules_tests;
 pub mod simulation;
 #[cfg(test)]
 mod simulation_tests;
+pub mod tally;
 pub mod tuning;
 pub mod weapons;
 pub mod windowless;

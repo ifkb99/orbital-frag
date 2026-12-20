@@ -21,6 +21,8 @@ pub struct LocalSettings {
     pub resolution: Option<(u32, u32)>,
     /// How finely browsers draw, where 1 is every pixel of the screen.
     pub sharpness: f32,
+    /// From 0, silent, to 1.
+    pub volume: f32,
     /// Where to join, as last typed.
     pub address: String,
 }
@@ -29,6 +31,7 @@ pub const SENSITIVITIES: RangeInclusive<f32> = 0.5..=40.0;
 pub const ROLL_SPEEDS: RangeInclusive<f32> = 20.0..=360.0;
 pub const FIELDS_OF_VIEW: RangeInclusive<f32> = 50.0..=110.0;
 pub const FRAME_RATES: RangeInclusive<f32> = 0.0..=500.0;
+pub const VOLUMES: RangeInclusive<f32> = 0.0..=1.0;
 pub const SHARPNESSES: RangeInclusive<f32> = 0.25..=1.0;
 const SMALLEST_FRAME_RATE: f32 = 30.0;
 
@@ -42,6 +45,7 @@ impl Default for LocalSettings {
             fullscreen: false,
             resolution: None,
             sharpness: 1.0,
+            volume: 0.7,
             // The public server.
             address: "72.62.114.183".into(),
         }
@@ -66,6 +70,7 @@ impl LocalSettings {
             ),
             (&mut self.max_fps, FRAME_RATES, normal.max_fps),
             (&mut self.sharpness, SHARPNESSES, normal.sharpness),
+            (&mut self.volume, VOLUMES, normal.volume),
         ] {
             *value = if value.is_finite() {
                 value.clamp(*range.start(), *range.end())
@@ -202,17 +207,19 @@ mod tests {
     #[test]
     fn old_and_broken_files_still_give_a_playable_game() {
         // From a version that didn't have the rest yet, and one that had more.
-        let text = "field_of_view = 90.0\nvolume = 0.5";
+        let text = "field_of_view = 90.0\nsmell = 0.5";
         let read = toml::from_str::<LocalSettings>(text).unwrap();
         assert_eq!(read.field_of_view, 90.0);
         assert_eq!(read.max_fps, 240.0);
 
         let text = "mouse_sensitivity = nan\nfield_of_view = 4000.0\nmax_fps = 1.0\n\
+                    volume = 3.0\n\
                     resolution = [3, 4]";
         let read = toml::from_str::<LocalSettings>(text).unwrap().sane();
         let expected = LocalSettings {
             field_of_view: 110.0,
             max_fps: 30.0,
+            volume: 1.0,
             ..default()
         };
         assert_eq!(read, expected);
