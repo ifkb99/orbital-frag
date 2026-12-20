@@ -763,6 +763,46 @@ fn everyone_agrees_on_how_many_rockets_are_in() {
     assert_eq!((left(&both[0]), both[0].reload), (1, None));
 }
 
+/// Whoever stays where they are isn't sent again and again, so a machine that got it wrong
+/// can't count on being told. It has to notice that nothing changed.
+#[test]
+fn being_wrong_about_someone_who_stays_put_is_corrected() {
+    for (dedicated, floating) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut game = Match::new(dedicated, 2, BAD_WIFI);
+        let names = [game.own_name(1), game.own_name(2)];
+        if floating {
+            for machine in 1..=2 {
+                game.control(machine, |controls| controls.boots = false);
+            }
+            // Or the boots would still pull for a moment after they're put there.
+            game.run(0.3);
+            for (machine, name) in names.iter().enumerate() {
+                let at = Vec3::new(machine as f32 * 20.0, -100.0, 0.0);
+                game.place(name, at, Vec3::ZERO);
+            }
+        }
+        game.run(1.0);
+        for who in &names {
+            let player = game.find(1, who);
+            let place = game.whereabouts(0, who);
+            let world = game.machines[1].world_mut();
+            let wrong = (player, place + Vec3::splat(2.0), Vec3::ZERO);
+            world.resource_mut::<Moves>().0.push(wrong);
+            game.run_until("the mistake", |game| {
+                game.machines[1].world().resource::<Moves>().0.is_empty()
+            });
+            let off = |game: &Match| game.whereabouts(1, who).distance(place);
+            assert!(off(&game) > 1.0, "it never got {who} wrong");
+            game.run(1.0);
+            let off = off(&game);
+            assert!(
+                off < 0.05,
+                "still {off} m off about {who}, floating: {floating}"
+            );
+        }
+    }
+}
+
 /// As many as the game is made for, all holding the trigger, on a server of their own.
 #[test]
 fn four_people_shooting_do_not_flood_the_network() {
@@ -829,11 +869,12 @@ fn four_people_shooting_do_not_flood_the_network() {
         rates[1].0
     };
     let calm = measure((None, 0.0));
+    // Nobody moves, so hardly anything changes. It was 45 when all of it was sent anyway.
+    assert!(calm < 30.0, "{calm} kB/s while nothing happens");
     for case in [(Weapon::MachineGun, 0.0), (Weapon::Shotgun, 120.0)] {
         let extra = measure((Some(case.0), case.1)) - calm;
         println!("{extra:.1} kB/s more than when nobody shoots");
-        // Not as a multiple: how much there is without shooting depends on the frame rate.
-        // On a busy computer, this still varies by 20.
+        // On a busy computer, this varies by 20.
         assert!(extra < 120.0, "{extra} kB/s more with {case:?}");
     }
 }

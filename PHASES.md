@@ -335,7 +335,7 @@ Phase 3.7 made it possible to play in a browser. This makes it good. Nothing her
 
 **p2p later:** browsers can't accept connections, so p2p needs WebRTC, which lightyear 0.31 doesn't include, plus a small server to introduce players to each other. Revisit it if lightyear gains WebRTC, or if running a server becomes a burden.
 
-## Phases 7 to 11: fun with two to four players
+## Phases 7 to 12: fun with two to four players
 
 | | |
 |---|---|
@@ -449,7 +449,7 @@ Direct hits with rockets do 113 a second from any distance, or 90 with reloading
 | Machine gun | 16 m/s, without jerks |
 | Shotgun | 27 m/s, in three kicks |
 
-- With four people holding the trigger on a bad connection and shooting into open space, machine guns add 50 to 60 kB per second to what each one receives, which is about 45 without any shooting. The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
+- With four people holding the trigger on a bad connection and shooting into open space, machine guns add 50 to 60 kB per second to what each one receives, which is about 14 while nobody does anything (45 before Phase 11). The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
 - When someone lets go of the trigger or switches weapons, the others may see one or two bullets more than were really fired. They never hurt anyone.
 
 **What to try:** win a match with each weapon alone. Then see in the log which ones people really use.
@@ -500,7 +500,30 @@ Direct hits with rockets do 113 a second from any distance, or 90 with reloading
 
 **Done when:** in a 1v1, you meet within seconds, you can get away but not hide, and every asteroid gets used.
 
-## Phase 11: Bots
+## Phase 11: Less network traffic (in progress)
+
+**The question:** what do we send that nobody needs?
+
+Built:
+
+- **Inputs go out once per tick.** Before, every frame sent them again, so one fast computer made more traffic for everyone.
+- **What stayed the same stays home.** Positions and speeds were sent 64 times a second even when everyone stood still, because the simulation overwrites them with the same values. Someone who's wrong about a player who stays put gets corrected anyway, and a test checks it.
+- **Inputs take 8 bytes instead of 31.** Your own machine rounds your aim the same way before using it, by at most 2 cm at 100 m, so that everyone works with exactly the same one.
+
+What each of four players downloads and uploads while everyone runs, turns and shoots, in kB per second:
+
+| Everyone at | Before | Now |
+|---|---|---|
+| 60 fps | 56 down, 12 up | 34 down, 5 up |
+| 144 fps | 101 down, 28 up | 34 down, 7 up |
+| 240 fps | 146 down, 45 up | 33 down, 7 up |
+| 60 fps, standing still | 33 down, 5 up | 16 down, 4 up |
+
+General compression (LZ4) saved only 1 or 2 more on top of packed inputs.
+
+Being looked into: 128 ticks a second, fewer and fuller packets, how often the host's corrections need to go out, and why others' movement makes your computer replay ticks on most frames.
+
+## Phase 12: Bots
 
 **The question:** can you playtest a change without calling a friend?
 

@@ -103,6 +103,11 @@ impl Plugin for Play {
             FixedPreUpdate,
             send_controls.in_set(InputSystems::WriteClientInputs),
         )
+        // Not every frame: without a new tick, there's nothing new to say.
+        .configure_sets(
+            PostUpdate,
+            InputSystems::PrepareInputMessage.run_if(has_ticked),
+        )
         // Before messages go out in PostUpdate. A host's goodbye gets lost if it has to
         // wait for the next frame.
         .add_systems(Update, (smooth_between_ticks, switch))
@@ -219,12 +224,18 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
     Ok(())
 }
 
+/// Whether there was a tick since the last frame.
+fn has_ticked(timeline: Res<LocalTimeline>, mut last: Local<Option<u32>>) -> bool {
+    let tick = timeline.tick().0;
+    last.replace(tick) != Some(tick)
+}
+
 fn send_controls(
     controls: Res<Controls>,
     mut player: Query<&mut ActionState<PlayerInput>, With<InputMarker<PlayerInput>>>,
 ) {
     for mut state in &mut player {
-        state.0 = controls.0.clone();
+        state.0 = controls.rounded();
     }
 }
 

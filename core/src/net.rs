@@ -10,7 +10,10 @@
 
 use std::time::Duration;
 
-use bevy::{ecs::entity::MapEntities, prelude::*};
+use bevy::{
+    ecs::{change_detection::Tick, component::Mutable, entity::MapEntities},
+    prelude::*,
+};
 use lightyear::{
     avian3d::plugin::LightyearAvianPlugin,
     input::config::InputConfig,
@@ -38,7 +41,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_000c;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_000d;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -178,6 +181,30 @@ pub fn shots_differ(confirmed: &InFlight, predicted: &InFlight) -> bool {
                 || a.start.distance(b.start) > 0.02
                 || a.aim != b.aim
         })
+}
+
+/// The last value of a part of something that really was different, and when that was.
+#[derive(Component)]
+pub struct Known<C>(Option<(C, Tick)>);
+
+impl<C> Default for Known<C> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+/// Everything that counts as changed gets sent, even if it was only overwritten with the
+/// same value. Our own systems and the physics do that on every tick. Others take silence
+/// as "still the same", so whoever was wrong finds out anyway.
+pub fn skip_what_stayed_the_same<C: Component<Mutability = Mutable> + Clone + PartialEq>(
+    mut all: Query<(&mut C, &mut Known<C>), Changed<C>>,
+) {
+    for (mut now, mut known) in &mut all {
+        match &known.0 {
+            Some((value, since)) if *value == *now => now.set_last_changed(*since),
+            _ => known.0 = Some((now.clone(), now.last_changed())),
+        }
+    }
 }
 
 fn follow_tick(timeline: Res<LocalTimeline>, mut tick: ResMut<CurrentTick>) {

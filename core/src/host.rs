@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use avian3d::prelude::Position;
+use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 use lightyear::{
     connection::client_of::ClientOf,
@@ -20,7 +20,10 @@ use crate::{
     combat::{Hurt, Referee},
     controls::PlayerInput,
     map::Map,
-    net::{News, NewsChannel, PROTOCOL, SharedMap, SharedTuning, Trouble},
+    net::{
+        Known, News, NewsChannel, PROTOCOL, SharedMap, SharedTuning, Trouble,
+        skip_what_stayed_the_same,
+    },
     player::{self, Number},
     rules::{self, Phase, Practice, Score},
     simulation::TICK_RATE,
@@ -77,6 +80,16 @@ pub fn plugin(app: &mut App) {
     .add_systems(
         Update,
         (share_tuning, share_map, share_news).run_if(resource_exists::<Referee>),
+    )
+    .add_systems(
+        FixedLast,
+        (
+            skip_what_stayed_the_same::<Position>,
+            skip_what_stayed_the_same::<Rotation>,
+            skip_what_stayed_the_same::<LinearVelocity>,
+            skip_what_stayed_the_same::<AngularVelocity>,
+        )
+            .run_if(resource_exists::<Referee>),
     )
     .add_observer(welcome_machine)
     .add_observer(spawn_player);
@@ -172,6 +185,12 @@ fn shared_player() -> impl Bundle {
         PredictionTarget::to_clients(NetworkTarget::All),
         // What players look like is up to each machine.
         DisableReplicateHierarchy,
+        (
+            Known::<Position>::default(),
+            Known::<Rotation>::default(),
+            Known::<LinearVelocity>::default(),
+            Known::<AngularVelocity>::default(),
+        ),
     )
 }
 
