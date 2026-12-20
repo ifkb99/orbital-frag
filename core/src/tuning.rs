@@ -93,7 +93,7 @@ impl Default for Tuning {
             rocket_recoil: 3.0,
             rocket_magazine: 4.0,
             rocket_reload: 2.0,
-            shotgun_speed: 0.0,
+            shotgun_speed: 120.0,
             shotgun_delay: 0.9,
             shotgun_damage: 8.0,
             shotgun_spread: 6.0,
