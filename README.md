@@ -1,0 +1,78 @@
+# Orbifrag
+
+A fast arena shooter in an asteroid field, for two to four players. Mag boots hold you to whichever asteroid is
+nearest; turn them off and you drift with all the speed you had, so the fights happen on the ground, in the air and
+in between. A jump pak and a grapple get you across the gaps. You fight with a rocket launcher, a shotgun and a
+machine gun. Bots fill in when friends aren't around.
+
+**Play:** open https://orbifrag.nyaaa.fun in a browser, or download the desktop version for Windows or Linux from
+there. Both join the same public server.
+
+## Controls
+
+| Key | |
+|---|---|
+| WASD | move |
+| Space | jump (hold it to keep hopping) |
+| Shift | jump pak: a burst where the movement keys point |
+| Middle click, C | grapple: hold it to hook on to what you aim at |
+| Right click, F | mag boots on and off |
+| Left click | shoot |
+| 1, 2, 3 | rocket launcher, shotgun, machine gun |
+| R | reload |
+| Q, E | roll, with the boots off |
+| Tab | scores |
+| Esc | menu |
+
+## Playing with friends
+
+- **Online:** everyone opens the website or runs `orbifrag join 72.62.114.183`. Type a name on the start screen,
+  or the server picks one; a second "Ana" becomes "Ana 2".
+- **On your own network:** one of you clicks "Host a match" in the menu (or runs `orbifrag host`), and the others
+  join the address it shows. The host's firewall has to let in UDP port 5888.
+- **Alone:** `orbifrag practice`, with dummies to shoot at. The menu (Esc) can add bots to play against.
+
+## Running a server
+
+`orbifrag-server` hosts a match without a window. Bots keep it at four players while anyone is there.
+
+```sh
+orbifrag-server                        # desktop players, on UDP 5888
+orbifrag-server browsers PUBLIC_IP     # browsers too, on UDP 5889
+```
+
+The rules are in `server.toml`, and the map in `map.toml`. [SERVER.md](SERVER.md) explains every setting, how to
+change them with a file of your own, and how to run the server with Docker. [deploy/README.md](deploy/README.md)
+describes the public server: how it's set up, and how a push to `main` deploys it.
+
+## Building from source
+
+You need Rust 1.100 or newer and, on Linux, the ALSA, udev and Wayland development packages (on Debian:
+`libasound2-dev libudev-dev libwayland-dev pkg-config`).
+
+```sh
+cargo play               # the game, with the debug menu, in the menu
+cargo play practice      # straight into practice
+cargo serve              # a server, with the same settings files
+cargo test               # everything; the network tests run in real time
+```
+
+`cargo play` and `cargo serve` build with the `dev` feature, which adds the debug menu: every setting as a slider,
+what the bots are thinking, and how long each frame takes. `client/web/build.sh` builds the browser version.
+
+## How it's made
+
+- **Rust** with **Bevy** for the game, **avian3d** for physics, and **lightyear** for networking.
+- `core/`: everything the game and the server share. Movement, weapons, match rules, the map, bots and networking.
+- `client/`: the game itself: what you see and hear, the menu, the desktop and browser versions.
+- `server/`: the dedicated server, which builds without any graphics.
+
+Every machine simulates everyone from the keys they press, and the host decides what really happened. When a guess
+was wrong, the game rolls back and replays the ticks since. Desktop players connect over plain UDP, and browsers
+over WebTransport.
+
+## The plan
+
+- [PHASES.md](PHASES.md): how the game was built, phase by phase, and what comes next.
+- [IDEAS.md](IDEAS.md): everything that might come later, ranked by how hard it is.
+- [BOTS.md](BOTS.md): research into how bots in other shooters work.

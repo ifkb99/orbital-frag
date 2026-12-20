@@ -55,7 +55,12 @@ fn main() -> AppExit {
         trouble: default(),
     };
 
-    let settings = LocalSettings::load();
+    #[cfg_attr(not(target_family = "wasm"), expect(unused_mut))]
+    let mut settings = LocalSettings::load();
+    #[cfg(target_family = "wasm")]
+    if let Some(name) = web_page::name() {
+        settings.name = name;
+    }
     let mut app = App::new();
     app.add_plugins((
         window(&settings),

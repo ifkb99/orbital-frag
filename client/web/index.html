@@ -22,6 +22,10 @@
       }
       button:hover, button:focus-visible { background: #24304a; }
       button:disabled { opacity: 0.5; cursor: default; }
+      input {
+        box-sizing: border-box; width: 240px; padding: 11px; border: 1px solid #56607a; border-radius: 6px;
+        background: #0a0e18; color: inherit; font: inherit; text-align: center;
+      }
       small { color: #8891a5; font-size: 14px; }
       a { color: #a9b8dc; }
     </style>
@@ -31,6 +35,7 @@
     <div id="screen"><canvas id="game"></canvas></div>
     <div id="start">
       <h1>Orbifrag</h1>
+      <input id="name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="nickname" />
       <button id="online" disabled>Play online</button>
       <button id="alone" disabled>Practice alone</button>
       <p id="problem"></p>
@@ -43,13 +48,19 @@
     <div id="status" hidden>Loading…</div>
     <script type="module">
       import init from "./pkg/orbifrag.js";
-      const [game, start, problem, status, online, alone] = ["game", "start", "problem", "status", "online", "alone"]
-        .map((id) => document.getElementById(id));
+      const [game, start, problem, status, online, alone, name] =
+        ["game", "start", "problem", "status", "online", "alone", "name"].map((id) => document.getElementById(id));
+      // The game saves it here too, when it's changed in its menu. src/web_page.rs reads it from the canvas.
+      const NAME = "orbifrag-name";
+      try { name.value = localStorage.getItem(NAME) ?? ""; } catch {}
+      name.addEventListener("keydown", (event) => { if (event.key === "Enter") online.click(); });
       // Download it while the player is still choosing.
       const download = fetch("./pkg/orbifrag_bg.wasm");
       download.catch(() => {}); // Noticed below.
 
       async function play() {
+        game.dataset.name = name.value;
+        try { localStorage.setItem(NAME, name.value); } catch {}
         start.remove();
         status.hidden = false;
         try {

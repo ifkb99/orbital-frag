@@ -37,7 +37,7 @@ Until this is done, the images still build, but the deploy job fails.
 From this repository's main folder, on your own computer:
 
 ```sh
-ssh djneko@72.62.114.183 'mkdir -p ~/orbifrag-deploy'
+ssh djneko@72.62.114.183 'mkdir -p ~/orbifrag-deploy/settings'
 scp deploy/compose.yml deploy/deploy.sh djneko@72.62.114.183:orbifrag-deploy/
 ```
 
@@ -103,7 +103,11 @@ Optional: a name instead of the number. In Cloudflare's DNS settings, add an A r
 
 ## Day to day
 
-- **Change the settings** (gravity, weapons, ...): edit `server.toml`, commit, push. The same goes for the map, in `map.toml`.
+- **Change the settings** (gravity, weapons, bots, ...): for good, edit `server.toml`, commit, push. The same goes
+  for the map, in `map.toml`. To try something without a deploy, put only the settings you want to change in
+  `~/orbifrag-deploy/settings/server.toml` on the VPS, then `docker compose restart server`. A `settings/map.toml`
+  there replaces the map as soon as you save it. `compose.yml` mounts that folder read-only, and a deploy leaves it
+  alone. [SERVER.md](../SERVER.md) explains every setting.
 - **Look at the logs**: `cd ~/orbifrag-deploy && docker compose logs -f server`
 - **Roll back**: Actions → the Deploy run of the commit you want → re-run the **deploy** job. Or on the VPS:
   `~/orbifrag-deploy/deploy.sh <commit sha>`, with all 64 characters (`git rev-parse HEAD`).

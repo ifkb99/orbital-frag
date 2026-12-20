@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 
 use bevy::prelude::*;
 use lightyear::prelude::{
-    client::{ClientPlugins, Connect, Disconnect, NetcodeClient, input::InputSystems},
+    client::{ClientPlugins, Connect, Connected, Disconnect, NetcodeClient, input::InputSystems},
     input::native::{ActionState, InputMarker},
     server::{NetcodeServer, Stop},
     *,
@@ -15,7 +15,7 @@ use orbifrag_core::{
     controls::{Controls, PlayerInput},
     host::{self, Host, MOST_PLAYERS},
     map::Map,
-    net::{self, ConnectionStatus, SharedTuning, Trouble},
+    net::{self, ConnectionStatus, Introduction, IntroductionChannel, SharedTuning, Trouble},
     player::{LocalPlayer, Player},
     simulation::TickRate,
     tuning::Tuning,
@@ -25,6 +25,7 @@ use orbifrag_core::{
 use crate::{
     dummies,
     join::{self, Way},
+    settings::LocalSettings,
 };
 
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
@@ -111,7 +112,8 @@ impl Plugin for Play {
         // Before messages go out in PostUpdate. A host's goodbye gets lost if it has to
         // wait for the next frame.
         .add_systems(Update, (smooth_between_ticks, switch))
-        .add_observer(notice_own_player);
+        .add_observer(notice_own_player)
+        .add_observer(introduce);
     }
 }
 
@@ -231,6 +233,21 @@ fn send_controls(
 ) {
     for mut state in &mut player {
         state.0 = controls.rounded();
+    }
+}
+
+/// Tells the host what we want to be called, which also works when we're the host. Without a
+/// name, the host picks one.
+fn introduce(
+    new: On<Add<Connected>>,
+    mut connections: Query<&mut MessageSender<Introduction>, With<Client>>,
+    settings: Option<Res<LocalSettings>>,
+) {
+    let name = settings.map(|it| it.name.clone()).unwrap_or_default();
+    if let Ok(mut sender) = connections.get_mut(new.entity)
+        && !name.trim().is_empty()
+    {
+        sender.send::<IntroductionChannel>(Introduction { name });
     }
 }
 

@@ -38,8 +38,11 @@ USER player
 WORKDIR /home/player
 COPY server.toml map.toml ./
 # The server writes here how browsers can join, and the website shows it to them.
-RUN mkdir browsers
+RUN mkdir browsers settings
 VOLUME /home/player/browsers
+# Settings and a map from outside, over the ones above (SERVER.md). Usually mounted
+# read-only from the machine.
+VOLUME /home/player/settings
 # The second one is for browsers.
 EXPOSE 5888/udp 5889/udp
 # lightyear reports every input that reaches the server late as an error, in ten long

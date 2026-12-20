@@ -29,7 +29,7 @@ use orbifrag_core::{
     health_packs::HealthPacks,
     host::{self, DedicatedServer, MOST_PLAYERS, own_address},
     map::{Built, FOR_TESTS, Map, Place},
-    net::{ConnectionStatus, Trouble, shots_differ},
+    net::{ConnectionStatus, Introduction, IntroductionChannel, Trouble, shots_differ},
     player::{self, LocalPlayer, Player, SpawnPoint},
     rules::{Phase, Score},
     shapes::Kind,
@@ -661,6 +661,61 @@ fn bots_keep_a_server_full_while_anyone_is_there() {
     assert!(matches!(phase(&mut game), Phase::Playing { .. }));
     game.machines.truncate(1);
     game.run_until("everyone to go", |game| counts(game) == (0, 0));
+}
+
+/// Everyone sees the name each person chose, the host's own too, and a second "Ana" isn't
+/// mistaken for the first.
+#[test]
+fn everyone_sees_the_names_people_chose() {
+    let port = free_port();
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    let named = |mode, name: &str| {
+        let mut machine = player(mode, default());
+        machine.insert_resource(LocalSettings {
+            name: name.into(),
+            ..default()
+        });
+        machine
+    };
+    let mut game = Match {
+        machines: vec![named(Mode::Host { port }, "Ana")],
+    };
+    let names = |game: &mut Match, machine: usize| {
+        let world = game.machines[machine].world_mut();
+        let mut names: Vec<String> = (world.query_filtered::<&Name, With<Player>>().iter(world))
+            .map(|name| name.as_str().to_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    game.run_until("the host's name", |game| names(game, 0) == ["Ana"]);
+    // One after the other, so that it's clear who comes second.
+    for (name, becomes) in [
+        ("Ana", "Ana 2"),
+        (" ana\u{200b}", "ana 3"),
+        ("", "Player 4"),
+    ] {
+        game.machines.push(named(join(address), name));
+        game.run_until(becomes, |game| {
+            names(game, 0).iter().any(|it| it == becomes)
+        });
+    }
+    let wanted = ["Ana", "Ana 2", "Player 4", "ana 3"]
+        .map(String::from)
+        .to_vec();
+    game.run_until("the names everywhere", |game| {
+        (0..4).all(|machine| names(game, machine) == wanted)
+    });
+    // Choosing again doesn't count: names change once per connection.
+    let world = game.machines[1].world_mut();
+    let mut sender = (world.query_filtered::<&mut lightyear::prelude::MessageSender<Introduction>, With<lightyear::prelude::Client>>())
+        .single_mut(world)
+        .unwrap();
+    sender.send::<IntroductionChannel>(Introduction {
+        name: "Someone else".into(),
+    });
+    game.run(1.0);
+    assert_eq!(names(&mut game, 0), wanted);
 }
 
 /// As when you host, add a bot, and then a friend comes along.

@@ -16,7 +16,8 @@ use orbifrag_core::{
     host::{self, MOST_PLAYERS},
     net::ConnectionStatus,
     player::Player,
-    rules::Phase,
+    rules::{Phase, Practice},
+    tuning::Tuning,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -129,6 +130,7 @@ fn show(
     mut status: ResMut<ConnectionStatus>,
     mut screen: ResMut<Screen>,
     players: Query<Has<Bot>, With<Player>>,
+    (practice, tuning): (Query<(), With<Practice>>, Res<Tuning>),
     mut exit: MessageWriter<AppExit>,
     #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
     mut commands: Commands,
@@ -169,7 +171,10 @@ fn show(
                 wish = match *screen {
                     Screen::Settings => show_settings(ui, &mut edited, &monitors),
                     Screen::Main if in_menu => show_start(ui, &mut edited, &mut status),
-                    Screen::Main => show_pause(ui, &mode, &status, busy, &players),
+                    Screen::Main => {
+                        let by_hand = host::bots_by_hand(!practice.is_empty(), &tuning);
+                        show_pause(ui, &mode, &status, busy, &players, by_hand)
+                    }
                 };
                 settings.set_if_neq(edited);
             });
@@ -216,10 +221,23 @@ fn button(ui: &mut Ui, text: &str) -> bool {
         .clicked()
 }
 
+/// Others see it on the scoreboard, in the kill feed and in announcements.
+fn ask_for_name(ui: &mut Ui, settings: &mut LocalSettings) {
+    ui.label("Your name:");
+    ui.add(
+        egui::TextEdit::singleline(&mut settings.name)
+            .char_limit(host::LONGEST_NAME)
+            .hint_text("Chosen for you if empty")
+            .desired_width(f32::INFINITY),
+    );
+    ui.add_space(6.0);
+}
+
 /// The first time, the page around the game has these buttons instead.
 #[cfg(target_family = "wasm")]
-fn show_start(ui: &mut Ui, _: &mut LocalSettings, _: &mut ConnectionStatus) -> Option<Wish> {
+fn show_start(ui: &mut Ui, settings: &mut LocalSettings, _: &mut ConnectionStatus) -> Option<Wish> {
     let mut wish = None;
+    ask_for_name(ui, settings);
     if button(ui, "Play online") {
         wish = Some(Wish::PlayOnline);
     }
@@ -239,6 +257,7 @@ fn show_start(
     status: &mut ConnectionStatus,
 ) -> Option<Wish> {
     let mut wish = None;
+    ask_for_name(ui, settings);
     ui.label("Address of the server, or of whoever hosts:");
     let typed =
         ui.add(egui::TextEdit::singleline(&mut settings.address).desired_width(f32::INFINITY));
@@ -278,17 +297,20 @@ fn show_pause(
     status: &ConnectionStatus,
     busy: bool,
     players: &Query<Has<Bot>, With<Player>>,
+    // Otherwise the server's `bots` setting adds and removes them.
+    bots_by_hand: bool,
 ) -> Option<Wish> {
     let mut wish = None;
+    let bots_by_hand = mode.decides() && bots_by_hand;
     // Still joining, or it went wrong.
     let connected = mode.decides() || status.0.is_empty();
     if connected && button(ui, "Play") {
         wish = Some(Wish::Play);
     }
-    if mode.decides() && players.iter().len() < MOST_PLAYERS && button(ui, "Add a bot") {
+    if bots_by_hand && players.iter().len() < MOST_PLAYERS && button(ui, "Add a bot") {
         wish = Some(Wish::AddBot);
     }
-    if mode.decides() && players.iter().any(|is_bot| is_bot) && button(ui, "Send the bots away") {
+    if bots_by_hand && players.iter().any(|is_bot| is_bot) && button(ui, "Send the bots away") {
         wish = Some(Wish::RemoveBots);
     }
     if !connected && !busy && button(ui, "Try again") {

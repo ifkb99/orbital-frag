@@ -20,7 +20,7 @@ use crate::{
     health_packs::HealthPacks,
     map::Map,
     net::{
-        Known, News, NewsChannel, PROTOCOL, SharedMap, SharedTuning, Trouble,
+        Introduction, Known, News, NewsChannel, PROTOCOL, SharedMap, SharedTuning, Trouble,
         skip_what_stayed_the_same,
     },
     player::{self, Number, Player},
@@ -87,6 +87,8 @@ pub fn plugin(app: &mut App) {
             share_news,
             notice_absence,
             fill_with_bots,
+            hear_introductions,
+            name_players,
         )
             .run_if(resource_exists::<Referee>),
     )
@@ -226,6 +228,111 @@ pub fn add_bot(mut newcomers: Newcomers) {
     spawned.insert(bots::mind(seed.into()));
 }
 
+/// The longest name, in characters.
+pub const LONGEST_NAME: usize = 20;
+
+/// What someone asked to be called, kept on their connection until they have a player.
+#[derive(Component)]
+struct Introduced(String);
+
+/// On a connection whose player has been named. Once per connection, so that nobody can
+/// fill the log or the kill feed by renaming themselves all the time.
+#[derive(Component)]
+struct Named;
+
+fn hear_introductions(
+    mut machines: Query<(Entity, &mut MessageReceiver<Introduction>, Has<Named>)>,
+    mut commands: Commands,
+) {
+    for (machine, mut receiver, named) in &mut machines {
+        // Only the newest counts, and only before it was used.
+        if let Some(introduction) = receiver.receive().last()
+            && !named
+        {
+            commands
+                .entity(machine)
+                .insert(Introduced(introduction.name));
+        }
+    }
+}
+
+fn name_players(
+    machines: Query<(Entity, &Introduced)>,
+    mut players: Query<(Entity, &ControlledBy, &mut Name), With<Player>>,
+    mut commands: Commands,
+) {
+    for (machine, wanted) in &machines {
+        let Some(player) = (players.iter())
+            .find(|(_, controlled, _)| controlled.owner == machine)
+            .map(|(player, ..)| player)
+        else {
+            // Not there yet.
+            continue;
+        };
+        commands
+            .entity(machine)
+            .remove::<Introduced>()
+            .insert(Named);
+        let Some(wanted) = clean_name(&wanted.0) else {
+            continue;
+        };
+        let taken: Vec<String> = (players.iter())
+            .filter(|(other, ..)| *other != player)
+            .map(|(.., name)| name.as_str().to_owned())
+            .collect();
+        let name = unique_name(&wanted, &taken);
+        let (.., mut old) = players.get_mut(player).expect("found above");
+        if old.as_str() != name {
+            info!("{} is now called {name}", old.as_str());
+            *old = Name::new(name);
+        }
+    }
+}
+
+/// A name from a stranger, made safe to show everywhere: in the game, in logs and later on
+/// web pages. Plain letters and digits, spaces, and a little punctuation, on one line and
+/// not too long. Everything else goes: symbols, characters that hide or turn text around,
+/// marks piled on top of letters, and letters of other alphabets. The game's font has
+/// nothing else, so two such names would look the same, and letters that look like ours
+/// could pass for someone else.
+pub fn clean_name(raw: &str) -> Option<String> {
+    /// Enough for any honest name, so that a huge one is no work.
+    const LONGEST_RAW: usize = 200;
+    const PUNCTUATION: &str = "-_.'!?#&+*()[]";
+    let kept: String = (raw.chars().take(LONGEST_RAW))
+        .filter_map(|c| {
+            if c.is_ascii_alphanumeric() || PUNCTUATION.contains(c) {
+                Some(c)
+            } else if c.is_whitespace() || c.is_control() {
+                Some(' ')
+            } else {
+                None
+            }
+        })
+        .collect();
+    let words: Vec<&str> = kept.split_whitespace().collect();
+    let name: String = words.join(" ").chars().take(LONGEST_NAME).collect();
+    let name = name.trim_end().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// `wanted`, or with a number after it if someone else has that name already. Names that
+/// only differ in capitals count as the same.
+pub fn unique_name(wanted: &str, taken: &[String]) -> String {
+    let is_taken = |name: &str| {
+        taken
+            .iter()
+            .any(|it| it.to_lowercase() == name.to_lowercase())
+    };
+    if !is_taken(wanted) {
+        return wanted.to_owned();
+    }
+    (2..)
+        .map(|number| format!("{wanted} {number}"))
+        .find(|name| !is_taken(name))
+        .expect("there are fewer players than numbers")
+}
+
 /// Keeps a match others can join at [`Tuning::bots`] players while anyone is there, by adding
 /// or removing one bot at a time. People count from the moment they join, and until they're
 /// gone, so that a bad connection doesn't swap bots in and out.
@@ -236,10 +343,10 @@ fn fill_with_bots(
     practice: Query<(), With<Practice>>,
     tuning: Res<Tuning>,
 ) {
-    let wanted = tuning.bots.round().clamp(0.0, MOST_PLAYERS as f32) as usize;
-    if wanted == 0 || !practice.is_empty() {
+    if bots_by_hand(!practice.is_empty(), &tuning) {
         return;
     }
+    let wanted = tuning.bots.round().clamp(0.0, MOST_PLAYERS as f32) as usize;
     let people = people.iter().len();
     let wanted = if people == 0 {
         0
@@ -261,6 +368,11 @@ fn fill_with_bots(
     }
 }
 
+/// Whether people add and remove bots themselves, or [`Tuning::bots`] does.
+pub fn bots_by_hand(practice: bool, tuning: &Tuning) -> bool {
+    practice || tuning.bots.round() < 1.0
+}
+
 /// All of them.
 pub fn remove_bots(mut commands: Commands, bots: Query<Entity, With<Bot>>) {
     for bot in &bots {
@@ -270,7 +382,16 @@ pub fn remove_bots(mut commands: Commands, bots: Query<Entity, With<Bot>>) {
 
 #[derive(SystemParam)]
 pub struct Newcomers<'w, 's> {
-    players: Query<'w, 's, (&'static Number, &'static Position, &'static Score)>,
+    players: Query<
+        'w,
+        's,
+        (
+            &'static Number,
+            &'static Position,
+            &'static Score,
+            &'static Name,
+        ),
+    >,
     phase: Single<'w, 's, &'static Phase>,
     map: Res<'w, Map>,
     commands: Commands<'w, 's>,
@@ -282,16 +403,22 @@ impl Newcomers<'_, '_> {
         let number = (0..MOST_PLAYERS)
             .find(|number| !players.iter().any(|(taken, ..)| taken.0 == *number))
             .unwrap_or_default();
-        let place =
-            rules::safest_place(&self.map, players.iter().map(|(_, position, _)| position.0))
-                .unwrap_or(self.map.start(0));
+        let place = rules::safest_place(
+            &self.map,
+            players.iter().map(|(_, position, ..)| position.0),
+        )
+        .unwrap_or(self.map.start(0));
         let lives = match **self.phase {
             Phase::Playing { .. } => {
-                rules::lives_for_latecomer(players.iter().map(|(.., score)| *score))
+                rules::lives_for_latecomer(players.iter().map(|(_, _, score, _)| *score))
             }
             _ => 0,
         };
-        let name = format!("{kind} {}", number + 1);
+        let taken: Vec<String> = players
+            .iter()
+            .map(|(.., name)| name.as_str().to_owned())
+            .collect();
+        let name = unique_name(&format!("{kind} {}", number + 1), &taken);
         info!("{name} joined");
         let mut spawned = self.commands.spawn((
             Name::new(name),
@@ -383,5 +510,38 @@ mod udp {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
         socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
         Some(socket.local_addr().ok()?.ip())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_cleaned_up() {
+        let clean = |raw: &str| clean_name(raw).unwrap_or_default();
+        assert_eq!(clean("  Ana  "), "Ana");
+        assert_eq!(clean("Ana\n\tthe rocket"), "Ana the rocket");
+        // Hidden characters, and ones that turn text around.
+        assert_eq!(clean("\u{202e}An\u{200b}a\u{2066}"), "Ana");
+        assert_eq!(clean_name(" \u{feff}\u{200d} "), None);
+        // Marks piled on letters, symbols, and what would mean something on a web page.
+        assert_eq!(clean("A\u{301}\u{300}\u{336}na™ ★"), "Ana");
+        assert_eq!(clean("<b>Ana</b> & \"co\""), "bAnab & co");
+        // Letters the game's font can't draw, which would look like nothing or like ours.
+        assert_eq!(clean("Zoë 東京 [x]"), "Zo [x]");
+        assert_eq!(clean("\u{410}na"), "na");
+        assert_eq!(clean_name("\u{3164}\u{115f}\u{1160}\u{ffa0}"), None);
+        assert_eq!(clean(&"x".repeat(40)).chars().count(), LONGEST_NAME);
+        assert_eq!(clean_name(&" ".repeat(1_000_000)), None);
+    }
+
+    #[test]
+    fn the_same_name_twice_gets_a_number() {
+        let taken = |names: &[&str]| names.iter().map(|it| it.to_string()).collect::<Vec<_>>();
+        assert_eq!(unique_name("Ana", &taken(&["Bot 2"])), "Ana");
+        assert_eq!(unique_name("Ana", &taken(&["Ana"])), "Ana 2");
+        assert_eq!(unique_name("ana", &taken(&["Ana", "Ana 2"])), "ana 3");
+        assert_eq!(unique_name("Player 2", &taken(&["Player 2"])), "Player 2 2");
     }
 }

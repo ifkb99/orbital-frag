@@ -1,7 +1,8 @@
 ORBIFRAG
 
 Start orbifrag (orbifrag.exe on Windows). The menu lets you join, host or
-practise. The address that's already filled in is the public server.
+practise. The address that's already filled in is the public server. Type your
+name at the top, or the server picks one for you.
 
 Windows warns about programs it doesn't know. To start the game anyway, click
 "More info", then "Run anyway".

@@ -49,6 +49,11 @@ fn server() -> Option<Mode> {
     })
 }
 
+/// The name typed on the page, if the page asked.
+pub fn name() -> Option<String> {
+    on_canvas("data-name")
+}
+
 /// What the player chose on the page.
 pub fn mode() -> Mode {
     server().unwrap_or(Mode::Solo)
