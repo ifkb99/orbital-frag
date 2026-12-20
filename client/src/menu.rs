@@ -29,9 +29,10 @@ use crate::{
 
 const WIDTH: f32 = 300.0;
 
-const KEYS: [(&str, &str); 8] = [
+const KEYS: [(&str, &str); 9] = [
     ("WASD", "move"),
     ("Space", "jump (hold to keep hopping)"),
+    ("Shift", "jump pak, where the keys point"),
     ("Right click, F", "mag boots on/off"),
     ("Left click", "shoot"),
     ("1, 2", "rocket launcher, shotgun"),

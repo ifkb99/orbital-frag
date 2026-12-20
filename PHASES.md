@@ -353,7 +353,7 @@ How every phase here goes:
 
 Every phase changes what machines tell each other, so each deploy means a new download for desktop players. Browser players get it by themselves.
 
-## Phase 7: Jump pak
+## Phase 7: Jump pak (done)
 
 **The question:** is it more fun to change course in the air with a burst than only with guns?
 
@@ -366,6 +366,16 @@ Every phase changes what machines tell each other, so each deploy means a new do
 **What to try:** cross from one asteroid to the next. Dodge a rocket in the open. Then do the same with the pak turned off. Do you miss it? Do you still rocket jump?
 
 **Done when:** you miss it when it's off, and rocket jumps are still worth their health.
+
+**First numbers:** a burst gives 10 m/s over 0.2 s, and each of the two charges takes 4 s to come back. Straight up, a jump reaches 1.2 m, with one burst 5.3 m, with both 13 m, and a rocket jump 19 m. With 12 m/s, both bursts went as high as the rocket, for free.
+
+**Good to know:**
+
+- Each burst takes a new press. Holding the key does nothing more. A second press during a burst waits for its end.
+- The direction is fixed when you press, so you can look elsewhere during the burst.
+- On the ground, a burst goes along it even if you look down a little, and friction waits until it's over.
+
+**Verdict:** it stays. Steering in open space is the best part. Two ideas for later are in `IDEAS.md`: the second charge as a pickup, and bursts straight up and down.
 
 ## Phase 8: Grapple to asteroids
 
@@ -467,7 +477,7 @@ Each has a default, so none of them blocks Phase 0.
 | 4 | How many lives, and who wins at 10 minutes? | Decided: 20 lives. Last one standing wins; on time, most lives left, then most kills. Both are settings. | Phase 4 |
 | 5 | How many players? | Decided: design for 1v1 and up to 4. Servers still let 8 in. | Phase 7 |
 | 6 | Does health come back during a life? | No, for now. Slow recovery and health for kills are both server settings to try in a playtest. Without either, every rocket jump costs you for good. | Phase 5 |
-| 7 | Jump pak, grapple, or both? | Build the pak, then the grapple, and keep each only if you'd miss it | Phase 8 |
+| 7 | Jump pak, grapple, or both? | The pak stays. The grapple only if you'd miss it | Phase 8 |
 | 8 | Does the shotgun fire projectiles? | A setting for the speed of its pellets, so that you can compare | Phase 9 |
 | 9 | What counts as a structure? | Decided: cover and things to stand on, outside. No insides for now | Phase 10 |
 | 10 | Are there health packs? | Yes, at a few places | Phase 10 |

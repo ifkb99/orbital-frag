@@ -23,7 +23,9 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | 3 | Title screen with logo and floating level | 2 | Low | |
 | 4 | A nearby sun, dark sides of asteroids | 2 | Low | Best as part of a new map |
 | 5 | Find LAN games automatically | 2 | Low | |
-| 6 | Jump pak | 2 | Medium | |
+| 6 | Jump pak (built) | 2 | Medium | |
+| 6a | The second pak charge as a pickup | 1, after 8 | Medium | 8 |
+| 6b | Pak bursts straight up and down | 1 | Medium | |
 | 7 | Announcer voice | 2 | Medium | Someone's voice, or a synthetic one |
 | 8 | Weapon, health and armor pickups | 2 | Medium | |
 | 9 | Simple computer opponents, written by hand | 2 | Low | |
@@ -57,6 +59,13 @@ These three and the boots are the core loop. Everything else is tuned around the
 **1. Scroll wheel for boot strength.** The boots become a number instead of on or off, in the inputs and in `movement.rs`. The doubt is whether anyone adjusts it during a fight, when on and off is one click. Scroll is also how most people switch weapons.
 
 **6. Jump pak.** A key, a charge that refills, and a push. The code is much like weapon recoil, which already works over the network. The doubts are design: which way it pushes, how it differs with the boots on and off, and whether it makes rocket jumps pointless.
+
+**6a. The second charge as a pickup.** Everyone starts with one charge and finds the other on the map, which gives people a place to fight over. Without it, dodging twice in a row is gone for most, so try `pak_charges = 1` first to see how that feels. Open: is it lost when you die?
+
+**6b. Bursts up and down.** Now you have to look up or down for that. Ways to try, all small:
+- Space or another key together with Shift: up or down, as your body is turned.
+- Tapping a direction twice. Easy to do by accident while strafing, and it delays nothing only if the first tap already moves you.
+- Ctrl for down. In a browser, Ctrl with W closes the tab, and a page can't prevent that. So it can't be the only way.
 
 **16. Grapple to asteroids.** The rope is easy to add to `movement.rs`, and the network replays it like everything else there. Making it feel good is the hard part: does it pull you, or do you swing? How does it end? Expect many tries. It also competes with the boots, which already bring you back from anywhere.
 

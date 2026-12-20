@@ -11,9 +11,11 @@ use orbifrag_core::{
     combat::{Dead, Health, Hurt},
     controls::Controls,
     net::ConnectionStatus,
+    pak::Pak,
     player::{Grounded, LocalPlayer, Player, RADIUS},
     rules::{self, Phase, Score},
     simulation::{CurrentTick, TICK_RATE},
+    tuning::Tuning,
     weapons::Weapon,
 };
 
@@ -28,6 +30,7 @@ pub fn plugin(app: &mut App) {
                 update_corner,
                 update_connection,
                 update_status,
+                update_charges,
                 update_clock,
                 update_situation,
                 update_scores,
@@ -66,6 +69,13 @@ struct Crosshair {
     hit: f32,
     killed: bool,
 }
+
+/// One box for each charge of the jump pak, close to where you look anyway.
+#[derive(Component)]
+struct Charge(usize);
+
+/// The boxes there are. More charges than that still work.
+const CHARGES: usize = 5;
 
 /// Tints the whole screen when you get hurt. From 1 down to 0.
 #[derive(Component, Default)]
@@ -119,6 +129,30 @@ fn spawn_hud(mut commands: Commands) {
             BackgroundColor::default(),
         )],
     ));
+    let boxes = (0..CHARGES).map(|i| {
+        (
+            Charge(i),
+            Node {
+                height: px(5),
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+        )
+    });
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            top: percent(54),
+            justify_content: JustifyContent::Center,
+            column_gap: px(5),
+            ..default()
+        })
+        .with_children(|row| {
+            for charge in boxes {
+                row.spawn(charge);
+            }
+        });
     let centered = |top| Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -351,6 +385,36 @@ fn update_status(
         velocity.length(),
         health.0.ceil()
     )));
+}
+
+/// Bright ones are ready. The next one grows until it is.
+fn update_charges(
+    mut boxes: Query<(&Charge, &mut Node, &mut BackgroundColor)>,
+    player: Option<Single<&Pak, (With<LocalPlayer>, Without<Dead>)>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    watched: Res<Watched>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+) {
+    const WIDTH: f32 = 22.0;
+
+    // The menu would be behind them.
+    let pak = player.filter(|_| watched.0.is_none() && is_captured(&cursor));
+    for (charge, mut node, mut color) in &mut boxes {
+        let exists = (charge.0 as f32) < tuning.pak_charges.round();
+        let filled = pak.as_ref().filter(|_| exists).map_or(0.0, |pak| {
+            (pak.charges(tick.0, &tuning) - charge.0 as f32).clamp(0.0, 1.0)
+        });
+        let (width, shade) = match filled {
+            0.0 => (0.0, Color::NONE),
+            1.0 => (WIDTH, Color::srgba(1.0, 0.75, 0.2, 0.9)),
+            _ => (WIDTH * filled, Color::srgba(1.0, 1.0, 1.0, 0.3)),
+        };
+        if node.width != px(width) {
+            node.width = px(width);
+        }
+        color.set_if_neq(BackgroundColor(shade));
+    }
 }
 
 fn react_to_hurt(

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     combat::{Dead, FULL_HEALTH, Health, Referee},
+    pak::Pak,
     player::{self, Appeared, PLACES, Player, SpawnPoint},
     simulation::{CurrentTick, TICK_RATE},
     tuning::Tuning,
@@ -175,6 +176,7 @@ pub fn start_afresh(
             &mut Health,
             &mut Gun,
             &mut Rockets,
+            &mut Pak,
             &mut Appeared,
         ),
         With<Player>,
@@ -184,14 +186,24 @@ pub fn start_afresh(
     if !phase.starts_on(tick.0) {
         return;
     }
-    for (player, spawn, mut position, mut velocity, mut health, mut gun, mut rockets, mut seen) in
-        &mut players
+    for (
+        player,
+        spawn,
+        mut position,
+        mut velocity,
+        mut health,
+        mut gun,
+        mut rockets,
+        mut pak,
+        mut seen,
+    ) in &mut players
     {
         position.0 = spawn.0;
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
         *gun = Gun::default();
         *rockets = Rockets::default();
+        *pak = Pak::default();
         seen.0 = tick.0;
         commands.entity(player).remove::<Dead>();
     }

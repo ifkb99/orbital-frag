@@ -24,6 +24,10 @@ pub struct Tuning {
     pub jump_speed: f32,
     pub air_speed: f32,
     pub air_acceleration: f32,
+    pub pak_charges: f32,
+    pub pak_refill: f32,
+    pub pak_push: f32,
+    pub pak_length: f32,
     pub rocket_speed: f32,
     pub rocket_delay: f32,
     pub rocket_damage: f32,
@@ -60,6 +64,10 @@ impl Default for Tuning {
             jump_speed: 8.0,
             air_speed: 0.9,
             air_acceleration: 10.0,
+            pak_charges: 2.0,
+            pak_refill: 4.0,
+            pak_push: 10.0,
+            pak_length: 0.2,
             rocket_speed: 50.0,
             rocket_delay: 0.8,
             rocket_damage: 90.0,
@@ -95,6 +103,7 @@ pub struct Setting<'a> {
 }
 
 const MOVEMENT: &str = "Movement";
+const PAK: &str = "Jump pak";
 const ROCKETS: &str = "Rocket launcher";
 const SHOTGUN: &str = "Shotgun";
 const HEALTH: &str = "Health";
@@ -134,6 +143,15 @@ impl Tuning {
                  Small values are what make bunny hopping a skill."),
             setting(MOVEMENT, "air_acceleration", 0.0..=100.0, &mut self.air_acceleration,
                 "How sharply you can steer in the air. Fades along with the pull."),
+            setting(PAK, "pak_charges", 0.0..=5.0, &mut self.pak_charges,
+                "How many bursts you can have saved up. 0 turns the jump pak off."),
+            setting(PAK, "pak_refill", 0.5..=15.0, &mut self.pak_refill,
+                "Seconds until one of them is back. They come back one after the other."),
+            setting(PAK, "pak_push", 0.0..=40.0, &mut self.pak_push,
+                "Speed that one burst gives you, in m/s. For comparison: a jump gives 8, the\n\
+                 shotgun 9 and a rocket at your feet about 18."),
+            setting(PAK, "pak_length", 0.0..=1.0, &mut self.pak_length,
+                "Seconds that a burst takes. 0 is a single kick."),
             setting(ROCKETS, "rocket_speed", 10.0..=150.0, &mut self.rocket_speed,
                 "How fast rockets fly, in m/s."),
             setting(ROCKETS, "rocket_delay", 0.1..=3.0, &mut self.rocket_delay,

@@ -7,9 +7,10 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use crate::{
     combat::{Dead, Hurt},
     controls::PlayerInput,
+    pak::Pak,
     player::Player,
     rules::{self, Phase},
-    simulation::Simulation,
+    simulation::{CurrentTick, Simulation},
     weapons::{Shot, Weapon},
 };
 
@@ -31,6 +32,8 @@ pub struct Tally {
     /// In m. Divided by the time, it gives the average speed.
     pub travelled: f32,
     pub top_speed: f32,
+    /// Of the jump pak.
+    pub bursts: u32,
     pub rockets: Used,
     pub shotgun: Used,
     /// Hit by their own rocket, and lived.
@@ -62,12 +65,14 @@ impl std::fmt::Display for Tally {
         let alive = self.alive.max(f32::EPSILON);
         write!(
             f,
-            "{}: alive for {:.0} s, boots off {:.0}% of it. Speed: average {:.0} m/s, top {:.0}",
+            "{}: alive for {:.0} s, boots off {:.0}% of it. Speed: average {:.0} m/s, top {:.0}. \
+             Jump pak: {} bursts",
             self.name,
             self.alive,
             self.boots_off / alive * 100.0,
             self.travelled / alive,
             self.top_speed,
+            self.bursts,
         )?;
         for (name, used) in [("Rockets", self.rockets), ("Shotgun", self.shotgun)] {
             let Used {
@@ -90,11 +95,22 @@ impl std::fmt::Display for Tally {
 
 fn count(
     phase: Option<Single<&Phase>>,
-    players: Query<(Entity, &Name, &PlayerInput, &LinearVelocity, Has<Dead>), With<Player>>,
+    players: Query<
+        (
+            Entity,
+            &Name,
+            &PlayerInput,
+            &LinearVelocity,
+            &Pak,
+            Has<Dead>,
+        ),
+        With<Player>,
+    >,
     mut shots: MessageReader<Shot>,
     mut hurt: MessageReader<Hurt>,
     mut tallies: ResMut<Tallies>,
     mut was_playing: Local<bool>,
+    tick: Res<CurrentTick>,
     time: Res<Time>,
 ) {
     let playing = matches!(phase.as_deref(), Some(Phase::Playing { .. }));
@@ -111,7 +127,7 @@ fn count(
     *was_playing = playing;
 
     let dt = time.delta_secs();
-    for (player, name, input, velocity, dead) in &players {
+    for (player, name, input, velocity, pak, dead) in &players {
         let tally = tallies.0.entry(player).or_default();
         if tally.name.is_empty() {
             tally.name = name.to_string();
@@ -121,6 +137,7 @@ fn count(
             tally.alive += dt;
             tally.travelled += speed * dt;
             tally.top_speed = tally.top_speed.max(speed);
+            tally.bursts += u32::from(pak.burst.is_some_and(|burst| burst.began_at == tick.0));
             if !input.boots {
                 tally.boots_off += dt;
             }

@@ -14,6 +14,7 @@ pub mod host;
 pub mod logging;
 pub mod movement;
 pub mod net;
+pub mod pak;
 pub mod player;
 pub mod rules;
 #[cfg(test)]

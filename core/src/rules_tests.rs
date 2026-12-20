@@ -5,6 +5,7 @@ use bevy::prelude::*;
 
 use crate::{
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
+    controls::PlayerInput,
     player::{self, Number},
     rules::{NO_END, Phase, Practice, Score, ticks},
     simulation_tests::windowless,
@@ -363,7 +364,12 @@ fn the_host_counts_what_everyone_did_in_a_match() {
     game.hit(0, 1, 30.0, Vec3::ZERO);
     game.hit(1, 1, 20.0, Vec3::ZERO);
     game.kill(0, 1);
-    game.run(0.3);
+    for pressed in [true, false, true, false] {
+        let player = game.players[0];
+        let mut input = game.app.world_mut().get_mut::<PlayerInput>(player).unwrap();
+        input.pak = pressed;
+        game.run(0.075);
+    }
     game.lose_in_space(1);
     game.run(0.3);
     game.kill(1, 1);
@@ -376,6 +382,7 @@ fn the_host_counts_what_everyone_did_in_a_match() {
     let (first, second) = (&tallies[&game.players[0]], &tallies[&game.players[1]]);
     assert_eq!((first.shotgun.damage, first.shotgun.kills), (80.0, 1));
     assert_eq!((first.rockets.damage, first.killed), (0.0, 0));
+    assert_eq!((first.bursts, second.bursts), (2, 0));
     assert_eq!((second.shotgun.damage, second.rocket_jumps), (0.0, 1));
     let deaths = (
         second.killed,

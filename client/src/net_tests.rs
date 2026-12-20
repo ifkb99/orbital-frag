@@ -331,6 +331,7 @@ fn move_about(dedicated: bool, trouble: Trouble) {
                 controls.movement = [Vec2::Y, Vec2::ONE, Vec2::NEG_X, Vec2::ZERO][n as usize % 4];
                 controls.jump = n.is_multiple_of(3);
                 controls.boots = !n.is_multiple_of(5);
+                controls.pak = n % 4 == 1;
                 controls.look *= Quat::from_rotation_y(0.4);
             });
         }
@@ -340,6 +341,7 @@ fn move_about(dedicated: bool, trouble: Trouble) {
         game.control(machine, |controls| {
             controls.movement = Vec2::ZERO;
             controls.jump = false;
+            controls.pak = false;
             controls.boots = true;
         });
     }
@@ -730,6 +732,7 @@ fn a_long_fight_stays_fair_and_fast() {
                 controls.movement = [Vec2::Y, Vec2::ONE, Vec2::NEG_X, Vec2::NEG_Y][n % 4];
                 controls.jump = n.is_multiple_of(3);
                 controls.boots = !n.is_multiple_of(11);
+                controls.pak = n % 6 == 1;
                 controls.weapon = [Weapon::RocketLauncher, Weapon::Shotgun][n / 5 % 2];
                 controls.fire = true;
             });

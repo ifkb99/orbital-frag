@@ -9,6 +9,7 @@ Windows warns about programs it doesn't know. To start the game anyway, click
 Controls
   WASD              move
   Space             jump (hold it to keep hopping)
+  Shift             jump pak: a burst where the movement keys point
   Right click, F    mag boots on/off
   Left click        shoot
   1, 2              rocket launcher, shotgun
