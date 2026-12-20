@@ -10,6 +10,7 @@ use crate::{
     arena::{AsteroidField, Attraction},
     combat::Dead,
     controls::PlayerInput,
+    grapple::Grapple,
     pak::Pak,
     player::{self, Grounded, Player},
     simulation::CurrentTick,
@@ -32,6 +33,7 @@ pub fn move_players(
             &mut LinearVelocity,
             &mut Grounded,
             &Pak,
+            &Grapple,
         ),
         (With<Player>, Without<Dead>),
     >,
@@ -41,7 +43,7 @@ pub fn move_players(
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
-    for (input, position, mut rotation, mut velocity, mut grounded, pak) in &mut players {
+    for (input, position, mut rotation, mut velocity, mut grounded, pak, grapple) in &mut players {
         // With the boots off nothing touches your momentum.
         grounded.0 = false;
         if !input.boots {
@@ -51,6 +53,11 @@ pub fn move_players(
             continue;
         };
         let up = attraction.up;
+        rotation.0 = turned_upright(rotation.0, up, UPRIGHT_SPEED * dt);
+        if grapple.hook.is_some() && !near_ground(&attraction) {
+            // The boots would only work against the rope.
+            continue;
+        }
         let pull = pull(&attraction, &tuning);
 
         // Split the velocity, so that climbing and falling never affect steering.
@@ -90,7 +97,6 @@ pub fn move_players(
         rising -= pull * dt;
 
         velocity.0 = sliding + up * rising;
-        rotation.0 = turned_upright(rotation.0, up, UPRIGHT_SPEED * dt);
     }
 }
 

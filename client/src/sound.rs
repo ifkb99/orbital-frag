@@ -11,6 +11,7 @@ use orbifrag_core::{
     arena::AsteroidField,
     combat::{Dead, Hurt},
     controls::Controls,
+    grapple::Grapple,
     pak::Pak,
     player::{LocalPlayer, RADIUS},
     rules::Phase,
@@ -39,6 +40,7 @@ pub fn plugin(app: &mut App) {
                     hear_hits,
                     hear_boots,
                     hear_bursts,
+                    hear_grapples,
                     hear_landings,
                     hear_the_match,
                     hear_the_volume,
@@ -227,26 +229,64 @@ fn hear_boots(
     *were_on = on;
 }
 
+/// When each player last did something.
+#[derive(Default)]
+struct Heard(HashMap<Entity, u32>);
+
+impl Heard {
+    /// Replaying old ticks may move it a little, but doesn't make it a new one. And whoever
+    /// just joined hasn't missed anything.
+    fn is_new(&mut self, player: Entity, at: u32, now: u32) -> bool {
+        /// In ticks. Nobody presses a key twice as quickly as that.
+        const SAME: u32 = 4;
+        /// In ticks. Later than that, it wouldn't belong to anything you see.
+        const RECENT: u32 = 32;
+
+        let last = self.0.insert(player, at);
+        last.is_none_or(|last| last.abs_diff(at) >= SAME) && now.abs_diff(at) <= RECENT
+    }
+}
+
+fn hear_grapples(
+    grapples: Query<(Entity, &Grapple, &Transform, Has<LocalPlayer>), Changed<Grapple>>,
+    tick: Res<CurrentTick>,
+    mut heard: Local<Heard>,
+    mut holding: Local<bool>,
+    mut speakers: Speakers,
+) {
+    for (player, grapple, body, is_local) in &grapples {
+        if is_local {
+            if *holding && grapple.hook.is_none() {
+                speakers.play(Sound::Unhook, 0.2, 1.0);
+            }
+            *holding = grapple.hook.is_some();
+        }
+        let Some(hook) = grapple.hook else {
+            continue;
+        };
+        if !heard.is_new(player, hook.since, tick.0) {
+            continue;
+        }
+        let speed = vary(hook.since);
+        if is_local {
+            speakers.play(Sound::Hook, 0.35, speed);
+        } else {
+            speakers.play_at(Sound::Hook, body.translation, 0.5, GUN_REACH, speed);
+        }
+    }
+}
+
 fn hear_bursts(
     paks: Query<(Entity, &Pak, &Transform, Has<LocalPlayer>), Changed<Pak>>,
     tick: Res<CurrentTick>,
-    mut heard: Local<HashMap<Entity, u32>>,
+    mut heard: Local<Heard>,
     mut speakers: Speakers,
 ) {
-    /// In ticks. Nobody presses a key twice as quickly as that.
-    const SAME: u32 = 4;
-    /// In ticks. Later than that, it wouldn't belong to anything you see.
-    const RECENT: u32 = 32;
-
     for (player, pak, body, is_local) in &paks {
         let Some(burst) = pak.burst else {
             continue;
         };
-        // Replaying old ticks may move it a little, but doesn't make it a new one. And
-        // whoever just joined hasn't missed anything.
-        let last = heard.insert(player, burst.began_at);
-        let again = last.is_some_and(|last| last.abs_diff(burst.began_at) < SAME);
-        if again || tick.0.abs_diff(burst.began_at) > RECENT {
+        if !heard.is_new(player, burst.began_at, tick.0) {
             continue;
         }
         let speed = vary(burst.began_at);

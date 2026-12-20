@@ -18,6 +18,8 @@ pub struct PlayerInput {
     pub jump: bool,
     /// Held down, but only the press counts: one burst of the jump pak.
     pub pak: bool,
+    /// Held down: hooks on to the asteroid you aim at, until you let go of the key.
+    pub grapple: bool,
     /// Whether the mag boots are on.
     pub boots: bool,
     /// Held down: shoots as often as the weapon allows.
@@ -32,6 +34,7 @@ impl Default for PlayerInput {
             movement: Vec2::ZERO,
             jump: false,
             pak: false,
+            grapple: false,
             boots: true,
             fire: false,
             weapon: Weapon::default(),

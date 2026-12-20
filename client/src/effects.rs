@@ -5,6 +5,7 @@ use bevy::{light::NotShadowCaster, platform::collections::HashSet, prelude::*};
 use orbifrag_core::{
     combat::Dead,
     controls::{Controls, PlayerInput},
+    grapple::Grapple,
     pak::Pak,
     player::{LocalPlayer, Player, RADIUS},
     simulation::CurrentTick,
@@ -23,6 +24,7 @@ pub fn plugin(app: &mut App) {
                 turn_visors,
                 hide_bodies,
                 show_held_gun,
+                show_ropes,
             ),
             (show_shots, show_explosions, leave_trails, show_bursts),
             fade_puffs,
@@ -47,6 +49,7 @@ struct Looks {
     glow: Handle<StandardMaterial>,
     smoke: Handle<StandardMaterial>,
     spark: Handle<StandardMaterial>,
+    rope: Handle<StandardMaterial>,
 }
 
 impl FromWorld for Looks {
@@ -68,6 +71,7 @@ impl FromWorld for Looks {
         let glow = unlit(1.0, 0.55, 0.15);
         let smoke = unlit(0.28, 0.26, 0.26);
         let spark = unlit(1.0, 0.85, 0.5);
+        let rope = unlit(0.25, 0.85, 1.0);
         let mut lit = |r, g, b, roughness| {
             materials.add(StandardMaterial {
                 base_color: LinearRgba::rgb(r, g, b).into(),
@@ -86,6 +90,7 @@ impl FromWorld for Looks {
             glow,
             smoke,
             spark,
+            rope,
         }
     }
 }
@@ -224,6 +229,69 @@ fn show_held_gun(
         } else {
             Visibility::Hidden
         });
+    }
+}
+
+// ---- The grapple ----
+
+/// Shows one player's grapple.
+#[derive(Component)]
+struct Rope(Entity);
+
+/// Where your own rope starts, seen from the eyes: the hand without the gun.
+const HAND: Vec3 = Vec3::new(-0.35, -0.3, -0.6);
+
+/// Keeps one rope for everyone who holds on to something.
+fn show_ropes(
+    mut commands: Commands,
+    players: Query<(Entity, &Grapple, &Transform, Has<LocalPlayer>), Without<Dead>>,
+    mut ropes: Query<(Entity, &Rope, &mut Transform), Without<Grapple>>,
+    camera: Single<&Transform, (With<Camera3d>, Without<Grapple>, Without<Rope>)>,
+    looks: Res<Looks>,
+) {
+    let shape = |player| {
+        let (_, grapple, body, is_local) = players.get(player).ok()?;
+        let hook = grapple.hook?.at;
+        let direction = Dir3::new(hook - body.translation).ok()?;
+        // Others' ropes get thicker with distance, or you'd miss them from far away.
+        let away = camera.translation.distance(body.translation);
+        let (hand, width) = if is_local {
+            (camera.translation + camera.rotation * HAND, 0.015)
+        } else {
+            (
+                body.translation + direction * RADIUS,
+                (away * 0.004).clamp(0.06, 0.4),
+            )
+        };
+        let direction = Dir3::new(hook - hand).ok()?;
+        Some(
+            Transform::from_translation(hand.midpoint(hook))
+                .looking_to(direction, direction.any_orthonormal_vector())
+                .with_scale(Vec3::new(width, width, hand.distance(hook))),
+        )
+    };
+    let mut shown = HashSet::new();
+    for (entity, rope, mut transform) in &mut ropes {
+        match shape(rope.0) {
+            Some(shape) => {
+                *transform = shape;
+                shown.insert(rope.0);
+            }
+            None => commands.entity(entity).despawn(),
+        }
+    }
+    for (player, ..) in &players {
+        if !shown.contains(&player)
+            && let Some(shape) = shape(player)
+        {
+            commands.spawn((
+                Rope(player),
+                Mesh3d(looks.streak.clone()),
+                MeshMaterial3d(looks.rope.clone()),
+                shape,
+                NotShadowCaster,
+            ));
+        }
     }
 }
 

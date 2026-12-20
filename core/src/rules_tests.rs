@@ -370,6 +370,19 @@ fn the_host_counts_what_everyone_did_in_a_match() {
         input.pak = pressed;
         game.run(0.075);
     }
+    let player = game.players[0];
+    game.app
+        .world_mut()
+        .entity_mut(player)
+        .insert(Position(Vec3::Y * 45.0));
+    for grapple in [false, true] {
+        let mut input = game.app.world_mut().get_mut::<PlayerInput>(player).unwrap();
+        input.grapple = grapple;
+        input.look = Transform::default()
+            .looking_to(Vec3::NEG_Y, Vec3::X)
+            .rotation;
+        game.run(0.05);
+    }
     game.lose_in_space(1);
     game.run(0.3);
     game.kill(1, 1);
@@ -383,6 +396,8 @@ fn the_host_counts_what_everyone_did_in_a_match() {
     assert_eq!((first.shotgun.damage, first.shotgun.kills), (80.0, 1));
     assert_eq!((first.rockets.damage, first.killed), (0.0, 0));
     assert_eq!((first.bursts, second.bursts), (2, 0));
+    assert_eq!((first.hooks, second.hooks), (1, 0));
+    assert!(first.on_the_rope > 0.0 && first.on_the_rope < first.alive);
     assert_eq!((second.shotgun.damage, second.rocket_jumps), (0.0, 1));
     let deaths = (
         second.killed,

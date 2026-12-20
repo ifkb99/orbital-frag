@@ -377,18 +377,34 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 **Verdict:** it stays. Steering in open space is the best part. Two ideas for later are in `IDEAS.md`: the second charge as a pickup, and bursts straight up and down.
 
-## Phase 8: Grapple to asteroids
+## Phase 8: Grapple to asteroids (done)
 
 **The question:** does it add something that the boots, guns and pak don't?
 
-- Hold a key to hook onto what you aim at, up to a maximum distance. It reels you in, and you keep your speed when you let go. Swinging around an asteroid to turn at full speed should be the best use of it.
+- Hold a key to hook onto what you aim at, up to a maximum distance. The rope doesn't reel you in: it swings you around the hook, and you keep your speed when you let go. Swinging around an asteroid to turn at full speed should be the best use of it.
 - It hooks onto asteroids and, from Phase 10, structures. Not onto players.
 - Others see the rope, so a grappling player is easier to predict and hit.
-- Settings: range, pull, time before the next one. A range of 0 turns it off.
+- Settings: range, time before the next one. A range of 0 turns it off.
 
 **What to try:** turn sharply around an asteroid without losing speed. Save yourself from drifting off. Chase someone.
 
 **Done when:** you can name a moment where only the grapple would do. If you can't, it goes, or it replaces the pak.
+
+**How it works**
+
+- Hold C or the middle mouse button. A ring around the crosshair shows when the hook would catch something. If you hold the key before that, it hooks on as soon as it can.
+- It reaches 25 m, about half of most gaps between the asteroids.
+- It never pulls. The first version reeled you in at 20 m/s and reached 45 m, and that was too much.
+- The rope is loose while you get closer to the hook. At your closest point it gets its length, and keeps it. Then you go around in a circle at full speed. So hook close to your path for a sharp turn, and further away for a wide one.
+- Passing 8 m from the big asteroid, hooking on to its closest point turns you 90 degrees before you land. The far edge turns you about 115.
+- Getting even closer later makes the rope loose again, but not shorter. Always shortening it was the other idea, but then one burst towards the hook would leave you on a tiny circle.
+- Hooking on to something behind you stops you.
+- It can't make you faster, so it's no way to travel by itself.
+- The boots wait while you're on the rope in the air. On the ground, they work as always.
+- It lets go when you do, when you get to the hook, or when another asteroid gets in between. The next hook takes a second.
+- The rope goes through players.
+
+**Verdict:** it stays, without reeling. Still to judge while playing: whether stopping dead is too strong, and whether 25 m is enough.
 
 ## Phase 9: Weapons
 
@@ -477,7 +493,7 @@ Each has a default, so none of them blocks Phase 0.
 | 4 | How many lives, and who wins at 10 minutes? | Decided: 20 lives. Last one standing wins; on time, most lives left, then most kills. Both are settings. | Phase 4 |
 | 5 | How many players? | Decided: design for 1v1 and up to 4. Servers still let 8 in. | Phase 7 |
 | 6 | Does health come back during a life? | No, for now. Slow recovery and health for kills are both server settings to try in a playtest. Without either, every rocket jump costs you for good. | Phase 5 |
-| 7 | Jump pak, grapple, or both? | The pak stays. The grapple only if you'd miss it | Phase 8 |
+| 7 | Jump pak, grapple, or both? | Decided: both | Phase 8 |
 | 8 | Does the shotgun fire projectiles? | A setting for the speed of its pellets, so that you can compare | Phase 9 |
 | 9 | What counts as a structure? | Decided: cover and things to stand on, outside. No insides for now | Phase 10 |
 | 10 | Are there health packs? | Yes, at a few places | Phase 10 |

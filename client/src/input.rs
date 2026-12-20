@@ -123,6 +123,7 @@ pub fn read_keys(
         input.movement = Vec2::ZERO;
         input.jump = false;
         input.pak = false;
+        input.grapple = false;
         input.fire = false;
         *may_fire = false;
         return;
@@ -145,6 +146,10 @@ pub fn read_keys(
     input.jump = keys.pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Space);
     let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
     input.pak = keys.any_pressed(shift) || keys.any_just_pressed(shift);
+    input.grapple = keys.pressed(KeyCode::KeyC)
+        || keys.just_pressed(KeyCode::KeyC)
+        || mouse.pressed(MouseButton::Middle)
+        || mouse.just_pressed(MouseButton::Middle);
     if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyF) {
         input.boots = !input.boots;
     }

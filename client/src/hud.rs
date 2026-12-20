@@ -10,6 +10,7 @@ use orbifrag_core::{
     arena::AsteroidField,
     combat::{Dead, Health, Hurt},
     controls::Controls,
+    grapple::{Anchors, Grapple},
     net::ConnectionStatus,
     pak::Pak,
     player::{Grounded, LocalPlayer, Player, RADIUS},
@@ -31,6 +32,7 @@ pub fn plugin(app: &mut App) {
                 update_connection,
                 update_status,
                 update_charges,
+                update_hook_mark,
                 update_clock,
                 update_situation,
                 update_scores,
@@ -69,6 +71,10 @@ struct Crosshair {
     hit: f32,
     killed: bool,
 }
+
+/// A ring around the crosshair when the grapple would catch something.
+#[derive(Component)]
+struct HookMark;
 
 /// One box for each charge of the jump pak, close to where you look anyway.
 #[derive(Component)]
@@ -122,11 +128,25 @@ fn spawn_hud(mut commands: Commands) {
         fill_screen.clone(),
     ));
     commands.spawn((
-        fill_screen,
+        fill_screen.clone(),
         children![(
             Crosshair::default(),
             Node::default(),
             BackgroundColor::default(),
+        )],
+    ));
+    commands.spawn((
+        fill_screen.clone(),
+        children![(
+            HookMark,
+            Node {
+                width: px(26),
+                height: px(26),
+                border: UiRect::all(px(2)),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BorderColor::default(),
         )],
     ));
     let boxes = (0..CHARGES).map(|i| {
@@ -344,7 +364,17 @@ fn update_scores(
 fn update_status(
     mut text: Single<&mut Text, With<StatusText>>,
     player: Option<
-        Single<(&Transform, &LinearVelocity, &Grounded, &Health, &Score), With<LocalPlayer>>,
+        Single<
+            (
+                &Transform,
+                &LinearVelocity,
+                &Grounded,
+                &Grapple,
+                &Health,
+                &Score,
+            ),
+            With<LocalPlayer>,
+        >,
     >,
     phase: Option<Single<&Phase>>,
     watched: Res<Watched>,
@@ -356,7 +386,7 @@ fn update_status(
         text.set_if_neq(Text::default());
         return;
     };
-    let (body, velocity, grounded, health, score) = *player;
+    let (body, velocity, grounded, grapple, health, score) = *player;
     let lives = match phase.as_deref() {
         Some(Phase::Playing { .. }) => format!("\nLives {}  Kills {}", score.lives, score.kills),
         Some(Phase::Endless) => format!("\nKills {}", score.kills),
@@ -368,6 +398,7 @@ fn update_status(
     };
     let boots = match (input.boots, grounded.0) {
         (false, _) => "off",
+        (true, false) if grapple.hook.is_some() => "waiting",
         (true, false) => "pulling",
         (true, true) => "on the ground",
     };
@@ -415,6 +446,35 @@ fn update_charges(
         }
         color.set_if_neq(BackgroundColor(shade));
     }
+}
+
+fn update_hook_mark(
+    mut mark: Single<&mut BorderColor, With<HookMark>>,
+    player: Option<Single<&Grapple, (With<LocalPlayer>, Without<Dead>)>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    camera: Single<&Transform, With<Camera3d>>,
+    anchors: Anchors,
+    watched: Res<Watched>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+) {
+    let strength = match player {
+        Some(grapple) if watched.0.is_none() && is_captured(&cursor) => {
+            if let Some(hook) = grapple.hook {
+                if hook.length.is_some() { 0.9 } else { 0.6 }
+            } else if grapple.is_ready(tick.0)
+                && tuning.grapple_range > 0.0
+                && (anchors.aimed_at(camera.translation, camera.rotation, &tuning)).is_some()
+            {
+                0.45
+            } else {
+                0.0
+            }
+        }
+        _ => 0.0,
+    };
+    let color = Color::srgba(0.5, 0.9, 1.0, strength);
+    mark.set_if_neq(BorderColor::all(color));
 }
 
 fn react_to_hurt(

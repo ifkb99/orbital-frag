@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     combat::{Dead, FULL_HEALTH, Health, Referee},
+    grapple::Grapple,
     pak::Pak,
     player::{self, Appeared, PLACES, Player, SpawnPoint},
     simulation::{CurrentTick, TICK_RATE},
@@ -177,6 +178,7 @@ pub fn start_afresh(
             &mut Gun,
             &mut Rockets,
             &mut Pak,
+            &mut Grapple,
             &mut Appeared,
         ),
         With<Player>,
@@ -195,6 +197,7 @@ pub fn start_afresh(
         mut gun,
         mut rockets,
         mut pak,
+        mut grapple,
         mut seen,
     ) in &mut players
     {
@@ -204,6 +207,7 @@ pub fn start_afresh(
         *gun = Gun::default();
         *rockets = Rockets::default();
         *pak = Pak::default();
+        *grapple = Grapple::default();
         seen.0 = tick.0;
         commands.entity(player).remove::<Dead>();
     }
