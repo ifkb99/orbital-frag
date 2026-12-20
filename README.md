@@ -34,7 +34,8 @@ there. Both join the same public server.
 
 ## Running a server
 
-`orbifrag-server` hosts a match without a window. Bots keep it at four players while anyone is there.
+`orbifrag-server` hosts a match without a window. While anyone is there, bots fill it up to four players, or stay
+at a fixed number (`bot_mode`).
 
 ```sh
 orbifrag-server                        # desktop players, on UDP 5888

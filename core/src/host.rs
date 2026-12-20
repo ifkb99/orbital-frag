@@ -52,7 +52,8 @@ impl Plugin for DedicatedServer {
             guests: MOST_PLAYERS,
             trouble: self.trouble,
         };
-        app.add_plugins((crate::windowless::plugin, plugin, crate::game))
+        app.insert_resource(Dedicated)
+            .add_plugins((crate::windowless::plugin, plugin, crate::game))
             .add_systems(Startup, move |world: &mut World| {
                 open(world, host);
             });
@@ -86,7 +87,7 @@ pub fn plugin(app: &mut App) {
             share_map,
             share_news,
             notice_absence,
-            fill_with_bots,
+            fill_with_bots.run_if(resource_exists::<Dedicated>),
             hear_introductions,
             name_players,
         )
@@ -333,26 +334,54 @@ pub fn unique_name(wanted: &str, taken: &[String]) -> String {
         .expect("there are fewer players than numbers")
 }
 
-/// Keeps a match others can join at [`Tuning::bots`] players while anyone is there, by adding
-/// or removing one bot at a time. People count from the moment they join, and until they're
-/// gone, so that a bad connection doesn't swap bots in and out.
+/// On a server without a window, whose bots come and go by themselves. Everywhere else,
+/// whoever plays adds them in the menu.
+#[derive(Resource)]
+pub struct Dedicated;
+
+/// How [`Tuning::bots`] is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BotMode {
+    /// Bots until there are that many players. They make room for each person who joins.
+    Seeding,
+    /// That many bots, as long as there's room for them.
+    Active,
+}
+
+impl BotMode {
+    pub fn of(tuning: &Tuning) -> Self {
+        if tuning.bot_mode.round() >= 1.0 {
+            Self::Active
+        } else {
+            Self::Seeding
+        }
+    }
+}
+
+/// How many bots there should be with this many people. None without people.
+pub fn bots_wanted(people: usize, tuning: &Tuning) -> usize {
+    let bots = tuning.bots.round().clamp(0.0, MOST_PLAYERS as f32) as usize;
+    match BotMode::of(tuning) {
+        _ if people == 0 => 0,
+        BotMode::Seeding => bots.saturating_sub(people),
+        BotMode::Active => bots.min(MOST_PLAYERS.saturating_sub(people)),
+    }
+}
+
+/// Keeps the number of bots at [`bots_wanted`], by adding or removing one at a time. People
+/// count from the moment they join, and until they're gone, so that a bad connection
+/// doesn't swap bots in and out.
 fn fill_with_bots(
     mut newcomers: Newcomers,
     bots: Query<(Entity, &Score), With<Bot>>,
     people: Query<(), (With<Player>, Without<Bot>)>,
-    practice: Query<(), With<Practice>>,
     tuning: Res<Tuning>,
 ) {
-    if bots_by_hand(!practice.is_empty(), &tuning) {
+    // Then they're up to whoever adds them.
+    if tuning.bots.round() < 1.0 {
         return;
     }
-    let wanted = tuning.bots.round().clamp(0.0, MOST_PLAYERS as f32) as usize;
-    let people = people.iter().len();
-    let wanted = if people == 0 {
-        0
-    } else {
-        wanted.saturating_sub(people)
-    };
+    let wanted = bots_wanted(people.iter().len(), &tuning);
     let present = bots.iter().len();
     if present < wanted {
         add_bot(newcomers);
@@ -362,15 +391,10 @@ fn fill_with_bots(
             .min_by_key(|(bot, score)| (score.lives, score.kills, std::cmp::Reverse(*bot)))
             .map(|(bot, _)| bot);
         if let Some(bot) = leaving {
-            info!("A bot leaves, to keep the match at {} players", tuning.bots);
+            info!("A bot leaves, to make room");
             newcomers.commands.entity(bot).despawn();
         }
     }
-}
-
-/// Whether people add and remove bots themselves, or [`Tuning::bots`] does.
-pub fn bots_by_hand(practice: bool, tuning: &Tuning) -> bool {
-    practice || tuning.bots.round() < 1.0
 }
 
 /// All of them.
@@ -534,6 +558,25 @@ mod tests {
         assert_eq!(clean_name("\u{3164}\u{115f}\u{1160}\u{ffa0}"), None);
         assert_eq!(clean(&"x".repeat(40)).chars().count(), LONGEST_NAME);
         assert_eq!(clean_name(&" ".repeat(1_000_000)), None);
+    }
+
+    #[test]
+    fn seeding_bots_make_room_and_active_ones_stay() {
+        let tuning = |bots, bot_mode| Tuning {
+            bots,
+            bot_mode,
+            ..default()
+        };
+        let seeding = tuning(4.0, 0.0);
+        let wanted = |tuning: &Tuning| {
+            (0..=8)
+                .map(|people| bots_wanted(people, tuning))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(wanted(&seeding), [0, 3, 2, 1, 0, 0, 0, 0, 0]);
+        // Until the server is full: 8 players.
+        assert_eq!(wanted(&tuning(4.0, 1.0)), [0, 4, 4, 4, 4, 3, 2, 1, 0]);
+        assert_eq!(wanted(&tuning(0.0, 1.0)), [0; 9]);
     }
 
     #[test]

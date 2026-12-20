@@ -119,8 +119,11 @@ And some of their own:
 
 - `lives`: how often you can die before you're out (next match). The last one standing wins. 0 means no matches,
   just fighting without end.
-- `bots`: while anyone is on the server, bots fill the match up to this many players. One leaves when someone joins,
-  and they all go when nobody is left. 0 means no bots.
+- `bots`: how many bots play while anyone is on the server. They all go when nobody is left. 0 means none. Only
+  on `orbifrag-server`: whoever hosts from the game's menu adds bots there.
+- `bot_mode`: 0 is **seeding**: bots until there are `bots` players, so one leaves for each person who joins, which
+  suits a server where people want to play each other. 1 is **active**: `bots` bots stay, and only leave to make room
+  once the server's 8 places are full.
 - `match_minutes`: the longest a match lasts (next match). Then most lives wins, then most kills. 0 is no limit.
 - `countdown`: seconds to warm up once there are two players.
 - `results_delay`: seconds the results stay up before the next match.
@@ -133,6 +136,13 @@ And some of their own:
   and others see you a little sooner, but every computer has more to do. Read when the server starts.
 
 ## Examples
+
+Always two bots to play against, however many people come:
+
+```toml
+bots = 2.0
+bot_mode = 1.0
+```
 
 A quick duel with no bots:
 

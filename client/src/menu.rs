@@ -16,8 +16,7 @@ use orbifrag_core::{
     host::{self, MOST_PLAYERS},
     net::ConnectionStatus,
     player::Player,
-    rules::{Phase, Practice},
-    tuning::Tuning,
+    rules::Phase,
 };
 
 #[cfg(not(target_family = "wasm"))]
@@ -130,7 +129,6 @@ fn show(
     mut status: ResMut<ConnectionStatus>,
     mut screen: ResMut<Screen>,
     players: Query<Has<Bot>, With<Player>>,
-    (practice, tuning): (Query<(), With<Practice>>, Res<Tuning>),
     mut exit: MessageWriter<AppExit>,
     #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
     mut commands: Commands,
@@ -171,10 +169,7 @@ fn show(
                 wish = match *screen {
                     Screen::Settings => show_settings(ui, &mut edited, &monitors),
                     Screen::Main if in_menu => show_start(ui, &mut edited, &mut status),
-                    Screen::Main => {
-                        let by_hand = host::bots_by_hand(!practice.is_empty(), &tuning);
-                        show_pause(ui, &mode, &status, busy, &players, by_hand)
-                    }
+                    Screen::Main => show_pause(ui, &mode, &status, busy, &players),
                 };
                 settings.set_if_neq(edited);
             });
@@ -331,20 +326,17 @@ fn show_pause(
     status: &ConnectionStatus,
     busy: bool,
     players: &Query<Has<Bot>, With<Player>>,
-    // Otherwise the server's `bots` setting adds and removes them.
-    bots_by_hand: bool,
 ) -> Option<Wish> {
     let mut wish = None;
-    let bots_by_hand = mode.decides() && bots_by_hand;
     // Still joining, or it went wrong.
     let connected = mode.decides() || status.0.is_empty();
     if connected && button(ui, "Play") {
         wish = Some(Wish::Play);
     }
-    if bots_by_hand && players.iter().len() < MOST_PLAYERS && button(ui, "Add a bot") {
+    if mode.decides() && players.iter().len() < MOST_PLAYERS && button(ui, "Add a bot") {
         wish = Some(Wish::AddBot);
     }
-    if bots_by_hand && players.iter().any(|is_bot| is_bot) && button(ui, "Send the bots away") {
+    if mode.decides() && players.iter().any(|is_bot| is_bot) && button(ui, "Send the bots away") {
         wish = Some(Wish::RemoveBots);
     }
     if !connected && !busy && button(ui, "Try again") {

@@ -663,6 +663,19 @@ fn bots_keep_a_server_full_while_anyone_is_there() {
     game.run_until("everyone to go", |game| counts(game) == (0, 0));
 }
 
+/// Whoever hosts from the menu adds bots there, whatever the setting says.
+#[test]
+fn a_match_hosted_from_the_menu_gets_no_bots_by_itself() {
+    let port = free_port();
+    let mut game = Match {
+        machines: vec![player(Mode::Host { port }, default())],
+    };
+    game.machines[0].world_mut().resource_mut::<Tuning>().bots = 4.0;
+    game.run_until("the host", |game| game.count::<With<Player>>(0) == 1);
+    game.run(1.0);
+    assert_eq!(game.count::<With<Bot>>(0), 0);
+}
+
 /// Everyone sees the name each person chose, the host's own too, and a second "Ana" isn't
 /// mistaken for the first.
 #[test]
