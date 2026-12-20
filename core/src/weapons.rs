@@ -44,6 +44,8 @@ struct Stats {
     knockback: f32,
     /// How often it can shoot before it has to be reloaded. 0 never has to.
     magazine: f32,
+    /// Seconds for the whole magazine, or for each shot if it [loads one by
+    /// one](Weapon::loads_one_by_one).
     reload: f32,
 }
 
@@ -100,6 +102,15 @@ impl Weapon {
         }
     }
 
+    /// Whether each shot goes into the magazine on its own, instead of all at once. Then
+    /// you can shoot as soon as there's one in.
+    pub fn loads_one_by_one(self) -> bool {
+        match self {
+            Self::RocketLauncher => true,
+            Self::Shotgun | Self::MachineGun => false,
+        }
+    }
+
     fn projectiles(self) -> usize {
         match self {
             Self::Shotgun => PELLETS,
@@ -126,12 +137,23 @@ pub struct Gun {
     pub reload: Option<Reload>,
 }
 
-/// Fills the whole magazine when it's done. Switching weapons cancels it.
+/// Fills the whole magazine when it's done. If the weapon loads one by one, it adds a single
+/// shot, and the next reload begins on the same tick until the magazine is full.
+///
+/// Switching weapons cancels it, and so does shooting what's already in.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Reload {
     pub weapon: Weapon,
     pub began_at: u32,
     pub done_at: u32,
+}
+
+impl Reload {
+    /// From 0 to 1.
+    pub fn progress(&self, now: u32) -> f32 {
+        let takes = self.done_at.saturating_sub(self.began_at).max(1);
+        (now.saturating_sub(self.began_at) as f32 / takes as f32).min(1.0)
+    }
 }
 
 impl Gun {
@@ -152,17 +174,23 @@ impl Gun {
         dt: f32,
         tuning: &Tuning,
     ) {
+        let mut goes_on = false;
         if let Some(reload) = self.reload {
             if reload.weapon != weapon {
                 self.reload = None;
             } else if now >= reload.done_at {
-                self.used[weapon as usize] = 0;
+                let missing = (self.loaded(weapon, tuning)).map_or(0, |(left, fit)| fit - left);
+                goes_on = weapon.loads_one_by_one();
+                self.used[weapon as usize] = match goes_on {
+                    true => missing.saturating_sub(1) as u16,
+                    false => 0,
+                };
                 self.reload = None;
             }
         }
         if self.reload.is_none()
             && let Some((left, fit)) = self.loaded(weapon, tuning)
-            && (left == 0 || (wanted && left < fit))
+            && (left == 0 || ((wanted || goes_on) && left < fit))
         {
             let takes = (weapon.stats(tuning).reload / dt).round().max(1.0) as u32;
             self.reload = Some(Reload {
@@ -171,6 +199,12 @@ impl Gun {
                 done_at: now + takes,
             });
         }
+    }
+
+    fn can_shoot(&self, weapon: Weapon, now: u32, tuning: &Tuning) -> bool {
+        let any_in = || (self.loaded(weapon, tuning)).is_none_or(|(left, _)| left > 0);
+        now >= self.ready_at_tick
+            && (self.reload.is_none() || (weapon.loads_one_by_one() && any_in()))
     }
 }
 
@@ -402,9 +436,10 @@ pub fn fire(
         let mut handled = *gun;
         handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
         gun.set_if_neq(handled);
-        if !input.fire || tick.0 < gun.ready_at_tick || gun.reload.is_some() {
+        if !input.fire || !gun.can_shoot(weapon, tick.0, &tuning) {
             continue;
         }
+        gun.reload = None;
         let eye = position.0 + rotation.0 * Vec3::Y * EYE_OFFSET;
         let stats = weapon.stats(&tuning);
         let mut ends = Vec::new();

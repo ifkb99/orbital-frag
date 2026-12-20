@@ -14,7 +14,8 @@ Controls
   Right click, F    mag boots on/off
   Left click        shoot
   1, 2, 3           rocket launcher, shotgun, machine gun
-  R                 reload (an empty weapon does it by itself)
+  R                 reload (an empty weapon does it by itself). Rockets go in one
+                    at a time, and you can shoot before they're all in
   Q, E              roll, with the boots off
   Tab               scores
   Esc               menu

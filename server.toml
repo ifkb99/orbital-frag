@@ -102,8 +102,9 @@ rocket_recoil = 3.0
 # How many rockets you can fire before you have to reload. 0 never has to.
 rocket_magazine = 4.0
 
-# Seconds that reloading takes.
-rocket_reload = 2.0
+# Seconds that each rocket takes to load. They go in one at a time, and you can
+# shoot before they're all in.
+rocket_reload = 1.0
 
 # ---- Shotgun ----
 

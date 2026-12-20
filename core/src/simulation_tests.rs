@@ -854,8 +854,9 @@ fn an_empty_gun_reloads_by_itself() {
         assert_eq!(left_in(&game, weapon), 0);
         let speed = game.velocity().length();
         let takes = match weapon {
-            Weapon::Shotgun => 1.0,
-            Weapon::RocketLauncher | Weapon::MachineGun => 2.0,
+            // For one rocket.
+            Weapon::RocketLauncher | Weapon::Shotgun => 1.0,
+            Weapon::MachineGun => 2.0,
         };
         game.run(takes - 0.1);
         assert_eq!(
@@ -866,12 +867,74 @@ fn an_empty_gun_reloads_by_itself() {
         game.run(0.2);
         // It goes on by itself, as the trigger is still held.
         assert!(game.velocity().length() > speed);
-        assert_eq!(left_in(&game, weapon), full - 1);
+        let loaded = if weapon.loads_one_by_one() { 1 } else { full };
+        assert_eq!(left_in(&game, weapon), loaded - 1);
         println!(
             "{weapon:?}: empty after {:.1} s",
             f64::from(ticks) / TICK_RATE
         );
     }
+}
+
+/// Floating with an empty rocket launcher, and the trigger let go of.
+fn out_of_rockets() -> Game {
+    let mut game = floating();
+    game.tune(|tuning| tuning.rocket_recoil = 0.5);
+    game.aim(Vec3::NEG_Y);
+    game.input(|input| input.fire = true);
+    while game.get::<Gun>().reload.is_none() {
+        game.run(1.0 / TICK_RATE);
+    }
+    game.input(|input| input.fire = false);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 0);
+    game
+}
+
+#[test]
+fn rockets_go_in_one_at_a_time() {
+    let mut game = out_of_rockets();
+    game.run(0.5);
+    for loaded in 0..4 {
+        assert_eq!(left_in(&game, Weapon::RocketLauncher), loaded);
+        assert!(game.get::<Gun>().reload.is_some());
+        game.run(1.0);
+    }
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 4);
+    assert_eq!(game.get::<Gun>().reload, None);
+}
+
+#[test]
+fn shooting_interrupts_loading_rockets() {
+    let mut game = out_of_rockets();
+    let speed = game.velocity().length();
+    // There's nothing to shoot yet, and trying doesn't make it take longer.
+    game.run(0.5);
+    game.shoot(Weapon::RocketLauncher);
+    assert_eq!(game.velocity().length(), speed);
+    game.run(2.0);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 2);
+    game.shoot(Weapon::RocketLauncher);
+    assert!(game.velocity().length() > speed);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
+    // It doesn't go on until you ask.
+    assert_eq!(game.get::<Gun>().reload, None);
+    game.run(2.0);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
+    game.input(|input| input.reload = true);
+    game.run(0.1);
+    game.input(|input| input.reload = false);
+    game.run(3.0);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 4);
+}
+
+#[test]
+fn fewer_rockets_after_a_change_of_settings_still_load() {
+    let mut game = out_of_rockets();
+    game.tune(|tuning| tuning.rocket_magazine = 2.0);
+    game.run(1.1);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
+    game.run(1.0);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 2);
 }
 
 #[test]
@@ -913,6 +976,14 @@ fn switching_weapons_cancels_reloading() {
     assert_eq!(left_in(&game, Weapon::Shotgun), 1);
     game.shoot(Weapon::MachineGun);
     assert_eq!(left_in(&game, Weapon::MachineGun), 29);
+
+    // Rockets that are already in stay in.
+    let mut game = out_of_rockets();
+    game.run(2.5);
+    game.input(|input| input.weapon = Weapon::Shotgun);
+    game.run(2.0);
+    assert_eq!(game.get::<Gun>().reload, None);
+    assert_eq!(left_in(&game, Weapon::RocketLauncher), 2);
 }
 
 #[test]

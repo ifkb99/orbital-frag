@@ -1,5 +1,7 @@
 //! On-screen text.
 
+use std::cmp::Ordering;
+
 use avian3d::prelude::*;
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
@@ -17,7 +19,7 @@ use orbifrag_core::{
     rules::{self, Phase, Score},
     simulation::{CurrentTick, TICK_RATE},
     tuning::Tuning,
-    weapons::Gun,
+    weapons::{Gun, Weapon},
 };
 
 use crate::{input::is_captured, play::Mode, view::Watched};
@@ -32,6 +34,7 @@ pub fn plugin(app: &mut App) {
                 update_connection,
                 update_status,
                 update_charges,
+                update_rounds,
                 update_hook_mark,
                 update_clock,
                 update_situation,
@@ -82,6 +85,18 @@ struct Charge(usize);
 
 /// The boxes there are. More charges than that still work.
 const CHARGES: usize = 5;
+
+/// What's in the magazine, shown above the crosshair while you reload. One box for each
+/// shot if they go in one by one, or a single one for the whole magazine.
+#[derive(Component)]
+struct Round(usize);
+
+/// The bright part of a [`Round`].
+#[derive(Component)]
+struct RoundFill(usize);
+
+/// The boxes there are, as many as the settings allow rockets.
+const ROUNDS: usize = 20;
 
 /// Tints the whole screen when you get hurt. From 1 down to 0.
 #[derive(Component, Default)]
@@ -171,6 +186,34 @@ fn spawn_hud(mut commands: Commands) {
         .with_children(|row| {
             for charge in boxes {
                 row.spawn(charge);
+            }
+        });
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            bottom: percent(53),
+            justify_content: JustifyContent::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            for i in 0..ROUNDS {
+                row.spawn((
+                    Round(i),
+                    Node {
+                        height: px(8),
+                        ..default()
+                    },
+                    BackgroundColor(Color::NONE),
+                    children![(
+                        RoundFill(i),
+                        Node {
+                            height: percent(100),
+                            ..default()
+                        },
+                        BackgroundColor(Color::NONE),
+                    )],
+                ));
             }
         });
     let centered = |top| Node {
@@ -395,10 +438,11 @@ fn update_status(
         _ => String::new(),
     };
     let weapon = input.weapon.name();
-    let loaded = match (gun.reload, gun.loaded(input.weapon, &tuning)) {
-        (Some(reload), _) if reload.weapon == input.weapon => "  reloading".into(),
-        (_, Some((left, fit))) => format!("  {left} / {fit}"),
-        (_, None) => String::new(),
+    let loaded = (gun.loaded(input.weapon, &tuning))
+        .map_or_else(String::new, |(left, fit)| format!("  {left} / {fit}"));
+    let reloading = match gun.reload {
+        Some(reload) if reload.weapon == input.weapon => "  reloading",
+        _ => "",
     };
     let boots = match (input.boots, grounded.0) {
         (false, _) => "off",
@@ -416,7 +460,7 @@ fn update_status(
             format!("{name}: {height:.0} m")
         });
     text.set_if_neq(Text(format!(
-        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}{lives}\n{weapon}{loaded}",
+        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}{lives}\n{weapon}{loaded}{reloading}",
         velocity.length(),
         health.0.ceil()
     )));
@@ -448,6 +492,91 @@ fn update_charges(
         if node.width != px(width) {
             node.width = px(width);
         }
+        color.set_if_neq(BackgroundColor(shade));
+    }
+}
+
+/// How full each box is, from 0 to 1.
+fn rounds(gun: &Gun, weapon: Weapon, now: u32, tuning: &Tuning) -> Vec<f32> {
+    let Some((left, fit)) = gun.loaded(weapon, tuning) else {
+        return Vec::new();
+    };
+    let progress = gun.reload.map(|reload| reload.progress(now));
+    if !weapon.loads_one_by_one() {
+        return vec![progress.unwrap_or(left as f32 / fit as f32)];
+    }
+    (0..fit.min(ROUNDS as u32))
+        .map(|i| match i.cmp(&left) {
+            Ordering::Less => 1.0,
+            Ordering::Equal => progress.unwrap_or(0.0),
+            Ordering::Greater => 0.0,
+        })
+        .collect()
+}
+
+/// Bright ones are in. The next one grows until it is.
+fn update_rounds(
+    mut boxes: Query<(&Round, &mut Node, &mut BackgroundColor), Without<RoundFill>>,
+    mut fills: Query<(&RoundFill, &mut Node, &mut BackgroundColor), Without<Round>>,
+    player: Option<Single<&Gun, (With<LocalPlayer>, Without<Dead>)>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    watched: Res<Watched>,
+    controls: Res<Controls>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+    time: Res<Time>,
+    mut lingers: Local<Option<(Weapon, f32)>>,
+) {
+    /// Of all boxes together.
+    const WIDTH: f32 = 130.0;
+    const GAP: f32 = 5.0;
+    /// Seconds that they stay after reloading, to see how it ended.
+    const LINGERS: f32 = 0.5;
+
+    let weapon = controls.weapon;
+    let gun = player.filter(|_| watched.0.is_none() && is_captured(&cursor));
+    let reloading = (gun.as_ref())
+        .and_then(|gun| gun.reload)
+        .is_some_and(|reload| reload.weapon == weapon);
+    *lingers = if reloading {
+        Some((weapon, LINGERS))
+    } else {
+        lingers
+            .map(|(of, left)| (of, left - time.delta_secs()))
+            .filter(|(of, left)| *of == weapon && *left > 0.0)
+    };
+    let filled = match gun {
+        Some(gun) if lingers.is_some() => rounds(&gun, weapon, tick.0, &tuning),
+        _ => Vec::new(),
+    };
+    let width = WIDTH / filled.len().max(1) as f32 - GAP;
+    for (round, mut node, mut color) in &mut boxes {
+        let exists = round.0 < filled.len();
+        let (width, gap) = if exists {
+            (width, GAP / 2.0)
+        } else {
+            (0.0, 0.0)
+        };
+        if node.width != px(width) {
+            node.width = px(width);
+            node.margin = UiRect::horizontal(px(gap));
+        }
+        let shade = if exists {
+            Color::srgba(0.45, 0.47, 0.55, 0.45)
+        } else {
+            Color::NONE
+        };
+        color.set_if_neq(BackgroundColor(shade));
+    }
+    for (round, mut node, mut color) in &mut fills {
+        let filled = filled.get(round.0).copied().unwrap_or(0.0);
+        if node.width != percent(100.0 * filled) {
+            node.width = percent(100.0 * filled);
+        }
+        let shade = match filled {
+            1.0 => Color::srgba(1.0, 1.0, 1.0, 0.95),
+            _ => Color::srgba(1.0, 1.0, 1.0, 0.5),
+        };
         color.set_if_neq(BackgroundColor(shade));
     }
 }

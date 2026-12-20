@@ -284,10 +284,14 @@ fn hear_reloads(
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
     mut heard: Local<Heard>,
-    mut own: Local<Option<Reload>>,
+    mut last: Local<HashMap<Entity, Reload>>,
     mut speakers: Speakers,
 ) {
     for (player, gun, body, is_local) in &guns {
+        let before = match gun.reload {
+            Some(reload) => last.insert(player, reload),
+            None => last.remove(&player),
+        };
         if is_local {
             let is_full = |weapon| {
                 let loaded = gun.loaded(weapon, &tuning);
@@ -295,13 +299,12 @@ fn hear_reloads(
             };
             // Not if it was cancelled, and not if a new life came with full magazines.
             let in_time = |done: &Reload| tick.0.abs_diff(done.done_at) <= 8;
-            if let Some(done) = own.filter(in_time)
+            if let Some(done) = before.filter(in_time)
                 && gun.reload.is_none()
                 && is_full(done.weapon)
             {
                 speakers.play(Sound::Reloaded, 0.35, vary(done.done_at));
             }
-            *own = gun.reload;
         }
         let Some(reload) = gun.reload else {
             continue;
@@ -309,11 +312,23 @@ fn hear_reloads(
         if !heard.is_new(player, reload.began_at, tick.0) {
             continue;
         }
-        let speed = vary(reload.began_at);
+        // With one shot after another, each one that goes in sounds higher than the last.
+        // For others, only the first is worth noticing.
+        let goes_on = before.is_some_and(|before| before.done_at == reload.began_at);
+        let left = gun.loaded(reload.weapon, &tuning).map_or(0, |it| it.0);
+        let higher = if goes_on { 0.07 * left as f32 } else { 0.0 };
+        let speed = vary(reload.began_at) + higher;
         if is_local {
             speakers.play(Sound::Reload, 0.35, speed);
         } else {
-            speakers.play_at(Sound::Reload, body.translation, 0.5, GUN_REACH / 2.0, speed);
+            let volume = if goes_on { 0.2 } else { 0.5 };
+            speakers.play_at(
+                Sound::Reload,
+                body.translation,
+                volume,
+                GUN_REACH / 2.0,
+                speed,
+            );
         }
     }
 }

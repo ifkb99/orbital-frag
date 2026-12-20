@@ -425,8 +425,9 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 - Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 120 m/s and end after 160 m. So at 30 m, you aim 5 m ahead of someone who drifts by at 20 m/s.
 - `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 120 now, like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
-- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 30 bullets. Reloading takes 2 seconds, or 1 for the shotgun. R starts it, and an empty weapon does it by itself. Switching weapons cancels it, so when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
-- Others hear it when you start to reload close to them.
+- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 30 bullets. Reloading takes 2 seconds for the machine gun and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
+- While you reload, boxes above the crosshair show how far along it is: one for each rocket, or a single one for the whole magazine of the other weapons. The gun jerks and clicks with every rocket that goes in, a bit higher each time.
+- Others hear it when you start to reload close to them, and more quietly every rocket after the first.
 - So every gun is still an engine, but one with pauses. How much ammo you have in total is unlimited until there's something to pick up (Phase 10).
 
 With perfect aim at someone who stays where they are, in damage per second:
@@ -439,7 +440,7 @@ With perfect aim at someone who stays where they are, in damage per second:
 | 15 m | 27 | 71 | 25 | 51 |
 | 30 m | 9 | 70 | 8 | 51 |
 
-Direct hits with rockets do 113 a second from any distance, or 83 with reloading, but they're the easiest to dodge.
+Direct hits with rockets do 113 a second from any distance, or 90 with reloading, but they're the easiest to dodge.
 
 | Holding the trigger, boots off | Speed after 2.7 seconds |
 |---|---|

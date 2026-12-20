@@ -93,7 +93,7 @@ impl Default for Tuning {
             rocket_knockback: 18.0,
             rocket_recoil: 3.0,
             rocket_magazine: 4.0,
-            rocket_reload: 2.0,
+            rocket_reload: 1.0,
             shotgun_speed: 120.0,
             shotgun_delay: 0.9,
             shotgun_damage: 8.0,
@@ -216,7 +216,8 @@ impl Tuning {
             setting(ROCKETS, "rocket_magazine", 0.0..=20.0, &mut self.rocket_magazine,
                 "How many rockets you can fire before you have to reload. 0 never has to."),
             setting(ROCKETS, "rocket_reload", 0.1..=5.0, &mut self.rocket_reload,
-                "Seconds that reloading takes."),
+                "Seconds that each rocket takes to load. They go in one at a time, and you can\n\
+                 shoot before they're all in."),
             setting(SHOTGUN, "shotgun_speed", 0.0..=400.0, &mut self.shotgun_speed,
                 "How fast the pellets fly, in m/s. 0 is instant. Then you aim at someone instead of\n\
                  ahead of them."),

@@ -733,6 +733,37 @@ fn everyone_agrees_on_when_a_gun_is_reloaded() {
     assert!(shots[0].abs_diff(shots[1]) <= 2, "{shots:?} shots");
 }
 
+/// Rockets go in one by one, and shooting interrupts that.
+#[test]
+fn everyone_agrees_on_how_many_rockets_are_in() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    let me = "Player 2";
+    let guns = |game: &mut Match| [0, 1].map(|i| game.get::<Gun>(i, me).unwrap());
+    let left = |gun: &Gun| {
+        (gun.loaded(Weapon::RocketLauncher, &Tuning::default()))
+            .unwrap()
+            .0
+    };
+    game.aim(1, Vec3::ZERO, Vec3::Y);
+    game.control(1, |controls| controls.fire = true);
+    game.run_until("the launcher to be empty", |game| {
+        guns(game).iter().all(|gun| gun.reload.is_some())
+    });
+    game.control(1, |controls| controls.fire = false);
+    game.run_until("two rockets", |game| {
+        guns(game).iter().all(|gun| left(gun) == 2)
+    });
+    let both = guns(&mut game);
+    assert_eq!(both[0], both[1]);
+    game.control(1, |controls| controls.fire = true);
+    game.run_until("a shot", |game| left(&guns(game)[1]) == 1);
+    game.control(1, |controls| controls.fire = false);
+    game.run(1.5);
+    let both = guns(&mut game);
+    assert_eq!(both[0], both[1]);
+    assert_eq!((left(&both[0]), both[0].reload), (1, None));
+}
+
 /// As many as the game is made for, all holding the trigger, on a server of their own.
 #[test]
 fn four_people_shooting_do_not_flood_the_network() {
