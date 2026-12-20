@@ -36,6 +36,9 @@ use orbifrag_core::{
 use crate::{
     join::Way,
     play::{Mode, Play, Switch},
+    settings::LocalSettings,
+    sound::{self, Played},
+    synth::Sound,
 };
 
 /// Where everyone was on every tick. A replay replaces what it corrects.
@@ -606,6 +609,66 @@ fn a_hit_happens_once_on_every_machine() {
 #[test]
 fn a_hit_happens_once_on_every_machine_on_a_bad_connection() {
     shoot_the_host(BAD_WIFI);
+}
+
+/// Corrections replay recent ticks, and that mustn't make any sound play again.
+#[test]
+fn everything_sounds_once_on_a_bad_connection() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    let (host, guest) = ("Player 1", "Player 2");
+    for machine in &mut game.machines {
+        machine.init_resource::<LocalSettings>();
+        machine.world_mut().spawn(Camera3d::default());
+        sound::listening(machine);
+    }
+    let heard = |game: &mut Match, machine: usize, sound: Sound| {
+        let played = game.machines[machine].world().resource::<Played>();
+        played.0.iter().filter(|it| it.0 == sound).count()
+    };
+    let floor = test_map().start(0);
+    game.place(guest, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
+    game.run(0.5);
+
+    // Both hop around for a while.
+    let before = [0, 1].map(|machine| heard(&mut game, machine, Sound::Land));
+    for machine in 0..2 {
+        game.control(machine, |controls| controls.jump = true);
+    }
+    game.run(4.0);
+    for machine in 0..2 {
+        game.control(machine, |controls| controls.jump = false);
+    }
+    game.run(1.5);
+    let hops = [0, 1].map(|machine| heard(&mut game, machine, Sound::Land) - before[machine]);
+    println!("heard {hops:?} taps");
+    assert!(hops[0] > 4 && hops[0].abs_diff(hops[1]) <= 2, "{hops:?}");
+
+    game.place(guest, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
+    game.place(host, floor, Vec3::ZERO);
+    game.run(0.5);
+    let from = game.whereabouts(1, guest);
+    let up = game.get::<Rotation>(1, guest).unwrap().0 * Vec3::Y;
+    let target = game.whereabouts(1, host);
+    game.aim(1, from + up * player::EYE_OFFSET, target);
+    game.control(1, |controls| controls.fire = true);
+    game.run(0.1);
+    game.control(1, |controls| controls.fire = false);
+    game.run(0.7);
+    game.control(1, |controls| controls.weapon = Weapon::Shotgun);
+    game.run(1.5);
+    for (sound, times) in [
+        (Sound::Rocket, [1, 1]),
+        (Sound::Explosion, [1, 1]),
+        (Sound::Hurt, [1, 0]),
+        (Sound::Alarm, [1, 0]),
+        (Sound::Hit, [0, 1]),
+        (Sound::Draw, [0, 1]),
+        (Sound::Ready, [0, 1]),
+        (Sound::Charge, [0, 0]),
+    ] {
+        let heard = [0, 1].map(|machine| heard(&mut game, machine, sound));
+        assert_eq!(heard, times, "{sound:?}");
+    }
 }
 
 #[test]

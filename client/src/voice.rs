@@ -1,8 +1,11 @@
-//! One sound being played. Its direction, distance and speed can change while it plays,
-//! which the engine's own sounds can't do all of.
+//! Mixes everything that can be heard into the one sound that goes to the sound card.
+//!
+//! Mixing it ourselves lets direction, distance and speed change while something plays. It
+//! also means that news about you is never lost in a fight, and that many guns at once
+//! don't crackle.
 
 use std::sync::{
-    Arc,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicU32, Ordering::Relaxed},
 };
 
@@ -13,10 +16,20 @@ use bevy::{
 
 use crate::synth::RATE;
 
-#[derive(Asset, TypePath, Clone)]
+/// What a sound is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bus {
+    /// What goes on around you. It makes way for news, and is never too loud altogether.
+    World,
+    /// News about you: hits, damage, the match. Nothing covers it.
+    News,
+}
+
 pub struct Voice {
     pub samples: Arc<[f32]>,
     pub repeats: bool,
+    pub bus: Bus,
+    /// It stops when nobody else holds on to these anymore.
     pub levels: Arc<Levels>,
 }
 
@@ -57,46 +70,191 @@ impl Levels {
     }
 }
 
-impl Decodable for Voice {
-    type Decoder = Playing;
+/// Where voices go to be heard.
+#[derive(Asset, Resource, TypePath, Clone, Default)]
+pub struct Desk(Arc<Shared>);
 
-    fn decoder(&self) -> Playing {
-        Playing {
-            sides: self.levels.sides(),
-            voice: self.clone(),
-            position: 0.0,
-            muffled: 0.0,
+#[derive(Default)]
+struct Shared {
+    /// Not playing yet.
+    new: Mutex<Vec<Voice>>,
+    volume: AtomicU32,
+}
+
+impl Desk {
+    pub fn play(&self, voice: Voice) {
+        /// Without a sound card, nobody ever takes them away.
+        const MOST: usize = 64;
+
+        let mut new = self.0.new.lock().unwrap_or_else(PoisonError::into_inner);
+        if new.len() < MOST {
+            new.push(voice);
+        }
+    }
+
+    /// Of everything, from 0 to 1.
+    pub fn set_volume(&self, volume: f32) {
+        self.0.volume.store(volume.to_bits(), Relaxed);
+    }
+}
+
+impl Decodable for Desk {
+    type Decoder = Mixing;
+
+    fn decoder(&self) -> Mixing {
+        Mixing {
+            shared: self.0.clone(),
+            playing: Vec::new(),
+            until_next_look: 0,
+            news: 0.0,
+            world: 0.0,
+            volume: f32::from_bits(self.0.volume.load(Relaxed)),
             right: None,
         }
     }
 }
 
-/// Gives one sample for the left ear, then one for the right, and so on.
-pub struct Playing {
+/// Gives one sample for the left ear, then one for the right, and so on, forever.
+pub struct Mixing {
+    shared: Arc<Shared>,
+    playing: Vec<Playing>,
+    /// In samples.
+    until_next_look: u32,
+    /// How loud each [`Bus`] has been just now.
+    news: f32,
+    world: f32,
+    volume: f32,
+    right: Option<f32>,
+}
+
+/// The loudest that the world gets, which leaves room for the news.
+const WORLD_CEILING: f32 = 0.7;
+/// How much of the world is left while there's loud news.
+const MAKE_WAY: f32 = 0.45;
+
+impl Mixing {
+    pub fn both_ears(&mut self) -> [f32; 2] {
+        /// In samples: every 1.5 ms.
+        const LOOK_EVERY: u32 = 64;
+        /// How much quieter "just now" gets with each sample: to a third in 0.15 s.
+        const FORGET: f32 = 1.0 - 1.0 / (0.15 * RATE as f32);
+        /// News this loud makes the world as quiet as it gets.
+        const LOUD_NEWS: f32 = 0.25;
+        const FOLLOW: f32 = 0.004;
+
+        if self.until_next_look == 0 {
+            self.until_next_look = LOOK_EVERY;
+            // Rather a moment late than making the sound card wait.
+            if let Ok(mut new) = self.shared.new.try_lock() {
+                // Browsers stay silent until the first click. What was over by then is gone.
+                let current = new.drain(..).filter(|it| Arc::strong_count(&it.levels) > 1);
+                self.playing.extend(current.map(Playing::new));
+            }
+        }
+        self.until_next_look -= 1;
+
+        let (mut world, mut news) = ([0.0; 2], [0.0; 2]);
+        self.playing.retain_mut(|playing| {
+            let Some(sides) = playing.next() else {
+                return false;
+            };
+            let bus = match playing.voice.bus {
+                Bus::World => &mut world,
+                Bus::News => &mut news,
+            };
+            bus[0] += sides[0];
+            bus[1] += sides[1];
+            true
+        });
+        let loudest = |sides: [f32; 2]| sides[0].abs().max(sides[1].abs());
+        self.news = loudest(news).max(self.news * FORGET);
+        let way = 1.0 - (1.0 - MAKE_WAY) * (self.news / LOUD_NEWS).min(1.0);
+        let world = world.map(|side| side * way);
+        self.world = loudest(world).max(self.world * FORGET);
+        let squeeze = WORLD_CEILING / self.world.max(WORLD_CEILING);
+
+        let wanted = f32::from_bits(self.shared.volume.load(Relaxed));
+        self.volume += (wanted - self.volume) * FOLLOW;
+        [0, 1].map(|ear| round_off(world[ear] * squeeze + news[ear]) * self.volume)
+    }
+}
+
+/// Never louder than 1, and without a hard edge on the way there.
+fn round_off(sample: f32) -> f32 {
+    const FROM: f32 = 0.8;
+    let over = sample.abs() - FROM;
+    if over <= 0.0 {
+        return sample;
+    }
+    (FROM + (1.0 - FROM) * (over / (1.0 - FROM)).tanh()).copysign(sample)
+}
+
+impl Iterator for Mixing {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if let Some(right) = self.right.take() {
+            return Some(right);
+        }
+        let [left, right] = self.both_ears();
+        self.right = Some(right);
+        Some(left)
+    }
+}
+
+impl Source for Mixing {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> ChannelCount {
+        ChannelCount::new(2).expect("2 isn't 0")
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        SampleRate::new(RATE).expect("it isn't 0")
+    }
+
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        None
+    }
+}
+
+struct Playing {
     voice: Voice,
     /// In samples from the start.
     position: f64,
     muffled: f32,
     /// Follow the levels gradually, because jumps would crackle.
     sides: [f32; 2],
-    right: Option<f32>,
 }
 
-impl Iterator for Playing {
-    type Item = f32;
+impl Playing {
+    fn new(voice: Voice) -> Self {
+        Self {
+            sides: voice.levels.sides(),
+            voice,
+            position: 0.0,
+            muffled: 0.0,
+        }
+    }
 
-    fn next(&mut self) -> Option<f32> {
+    /// One sample for each ear, until it's over.
+    fn next(&mut self) -> Option<[f32; 2]> {
         /// How much closer to the wanted loudness each sample gets: most of it in 10 ms.
         const FOLLOW: f32 = 0.004;
+        const SILENT: f32 = 0.0005;
 
-        if let Some(right) = self.right.take() {
-            return Some(right);
-        }
         let Voice {
             samples,
             repeats,
             levels,
+            ..
         } = &self.voice;
+        let abandoned = Arc::strong_count(levels) == 1;
+        if abandoned && self.sides.iter().all(|it| it.abs() < SILENT) {
+            return None;
+        }
         let mut before = self.position as usize;
         if before >= samples.len() {
             if !repeats || samples.is_empty() {
@@ -115,29 +273,11 @@ impl Iterator for Playing {
 
         let clarity = f32::from_bits(levels.clarity.load(Relaxed));
         self.muffled += (sample - self.muffled) * clarity;
-        for (side, wanted) in self.sides.iter_mut().zip(levels.sides()) {
+        let wanted = if abandoned { [0.0; 2] } else { levels.sides() };
+        for (side, wanted) in self.sides.iter_mut().zip(wanted) {
             *side += (wanted - *side) * FOLLOW;
         }
-        self.right = Some(self.muffled * self.sides[1]);
-        Some(self.muffled * self.sides[0])
-    }
-}
-
-impl Source for Playing {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-
-    fn channels(&self) -> ChannelCount {
-        ChannelCount::new(2).expect("2 isn't 0")
-    }
-
-    fn sample_rate(&self) -> SampleRate {
-        SampleRate::new(RATE).expect("it isn't 0")
-    }
-
-    fn total_duration(&self) -> Option<std::time::Duration> {
-        None
+        Some(self.sides.map(|side| self.muffled * side))
     }
 }
 
@@ -149,38 +289,108 @@ mod tests {
         Voice {
             samples: samples.into(),
             repeats,
+            bus: Bus::World,
             levels: Levels::new(speed),
         }
+    }
+
+    fn all_of(playing: &mut Playing) -> Vec<[f32; 2]> {
+        std::iter::from_fn(|| playing.next())
+            .take(100_000)
+            .collect()
     }
 
     #[test]
     fn each_ear_hears_its_own_loudness() {
         let voice = voice(&[1.0, 0.5, -1.0], false, 1.0);
-        voice.levels.set([0.5, 0.1], 1.0);
-        let heard: Vec<f32> = voice.decoder().collect();
-        assert_eq!(heard, [0.5, 0.1, 0.25, 0.05, -0.5, -0.1]);
+        let levels = voice.levels.clone();
+        levels.set([0.5, 0.1], 1.0);
+        let heard = all_of(&mut Playing::new(voice));
+        assert_eq!(heard, [[0.5, 0.1], [0.25, 0.05], [-0.5, -0.1]]);
     }
 
     #[test]
     fn faster_sounds_are_shorter_and_repeating_ones_never_end() {
         let count = |repeats, speed| {
-            let playing = voice(&[0.0; 1000], repeats, speed).decoder();
-            playing.take(100_000).count()
+            let voice = voice(&[0.0; 1000], repeats, speed);
+            let _levels = voice.levels.clone();
+            all_of(&mut Playing::new(voice)).len()
         };
-        assert_eq!(count(false, 1.0), 2000);
-        assert_eq!(count(false, 2.0), 1000);
+        assert_eq!(count(false, 1.0), 1000);
+        assert_eq!(count(false, 2.0), 500);
         assert_eq!(count(true, 1.7), 100_000);
     }
 
     #[test]
     fn a_change_of_loudness_is_followed_gradually() {
         let voice = voice(&[1.0; 10], true, 1.0);
-        voice.levels.set([1.0, 1.0], 1.0);
-        let mut playing = voice.decoder();
-        assert_eq!(playing.next(), Some(1.0));
-        voice.levels.set([0.0, 0.0], 1.0);
-        let heard: Vec<f32> = playing.take(RATE as usize / 10).collect();
-        assert!(heard.windows(3).all(|it| (it[2] - it[0]).abs() < 0.01));
+        let levels = voice.levels.clone();
+        levels.set([1.0, 1.0], 1.0);
+        let mut playing = Playing::new(voice);
+        assert_eq!(playing.next(), Some([1.0, 1.0]));
+        levels.set([0.0, 0.0], 1.0);
+        let heard: Vec<f32> = (0..RATE / 10).map(|_| playing.next().unwrap()[0]).collect();
+        assert!(heard.windows(2).all(|it| (it[1] - it[0]).abs() < 0.01));
         assert!(heard[heard.len() - 1] < 0.001);
+    }
+
+    #[test]
+    fn a_repeating_sound_fades_out_when_its_source_is_gone() {
+        let voice = voice(&[1.0; 10], true, 1.0);
+        let levels = voice.levels.clone();
+        levels.set([1.0, 1.0], 1.0);
+        let mut playing = Playing::new(voice);
+        playing.next();
+        drop(levels);
+        let rest = all_of(&mut playing);
+        assert!((100..RATE as usize / 10).contains(&rest.len()));
+        assert!(rest.windows(2).all(|it| (it[1][0] - it[0][0]).abs() < 0.01));
+    }
+
+    /// Plays these for a while, each this loud, and returns how loud it got at the end.
+    fn mixed(voices: &[(Bus, f32)]) -> f32 {
+        let desk = Desk::default();
+        desk.set_volume(1.0);
+        let mut mixing = desk.decoder();
+        let levels: Vec<_> = (voices.iter())
+            .map(|(bus, loudness)| {
+                let voice = Voice {
+                    bus: *bus,
+                    ..voice(&[1.0, -1.0], true, 1.0)
+                };
+                let levels = voice.levels.clone();
+                levels.set([*loudness; 2], 1.0);
+                desk.play(voice);
+                levels
+            })
+            .collect();
+        let heard: Vec<f32> = (0..10_000).map(|_| mixing.both_ears()[0]).collect();
+        drop(levels);
+        assert!(heard.iter().all(|it| it.abs() <= 1.0));
+        heard[9_000..]
+            .iter()
+            .fold(0.0, |loudest, it| loudest.max(it.abs()))
+    }
+
+    #[test]
+    fn many_guns_never_get_too_loud() {
+        // Nothing happens to a single one.
+        assert!((mixed(&[(Bus::World, 0.5)]) - 0.5).abs() < 0.01);
+        let crowd = mixed(&[(Bus::World, 0.5); 20]);
+        assert!((crowd - WORLD_CEILING).abs() < 0.02, "{crowd}");
+    }
+
+    #[test]
+    fn the_world_makes_way_for_news() {
+        let news = (Bus::News, 0.3);
+        let together = mixed(&[(Bus::World, 0.5), news]);
+        assert!(
+            (together - (0.5 * MAKE_WAY + 0.3)).abs() < 0.02,
+            "{together}"
+        );
+        // However much goes on, the news stays as loud as it is.
+        let crowd = [(Bus::World, 0.5); 20].into_iter().chain([news]);
+        let crowd = mixed(&crowd.collect::<Vec<_>>());
+        assert!(crowd > WORLD_CEILING + 0.2, "{crowd}");
     }
 }

@@ -8,45 +8,63 @@ use bevy::{
     audio::AddAudioSource, ecs::system::SystemParam, platform::collections::HashMap, prelude::*,
 };
 use orbifrag_core::{
-    arena::AsteroidField,
-    combat::{Dead, Hurt},
-    controls::Controls,
+    arena::{AsteroidField, Solid},
+    combat::{Dead, Health, Hurt},
+    controls::{Controls, PlayerInput},
     grapple::Grapple,
     pak::Pak,
-    player::{LocalPlayer, RADIUS},
+    player::{Footing, LocalPlayer, Player, RADIUS},
     rules::Phase,
     simulation::{CurrentTick, TICK_RATE},
     tuning::Tuning,
-    weapons::{Exploded, Gun, Reload, Shot, Weapon},
+    weapons::{Exploded, Gun, Reload, Shot, Struck, Weapon},
 };
 
 use crate::{
     effects::RocketModel,
     settings::LocalSettings,
     synth::{RATE, Sound},
-    voice::{Levels, Voice},
+    voice::{Bus, Desk, Levels, Voice},
 };
 
 pub fn plugin(app: &mut App) {
-    app.add_audio_source::<Voice>()
-        .init_resource::<Sounds>()
-        .add_systems(Startup, start_rush)
+    app.add_audio_source::<Desk>()
+        .add_plugins(listening)
+        .add_systems(Startup, switch_on);
+}
+
+/// The way to the sound card, which tests don't have.
+fn switch_on(mut commands: Commands, desk: Res<Desk>, mut desks: ResMut<Assets<Desk>>) {
+    commands.spawn(AudioPlayer(desks.add(desk.clone())));
+}
+
+/// Everything else.
+pub fn listening(app: &mut App) {
+    app.init_resource::<Sounds>()
+        .init_resource::<Desk>()
+        .add_systems(Startup, start_hum)
         .add_systems(
             PostUpdate,
             (
                 (
                     hear_shots,
+                    hear_strikes,
                     hear_explosions,
                     hear_rockets,
                     hear_hits,
+                    hear_low_health,
                     hear_boots,
+                    hear_the_pull,
+                    hear_landings,
+                ),
+                (
                     hear_bursts,
+                    hear_charges,
                     hear_grapples,
                     hear_reloads,
-                    hear_landings,
+                    hear_switches,
                     hear_the_match,
                     hear_the_volume,
-                    hear_speed,
                 ),
                 finish,
                 place,
@@ -55,6 +73,22 @@ pub fn plugin(app: &mut App) {
                 .after(crate::view::follow_player)
                 .before(TransformSystems::Propagate),
         );
+    #[cfg(test)]
+    app.init_resource::<Played>().add_systems(Last, take_notes);
+}
+
+/// Every sound so far, and where it came from if not from your own head.
+#[cfg(test)]
+#[derive(Resource, Default)]
+pub struct Played(pub Vec<(Sound, Option<Vec3>)>);
+
+#[cfg(test)]
+fn take_notes(
+    new: Query<(&Speaker, Option<&Transform>), Added<Speaker>>,
+    mut played: ResMut<Played>,
+) {
+    let new = new.iter();
+    (played.0).extend(new.map(|(it, place)| (it.sound, place.map(|it| it.translation))));
 }
 
 /// Ready to play, in the order of [`Sound::ALL`].
@@ -67,152 +101,317 @@ impl Default for Sounds {
     }
 }
 
-/// Something that makes a sound. With a [`Transform`] it's heard from there, and without
-/// one it's in your own head.
-#[derive(Component)]
-struct Speaker {
-    loudness: f32,
-    /// At this distance, in m, it's half as loud.
-    reach: f32,
-    levels: Arc<Levels>,
-    /// Seconds until it has been heard. None repeats until it's removed.
-    left: Option<f32>,
-}
-
-const GUN_REACH: f32 = 25.0;
-
-#[derive(SystemParam)]
-struct Speakers<'w, 's> {
-    commands: Commands<'w, 's>,
-    voices: ResMut<'w, Assets<Voice>>,
-    sounds: Res<'w, Sounds>,
-    settings: Res<'w, LocalSettings>,
-    playing: Query<'w, 's, (), With<Speaker>>,
-}
-
-impl Speakers<'_, '_> {
-    fn build(
-        &mut self,
+impl Sounds {
+    /// Sends it to the desk. It plays as long as the [`Speaker`] exists, or until it's over.
+    fn start(
+        &self,
+        desk: &Desk,
         sound: Sound,
+        bus: Bus,
         loudness: f32,
         reach: f32,
         speed: f32,
-    ) -> impl Bundle + use<> {
+    ) -> Speaker {
         /// The sound card is a little behind, so wait longer than the sound itself.
         const DELAY: f32 = 0.5;
 
         let index = (Sound::ALL.iter()).position(|it| *it == sound);
-        let samples = self.sounds.0[index.expect("all sounds are in there")].clone();
+        let samples = self.0[index.expect("all sounds are in there")].clone();
         let seconds = samples.len() as f32 / RATE as f32 / speed;
         let levels = Levels::new(speed);
-        let voice = Voice {
+        desk.play(Voice {
             samples,
             repeats: sound.repeats(),
+            bus,
             levels: levels.clone(),
-        };
-        let speaker = Speaker {
+        });
+        Speaker {
+            #[cfg(test)]
+            sound,
             loudness,
             reach,
+            bus,
             levels,
             left: (!sound.repeats()).then_some(seconds + DELAY),
-        };
-        (speaker, AudioPlayer(self.voices.add(voice)))
+            audible: loudness,
+        }
+    }
+}
+
+/// Something that makes a sound. With a [`Transform`] it's heard from there, and without
+/// one it's in your own head.
+#[derive(Component)]
+struct Speaker {
+    #[cfg(test)]
+    sound: Sound,
+    loudness: f32,
+    /// At this distance, in m, it's half as loud.
+    reach: f32,
+    bus: Bus,
+    levels: Arc<Levels>,
+    /// Seconds until it has been heard. None repeats until it's removed.
+    left: Option<f32>,
+    /// How much of it arrives.
+    audible: f32,
+}
+
+const GUN_REACH: f32 = 30.0;
+/// Only the direction matters, not how far away it is.
+const ANYWHERE: f32 = 1e6;
+
+#[derive(SystemParam)]
+struct Speakers<'w, 's> {
+    commands: Commands<'w, 's>,
+    desk: Res<'w, Desk>,
+    sounds: Res<'w, Sounds>,
+    settings: Res<'w, LocalSettings>,
+    playing: Query<'w, 's, (Entity, &'static Speaker)>,
+    ears: Query<'w, 's, &'static Transform, With<Camera3d>>,
+}
+
+impl Speakers<'_, '_> {
+    /// Nobody can tell more than this apart, and each one takes time to mix. If there are too
+    /// many, the faintest one has to go.
+    fn make_room(&mut self, audible: f32) -> bool {
+        const MOST: usize = 32;
+
+        if self.settings.volume <= 0.0 {
+            return false;
+        }
+        if self.playing.iter().len() < MOST {
+            return true;
+        }
+        let faintest = (self.playing.iter())
+            .filter(|(_, it)| it.left.is_some() && it.bus == Bus::World)
+            .min_by(|(_, a), (_, b)| a.audible.total_cmp(&b.audible));
+        match faintest {
+            Some((entity, speaker)) if speaker.audible < audible => {
+                self.commands.entity(entity).try_despawn();
+                true
+            }
+            _ => false,
+        }
     }
 
-    /// Nobody can tell more than this apart anyway, and each one takes time to mix.
-    fn has_room(&self) -> bool {
-        const MOST: usize = 48;
-        self.settings.volume > 0.0 && self.playing.iter().len() < MOST
-    }
-
-    /// In your own head.
+    /// Something you do yourself, in your own head.
     fn play(&mut self, sound: Sound, loudness: f32, speed: f32) {
-        if self.has_room() {
-            let speaker = self.build(sound, loudness, 1.0, speed);
+        if self.make_room(loudness) {
+            let speaker = (self.sounds).start(&self.desk, sound, Bus::World, loudness, 1.0, speed);
             self.commands.spawn(speaker);
         }
     }
 
+    /// Something that happens over there.
     fn play_at(&mut self, sound: Sound, at: Vec3, loudness: f32, reach: f32, speed: f32) {
-        if self.has_room() {
-            let speaker = self.build(sound, loudness, reach, speed);
-            self.commands
-                .spawn((speaker, Transform::from_translation(at)));
+        let away = (self.ears.iter().next()).map_or(0.0, |ears| ears.translation.distance(at));
+        if self.make_room(loudness * reach / (reach + away)) {
+            let speaker =
+                (self.sounds).start(&self.desk, sound, Bus::World, loudness, reach, speed);
+            (self.commands).spawn((speaker, Transform::from_translation(at)));
+        }
+    }
+
+    /// News about you, that nothing may cover. Maybe you also hear which way it came from.
+    fn tell(&mut self, sound: Sound, from: Option<Vec3>, loudness: f32, speed: f32) {
+        if self.settings.volume <= 0.0 {
+            return;
+        }
+        let speaker = (self.sounds).start(&self.desk, sound, Bus::News, loudness, ANYWHERE, speed);
+        let mut speaker = self.commands.spawn(speaker);
+        if let Some(from) = from {
+            speaker.insert(Transform::from_translation(from));
         }
     }
 }
+
+/// Corrections from the server can undo something and do it again. In ticks: nothing that
+/// uses this really happens twice as quickly.
+const AGAIN: u32 = 16;
 
 /// A little different each time, because exact copies sound like a machine.
 fn vary(tick: u32) -> f32 {
     0.94 + (tick.wrapping_mul(2_654_435_761) >> 16) as f32 / 65536.0 * 0.12
 }
 
+/// How much someone who looks this way means you, from 0 to 1.
+fn aimed_at(from: Vec3, look: Quat, target: Vec3) -> f32 {
+    /// In degrees. Nobody aims exactly, and everyone aims ahead.
+    const SURELY: f32 = 8.0;
+    const HARDLY: f32 = 30.0;
+
+    let Some(towards) = (target - from).try_normalize() else {
+        return 1.0;
+    };
+    let off = (look * Vec3::NEG_Z).angle_between(towards).to_degrees();
+    ((HARDLY - off) / (HARDLY - SURELY)).clamp(0.0, 1.0)
+}
+
+/// Others are louder than you are, and loudest if they mean you. What you do yourself is no
+/// surprise.
 fn hear_shots(
     mut shots: MessageReader<Shot>,
-    local: Query<(), With<LocalPlayer>>,
+    local: Query<&Transform, With<LocalPlayer>>,
+    players: Query<&PlayerInput>,
     mut speakers: Speakers,
 ) {
+    let me = local.iter().next().map(|body| body.translation);
     for shot in shots.read() {
         let (sound, loudness) = match shot.weapon {
-            Weapon::RocketLauncher => (Sound::Rocket, 0.45),
-            Weapon::Shotgun => (Sound::Shotgun, 0.5),
-            Weapon::MachineGun => (Sound::MachineGun, 0.28),
+            Weapon::RocketLauncher => (Sound::Rocket, 0.42),
+            Weapon::Shotgun => (Sound::Shotgun, 0.38),
+            Weapon::MachineGun => (Sound::MachineGun, 0.2),
         };
         let speed = vary(shot.fired_at);
         if local.contains(shot.shooter) {
             speakers.play(sound, loudness, speed);
-        } else {
-            speakers.play_at(sound, shot.from, loudness, GUN_REACH, speed);
+            continue;
         }
+        let threat = match (me, players.get(shot.shooter)) {
+            (Some(me), Ok(input)) => aimed_at(shot.from, input.look, me),
+            _ => 0.0,
+        };
+        let loudness = loudness * (1.2 + 0.8 * threat);
+        speakers.play_at(sound, shot.from, loudness, GUN_REACH, speed);
+    }
+}
+
+/// Bullets and pellets that hit something close to you. If they aren't yours, get out of
+/// there.
+fn hear_strikes(
+    mut strikes: MessageReader<Struck>,
+    ears: Single<&Transform, With<Camera3d>>,
+    tick: Res<CurrentTick>,
+    mut speakers: Speakers,
+) {
+    /// In m. Further away, they only add noise.
+    const CLOSE: f32 = 15.0;
+
+    // All pellets of a shot land at once, and one sound is enough for them.
+    let away = |struck: &Struck| ears.translation.distance(struck.at);
+    let closest = (strikes.read()).min_by(|a, b| away(a).total_cmp(&away(b)));
+    if let Some(struck) = closest.filter(|it| away(it) < CLOSE) {
+        speakers.play_at(Sound::Strike, struck.at, 0.35, 4.0, vary(tick.0));
     }
 }
 
 fn hear_explosions(mut explosions: MessageReader<Exploded>, mut speakers: Speakers) {
     for explosion in explosions.read() {
         let speed = vary(explosion.fired_at);
-        speakers.play_at(Sound::Explosion, explosion.at, 0.75, 40.0, speed);
+        speakers.play_at(Sound::Explosion, explosion.at, 0.6, 40.0, speed);
     }
 }
 
-/// Lets you hear one coming.
-fn hear_rockets(new: Query<Entity, Added<RocketModel>>, mut speakers: Speakers) {
-    for rocket in &new {
-        if speakers.has_room() {
-            let speaker = speakers.build(Sound::Thrust, 0.5, 8.0, 1.0);
-            speakers.commands.entity(rocket).insert(speaker);
+/// How much a rocket is about to hit you, from 0 to 1, and how much higher it sounds because
+/// it's coming closer.
+fn coming(rocket: &Transform, speed: f32, me: Vec3) -> (f32, f32) {
+    /// In m. Passing by this close can still hurt.
+    const CLOSE: f32 = 7.0;
+    /// In seconds.
+    const SOON: f32 = 1.5;
+    /// Of sound, in m/s. Far slower than the real one, to make it obvious.
+    const SOUND: f32 = 140.0;
+
+    let towards = me - rocket.translation;
+    let along = towards.dot(*rocket.forward());
+    let passes = (towards - rocket.forward() * along).length();
+    let danger = if along > 0.0 {
+        let close = (2.0 - passes / CLOSE).clamp(0.0, 1.0);
+        close * (1.0 - 0.6 * (along / speed.max(1.0) / SOON).min(1.0))
+    } else {
+        0.0
+    };
+    let closing = speed * along / towards.length().max(1.0);
+    let pitch = SOUND / (SOUND - closing).max(1.0);
+    (danger, pitch.clamp(0.7, 1.6))
+}
+
+/// Lets you hear one coming. The closer it's going to pass, the louder, and it drops in
+/// pitch when it's past you.
+fn hear_rockets(
+    mut commands: Commands,
+    mut rockets: Query<(Entity, &RocketModel, &Transform, Option<&mut Speaker>)>,
+    local: Query<(Entity, &Transform), (With<LocalPlayer>, Without<RocketModel>)>,
+    tuning: Res<Tuning>,
+    desk: Res<Desk>,
+    sounds: Res<Sounds>,
+) {
+    let me = local.iter().next();
+    for (entity, rocket, place, speaker) in &mut rockets {
+        let (loudness, reach, pitch) = match me {
+            Some((me, _)) if me == rocket.shooter => (0.12, 8.0, 1.0),
+            Some((_, me)) => {
+                let (danger, pitch) = coming(place, tuning.rocket_speed, me.translation);
+                (0.25 + 0.45 * danger, 8.0 + 14.0 * danger, pitch)
+            }
+            None => (0.25, 8.0, 1.0),
+        };
+        if let Some(mut speaker) = speaker {
+            speaker.loudness = loudness;
+            speaker.reach = reach;
+            speaker.levels.set_speed(pitch);
+        } else {
+            let speaker = sounds.start(&desk, Sound::Thrust, Bus::World, loudness, reach, pitch);
+            commands.entity(entity).insert(speaker);
         }
     }
 }
 
 fn hear_hits(
     mut hurt: MessageReader<Hurt>,
-    local: Option<Single<Entity, With<LocalPlayer>>>,
+    local: Option<Single<(Entity, &Health), With<LocalPlayer>>>,
     places: Query<&Transform>,
     mut speakers: Speakers,
 ) {
-    let me = local.map(|local| *local);
+    let me = local.as_ref().map(|local| local.0);
     for event in hurt.read() {
         let to_me = Some(event.victim) == me;
         if event.killed {
             if to_me {
-                speakers.play(Sound::Death, 0.5, 1.0);
+                speakers.tell(Sound::Death, None, 0.45, 1.0);
             } else if let Ok(body) = places.get(event.victim) {
                 speakers.play_at(Sound::Death, body.translation, 0.5, GUN_REACH, 1.2);
             }
         } else if to_me {
-            let loudness = (event.damage / 60.0).clamp(0.15, 0.6);
-            speakers.play(Sound::Hurt, loudness, 1.0);
+            let loudness = (event.damage / 60.0).clamp(0.22, 0.5);
+            // It gets deeper the less you have left, like the cries in Quake.
+            let left = local.as_ref().map_or(1.0, |local| local.1.0 / 100.0);
+            let speed = 0.75 + 0.4 * left.clamp(0.0, 1.0);
+            let from = (event.attacker)
+                .filter(|attacker| Some(*attacker) != me)
+                .and_then(|attacker| places.get(attacker).ok())
+                .map(|attacker| attacker.translation);
+            speakers.tell(Sound::Hurt, from, loudness, speed);
         }
         if event.attacker == me && !to_me {
             if event.killed {
-                speakers.play(Sound::Kill, 0.3, 1.0);
+                speakers.tell(Sound::Kill, None, 0.3, 1.0);
             } else {
                 // Lower for more, so you can hear how well you aimed.
                 let speed = 1.25 - 0.55 * (event.damage / 90.0).min(1.0);
-                speakers.play(Sound::Hit, 0.3, speed);
+                speakers.tell(Sound::Hit, None, 0.26, speed);
             }
         }
     }
+}
+
+/// Once, when one more good hit would be the end. On and on, it would only cover what you
+/// need to hear now.
+fn hear_low_health(
+    player: Option<Single<&Health, (With<LocalPlayer>, Without<Dead>)>>,
+    tick: Res<CurrentTick>,
+    mut before: Local<f32>,
+    mut last: Local<u32>,
+    mut speakers: Speakers,
+) {
+    const LOW: f32 = 35.0;
+
+    let now = player.map_or(0.0, |health| health.0);
+    let dropped = now > 0.0 && now < LOW && *before >= LOW;
+    if dropped && tick.0.abs_diff(*last) > AGAIN {
+        *last = tick.0;
+        speakers.tell(Sound::Alarm, None, 0.24, 1.0);
+    }
+    *before = now;
 }
 
 /// Only your own: hearing everyone's would say more than you could see.
@@ -224,11 +423,175 @@ fn hear_boots(
 ) {
     let on = (!alive.is_empty()).then_some(controls.boots);
     match (*were_on, on) {
-        (Some(false), Some(true)) => speakers.play(Sound::BootsOn, 0.35, 1.0),
-        (Some(true), Some(false)) => speakers.play(Sound::BootsOff, 0.35, 1.0),
+        (Some(false), Some(true)) => speakers.play(Sound::BootsOn, 0.32, 1.0),
+        (Some(true), Some(false)) => speakers.play(Sound::BootsOff, 0.32, 1.0),
         _ => {}
     }
     *were_on = on;
+}
+
+/// The boots while they pull you through the air.
+#[derive(Component)]
+struct Hum;
+
+fn start_hum(mut commands: Commands, desk: Res<Desk>, sounds: Res<Sounds>) {
+    let hum = sounds.start(&desk, Sound::Hum, Bus::World, 0.0, 1.0, 1.0);
+    commands.spawn((Hum, hum));
+}
+
+/// How loud and how high the boots hum this far above an asteroid, coming closer at this
+/// many m/s.
+fn resonance(radius: f32, height: f32, closing: f32) -> (f32, f32) {
+    /// In m/s. No hop comes down as fast as this, or running around would drone on and on.
+    const FALLING: f32 = 25.0;
+
+    let near = radius / (radius + height.max(0.0));
+    let falling = (closing / FALLING).clamp(0.0, 1.0);
+    (
+        0.05 + 0.5 * near * near * falling * falling,
+        0.7 + 0.7 * near,
+    )
+}
+
+/// The closer the ground and the faster it comes, the louder. Silence means that you stand on it, or that nothing
+/// pulls you.
+fn hear_the_pull(
+    player: Option<
+        Single<
+            (&Position, &LinearVelocity, &Footing, &Grapple),
+            (With<LocalPlayer>, Without<Dead>),
+        >,
+    >,
+    field: AsteroidField,
+    controls: Res<Controls>,
+    time: Res<Time>,
+    mut hum: Single<&mut Speaker, With<Hum>>,
+) {
+    /// Seconds. Slow enough that hopping doesn't make it stutter.
+    const RISES: f32 = 0.5;
+    const FALLS: f32 = 0.05;
+
+    let pulled = player
+        .filter(|player| controls.boots && player.2.0.is_none() && player.3.hook.is_none())
+        .and_then(|player| {
+            let pull = field.attraction(player.0.0)?;
+            let closing = -player.1.dot(pull.up);
+            Some(resonance(pull.radius, pull.height - RADIUS, closing))
+        });
+    let wanted = pulled.map_or(0.0, |it| it.0);
+    let takes = if wanted > hum.loudness { RISES } else { FALLS };
+    let part = 1.0 - (-time.delta_secs() / takes).exp();
+    hum.loudness += (wanted - hum.loudness) * part;
+    if let Some((_, pitch)) = pulled {
+        hum.levels.set_speed(pitch);
+    }
+}
+
+/// What someone's feet did.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Step {
+    /// How fast they fell, in m/s.
+    Landed(f32),
+    Jumped,
+}
+
+/// Notices landings and jumps from the outside. Frames and ticks don't go together, and
+/// whoever hops touches the ground for a single tick.
+#[derive(Default)]
+struct Feet {
+    /// The last few velocities, and how many seconds ago they were.
+    recent: Vec<(f32, Vec3)>,
+    quiet_for: f32,
+}
+
+impl Feet {
+    /// `up` is away from the ground, if it's close enough to have touched it.
+    fn step(&mut self, up: Option<Vec3>, velocity: Vec3, dt: f32) -> Option<Step> {
+        /// In seconds.
+        const REMEMBER: f32 = 0.1;
+        /// In m/s. Anything less is just walking over bumps.
+        const NOTICEABLE: f32 = 3.0;
+        /// In seconds, between two of them.
+        const APART: f32 = 0.12;
+
+        self.quiet_for += dt;
+        for (ago, _) in &mut self.recent {
+            *ago += dt;
+        }
+        self.recent.retain(|(ago, _)| *ago < REMEMBER);
+        let step = up
+            .filter(|_| self.quiet_for > APART && !self.recent.is_empty())
+            .and_then(|up| {
+                let now = velocity.dot(up);
+                let before = self.recent.iter().map(|(_, velocity)| velocity.dot(up));
+                let (lowest, highest) = before.fold((f32::MAX, f32::MIN), |(low, high), it| {
+                    (low.min(it), high.max(it))
+                });
+                if lowest < -NOTICEABLE && now > lowest * 0.3 {
+                    Some(Step::Landed(-lowest))
+                } else if now > NOTICEABLE && highest < NOTICEABLE / 2.0 {
+                    Some(Step::Jumped)
+                } else {
+                    None
+                }
+            });
+        if step.is_some() {
+            self.quiet_for = 0.0;
+            self.recent.clear();
+        }
+        self.recent.push((0.0, velocity));
+        step
+    }
+}
+
+/// Magnets catching metal, and the harder the faster you came. Hopping is only a tap. You
+/// also hear others, but only from close by: it's how you notice someone behind you.
+fn hear_landings(
+    players: Query<
+        (
+            Entity,
+            &Position,
+            &LinearVelocity,
+            &Footing,
+            &PlayerInput,
+            Has<LocalPlayer>,
+        ),
+        (With<Player>, Without<Dead>),
+    >,
+    field: AsteroidField,
+    time: Res<Time>,
+    tick: Res<CurrentTick>,
+    mut feet: Local<HashMap<Entity, Feet>>,
+    mut speakers: Speakers,
+) {
+    const REACH: f32 = 8.0;
+
+    feet.retain(|player, _| players.contains(*player));
+    for (player, position, velocity, footing, input, is_local) in &players {
+        let close = || {
+            let nearest = field.attraction(position.0)?;
+            (nearest.height - RADIUS < 0.5).then_some(nearest.up)
+        };
+        let up = footing.0.or_else(close);
+        let feet = feet.entry(player).or_default();
+        let Some(step) = feet.step(up, velocity.0, time.delta_secs()) else {
+            continue;
+        };
+        let vary = vary(tick.0);
+        let (sound, loudness, speed) = match step {
+            Step::Landed(fell) if input.boots && !input.jump => {
+                let hard = (fell / 25.0).min(1.0);
+                (Sound::Clunk, 0.12 + 0.38 * hard, vary * (1.15 - 0.3 * hard))
+            }
+            Step::Landed(fell) => (Sound::Land, (fell / 25.0).clamp(0.2, 0.5), vary),
+            Step::Jumped => (Sound::Land, 0.15, vary * 1.2),
+        };
+        if is_local {
+            speakers.play(sound, loudness, speed);
+        } else {
+            speakers.play_at(sound, position.0, loudness * 1.3, REACH, speed);
+        }
+    }
 }
 
 /// When each player last did something.
@@ -355,36 +718,64 @@ fn hear_bursts(
     }
 }
 
-/// Feet on the ground: landings, jumps, and both at once while hopping. All of them are a
-/// sudden push away from the ground.
-fn hear_landings(
-    player: Option<Single<(&Position, &LinearVelocity), (With<LocalPlayer>, Without<Dead>)>>,
-    field: AsteroidField,
-    controls: Res<Controls>,
-    time: Res<Time>,
-    mut rising_before: Local<Option<f32>>,
-    mut quiet_for: Local<f32>,
+/// When the jump pak has another burst for you, so that you don't have to look.
+fn hear_charges(
+    pak: Option<Single<&Pak, (With<LocalPlayer>, Without<Dead>)>>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+    mut before: Local<Option<u32>>,
+    mut last: Local<u32>,
     mut speakers: Speakers,
 ) {
-    /// m/s. Anything less is just walking over bumps.
-    const NOTICEABLE: f32 = 3.0;
-    /// Seconds between two of them.
-    const APART: f32 = 0.12;
+    let now = pak.map(|pak| pak.charges(tick.0, &tuning).floor() as u32);
+    if let (Some(before), Some(now)) = (*before, now)
+        && now > before
+        && tick.0.abs_diff(*last) > AGAIN
+    {
+        *last = tick.0;
+        speakers.play(Sound::Charge, 0.12, 0.9 + 0.2 * now as f32);
+    }
+    *before = now;
+}
 
-    *quiet_for += time.delta_secs();
-    let rising = player.filter(|_| controls.boots).and_then(|player| {
-        let (position, velocity) = *player;
-        let nearest = field.attraction(position.0)?;
-        Some((velocity.dot(nearest.up), nearest.height - RADIUS < 0.5))
-    });
-    if let (Some((now, true)), Some(before)) = (rising, *rising_before) {
-        let push = now - before;
-        if push > NOTICEABLE && *quiet_for > APART {
-            *quiet_for = 0.0;
-            speakers.play(Sound::Land, (push / 30.0).clamp(0.12, 0.6), 1.0);
+/// Taking another weapon in hand, the moment it's ready, and the click of one that can't
+/// shoot yet.
+fn hear_switches(
+    gun: Option<Single<&Gun, (With<LocalPlayer>, Without<Dead>)>>,
+    controls: Res<Controls>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+    mut before: Local<Option<(Weapon, bool)>>,
+    mut fired: Local<bool>,
+    mut last: Local<u32>,
+    mut speakers: Speakers,
+) {
+    let weapon = controls.weapon;
+    let now = (gun.as_ref()).map(|gun| (weapon, gun.raised(weapon, tick.0) >= 1.0));
+    match (*before, now) {
+        (Some((old, _)), Some((new, false))) if old != new => {
+            speakers.play(Sound::Draw, 0.22, vary(tick.0));
+        }
+        (Some((_, false)), Some((_, true))) if tick.0.abs_diff(*last) > AGAIN => {
+            *last = tick.0;
+            speakers.play(Sound::Ready, 0.45, 1.0);
+        }
+        _ => {}
+    }
+    if let (Some(gun), Some((_, raised))) = (gun, now)
+        && controls.fire
+        && !*fired
+    {
+        let empty = gun
+            .loaded(weapon, &tuning)
+            .is_some_and(|(left, _)| left == 0);
+        let loading = gun.reload.is_some() && !weapon.loads_one_by_one();
+        if !raised || loading || empty {
+            speakers.play(Sound::Dry, 0.45, vary(tick.0));
         }
     }
-    *rising_before = rising.map(|(now, _)| now);
+    *fired = controls.fire;
+    *before = now;
 }
 
 /// The last seconds before the start, the start and the end.
@@ -406,14 +797,14 @@ fn hear_the_match(
                 *last_beep = left;
             } else if left > 0 && left < *last_beep {
                 *last_beep = left;
-                speakers.play(Sound::CountdownBeep, 0.3, 1.0);
+                speakers.tell(Sound::CountdownBeep, None, 0.3, 1.0);
             }
         }
         (Some(Phase::Countdown { .. }), Some(Phase::Playing { .. })) => {
-            speakers.play(Sound::MatchStart, 0.35, 1.0);
+            speakers.tell(Sound::MatchStart, None, 0.35, 1.0);
         }
         (Some(Phase::Playing { .. }), Some(Phase::Results { .. })) => {
-            speakers.play(Sound::MatchOver, 0.35, 1.0);
+            speakers.tell(Sound::MatchOver, None, 0.35, 1.0);
         }
         _ => {}
     }
@@ -432,6 +823,8 @@ fn hear_the_volume(
 
     *quiet_for += time.delta_secs();
     let volume = speakers.settings.volume;
+    // Half on the slider should sound like half, and hearing doesn't work in a straight line.
+    speakers.desk.set_volume(volume * volume);
     if heard.is_none() {
         *heard = Some(volume);
     } else if *heard != Some(volume) && *quiet_for > APART {
@@ -441,30 +834,7 @@ fn hear_the_volume(
     }
 }
 
-#[derive(Component)]
-struct Rush;
-
-fn start_rush(mut speakers: Speakers) {
-    let speaker = speakers.build(Sound::Rush, 0.0, 1.0, 1.0);
-    speakers.commands.spawn((Rush, speaker));
-}
-
-/// Nobody needs telling that they run. It starts above that, so hearing it means you're
-/// gaining something.
-fn hear_speed(
-    player: Option<Single<&LinearVelocity, (With<LocalPlayer>, Without<Dead>)>>,
-    mut rush: Single<&mut Speaker, With<Rush>>,
-) {
-    const FROM: f32 = 10.0;
-    const FULL: f32 = 60.0;
-
-    let speed = player.map_or(0.0, |velocity| velocity.length());
-    let strength = ((speed - FROM) / (FULL - FROM)).clamp(0.0, 1.0);
-    rush.loudness = 0.4 * strength.powf(0.7);
-    rush.levels.set_speed(0.7 + 0.9 * strength);
-}
-
-/// The engine can do this by itself, but not on a computer without a sound card.
+/// Tidies up after everything that has been heard.
 fn finish(mut commands: Commands, mut speakers: Query<(Entity, &mut Speaker)>, time: Res<Time>) {
     for (entity, mut speaker) in &mut speakers {
         if let Some(left) = &mut speaker.left {
@@ -478,22 +848,50 @@ fn finish(mut commands: Commands, mut speakers: Query<(Entity, &mut Speaker)>, t
 
 /// Tells every sound how it should reach you from where it is and where you look.
 fn place(
-    speakers: Query<(&Speaker, Option<&Transform>)>,
+    mut speakers: Query<(&mut Speaker, Option<&Transform>)>,
     ears: Single<&Transform, With<Camera3d>>,
-    settings: Res<LocalSettings>,
+    solid: Query<(), With<Solid>>,
+    space: SpatialQuery,
 ) {
-    // Half on the slider should sound like half, and hearing doesn't work in a straight line.
-    let volume = settings.volume * settings.volume;
-    for (speaker, place) in &speakers {
-        let (sides, clarity) = match place {
+    /// How much of something behind an asteroid or a wall arrives, and how clear.
+    const THROUGH: f32 = 0.6;
+    const DULL: f32 = 0.35;
+    /// In m. Explosions sit right on the ground, which shouldn't count as in the way.
+    const MARGIN: f32 = 1.0;
+
+    let anything = SpatialQueryFilter::default();
+    let blocked = |to: Vec3| {
+        let Ok((direction, distance)) = Dir3::new_and_length(to - ears.translation) else {
+            return false;
+        };
+        let distance = (distance - MARGIN).max(0.0);
+        let solid = |entity| solid.contains(entity);
+        (space.cast_ray_predicate(
+            ears.translation,
+            direction,
+            distance,
+            true,
+            &anything,
+            &solid,
+        ))
+        .is_some()
+    };
+    for (mut speaker, place) in &mut speakers {
+        let (mut sides, mut clarity) = match place {
             None => ([1.0, 1.0], 1.0),
             Some(place) => {
                 let towards = ears.rotation.inverse() * (place.translation - ears.translation);
                 reaching(towards, speaker.reach)
             }
         };
-        let loudness = speaker.loudness * volume;
-        speaker.levels.set(sides.map(|it| it * loudness), clarity);
+        // News always gets through.
+        if speaker.bus == Bus::World && place.is_some_and(|it| blocked(it.translation)) {
+            sides = sides.map(|side| side * THROUGH);
+            clarity *= DULL;
+        }
+        let sides = sides.map(|side| side * speaker.loudness);
+        speaker.audible = sides[0].max(sides[1]);
+        speaker.levels.set(sides, clarity);
     }
 }
 
@@ -504,14 +902,18 @@ fn reaching(towards: Vec3, reach: f32) -> ([f32; 2], f32) {
     const SIDES: f32 = 0.75;
     /// Closer than this, in m, it's on both sides of you.
     const HEAD: f32 = 2.0;
+    /// How much duller it is behind you, at most. Otherwise it would sound the same as in
+    /// front.
+    const BEHIND: f32 = 0.5;
 
     let distance = towards.length();
     let loudness = reach / (reach + distance);
     let side = towards.x / distance.max(HEAD);
     let ears = [1.0 - SIDES * side.max(0.0), 1.0 + SIDES * side.min(0.0)];
     // Far away, only the rumble arrives.
-    let clarity = (1.2 * reach / (reach + distance)).clamp(0.08, 1.0);
-    (ears.map(|ear| ear * loudness), clarity)
+    let far = (1.2 * reach / (reach + distance)).min(1.0);
+    let behind = 1.0 - BEHIND * (towards.z / distance.max(HEAD)).max(0.0);
+    (ears.map(|ear| ear * loudness), (far * behind).max(0.08))
 }
 
 #[cfg(test)]
@@ -530,7 +932,84 @@ mod tests {
             let ([left, right], _) = reaching(ahead * 10.0, 20.0);
             assert_eq!(left, right);
         }
+        // But what's behind you is duller.
+        assert!(reaching(Vec3::Z * 5.0, 20.0).1 < reaching(Vec3::NEG_Z * 5.0, 20.0).1);
         // Right inside your head is fine too.
         assert_eq!(reaching(Vec3::ZERO, 20.0), ([1.0, 1.0], 1.0));
+    }
+
+    #[test]
+    fn whoever_aims_at_you_is_a_threat() {
+        let look = |at: Vec3| Transform::default().looking_to(at, Vec3::Y).rotation;
+        let me = Vec3::NEG_Z * 30.0;
+        assert_eq!(aimed_at(Vec3::ZERO, look(Vec3::NEG_Z), me), 1.0);
+        assert_eq!(aimed_at(Vec3::ZERO, look(Vec3::Z), me), 0.0);
+        let ahead = aimed_at(Vec3::ZERO, look(Vec3::new(0.3, 0.0, -1.0)), me);
+        assert!((0.3..1.0).contains(&ahead), "{ahead}");
+        assert_eq!(aimed_at(me, look(Vec3::Z), me), 1.0);
+    }
+
+    #[test]
+    fn a_rocket_at_you_stands_out() {
+        let rocket = |x: f32, z: f32| Transform::from_xyz(x, 0.0, z);
+        let (far, higher) = coming(&rocket(0.0, 60.0), 50.0, Vec3::ZERO);
+        let (near, _) = coming(&rocket(0.0, 10.0), 50.0, Vec3::ZERO);
+        assert!(near > far && far > 0.3 && higher > 1.3);
+        // One that misses by a lot, and one that's past you.
+        assert_eq!(coming(&rocket(20.0, 30.0), 50.0, Vec3::ZERO).0, 0.0);
+        let (danger, lower) = coming(&rocket(0.0, -10.0), 50.0, Vec3::ZERO);
+        assert!(danger == 0.0 && lower < 0.8);
+        // However fast the settings make them.
+        let (_, pitch) = coming(&rocket(0.0, 10.0), 400.0, Vec3::ZERO);
+        assert_eq!(pitch, 1.6);
+    }
+
+    /// What's heard of feet that move like this, each for so many seconds: up and down, in
+    /// m/s, and whether the ground is close.
+    fn steps(moves: &[(f32, f32, bool)], fps: f32) -> Vec<Step> {
+        let mut feet = Feet::default();
+        let frames = moves.iter().flat_map(|(seconds, rising, close)| {
+            let frames = (seconds * fps).round().max(1.0) as usize;
+            std::iter::repeat_n((*rising, *close), frames)
+        });
+        (frames)
+            .filter_map(|(rising, close)| {
+                // Running along must not matter.
+                let velocity = Vec3::new(9.0, rising, 0.0);
+                feet.step(close.then_some(Vec3::Y), velocity, 1.0 / fps)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_landing_is_heard_once() {
+        use Step::{Jumped, Landed};
+        for fps in [30.0, 64.0, 144.0] {
+            let fall = [(1.0, -20.0, false), (0.05, -20.0, true), (1.0, 0.0, true)];
+            assert_eq!(steps(&fall, fps), [Landed(20.0)], "at {fps}");
+            let jump = [(1.0, 0.0, true), (0.3, 8.0, true), (0.3, 4.0, false)];
+            assert_eq!(steps(&jump, fps), [Jumped], "at {fps}");
+            // Touching the ground for only a moment.
+            let hop = [(0.3, -8.0, false), (0.02, -8.0, true), (0.3, 8.0, true)];
+            assert_eq!(steps(&hop, fps), [Landed(8.0)], "at {fps}");
+            let run = [(0.5, 0.0, true), (0.1, -1.0, true), (0.5, 0.5, true)];
+            assert_eq!(steps(&run, fps), [], "at {fps}");
+            // Flying past without touching it.
+            let pass = [(0.5, -20.0, false), (0.5, 20.0, false)];
+            assert_eq!(steps(&pass, fps), [], "at {fps}");
+        }
+    }
+
+    #[test]
+    fn the_boots_hum_louder_and_higher_towards_the_ground() {
+        let heights = [60.0, 30.0, 10.0, 2.0, 0.0].map(|height| resonance(30.0, height, 20.0));
+        assert!(
+            heights
+                .windows(2)
+                .all(|it| it[0].0 < it[1].0 && it[0].1 < it[1].1)
+        );
+        assert!(heights[0].0 < heights[4].0 / 3.0);
+        // Hops only whisper.
+        assert!(resonance(30.0, 0.0, 8.0).0 < heights[4].0 / 2.0);
     }
 }

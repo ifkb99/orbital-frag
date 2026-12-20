@@ -500,7 +500,9 @@ struct ProjectileModel {
 
 /// Rockets also leave a trail, and can be heard.
 #[derive(Component)]
-pub struct RocketModel;
+pub struct RocketModel {
+    pub shooter: Entity,
+}
 
 /// Keeps one model for everything in flight.
 fn show_projectiles(
@@ -569,7 +571,7 @@ fn show_projectiles(
                     .looking_to(direction, volley.aim * Vec3::Y);
                 if volley.weapon == Weapon::RocketLauncher {
                     model.insert((
-                        RocketModel,
+                        RocketModel { shooter },
                         Mesh3d(looks.rocket.clone()),
                         MeshMaterial3d(looks.glow.clone()),
                         shape,
