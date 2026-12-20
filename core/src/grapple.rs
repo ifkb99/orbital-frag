@@ -1,4 +1,4 @@
-//! The grapple: a rope to an asteroid that swings you around the point it holds on to. It
+//! The grapple: a rope to something solid that swings you around the point it holds on to. It
 //! never pulls you in, so it can only turn you or slow you down.
 
 use avian3d::prelude::*;
@@ -6,7 +6,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    arena::Asteroid,
+    arena::Solid,
     combat::Dead,
     controls::PlayerInput,
     player::{EYE_OFFSET, Player, RADIUS},
@@ -80,7 +80,7 @@ pub fn grapples_differ(confirmed: &Grapple, predicted: &Grapple) -> bool {
 #[derive(SystemParam)]
 pub struct Anchors<'w, 's> {
     space: SpatialQuery<'w, 's>,
-    solid: Query<'w, 's, (&'static Position, &'static Asteroid)>,
+    solid: Query<'w, 's, (&'static Position, &'static Rotation, &'static Collider), With<Solid>>,
 }
 
 impl Anchors<'_, '_> {
@@ -91,14 +91,13 @@ impl Anchors<'_, '_> {
         (distance > ARRIVED).then_some(eye + direction * distance)
     }
 
-    /// The asteroid that the hook is in doesn't count. The rope is too short to cut far
+    /// Whatever the hook is in doesn't count. The rope is too short to cut far
     /// through it, and letting go at the horizon would end most swings early.
     fn in_the_way(&self, from: Vec3, hook: Vec3) -> bool {
-        let holds_the_hook = |position: &Position, asteroid: &Asteroid| {
-            (position.distance(hook) - asteroid.radius).abs() < 0.5
-        };
         let another = |entity| {
-            (self.solid.get(entity)).is_ok_and(|(position, it)| !holds_the_hook(position, it))
+            (self.solid.get(entity)).is_ok_and(|(position, rotation, collider)| {
+                collider.distance_to_point(position.0, *rotation, hook, true) > 0.5
+            })
         };
         Dir3::new_and_length(hook - from).is_ok_and(|(direction, distance)| {
             (self.first_hit(from, direction, distance, &another)).is_some()

@@ -32,20 +32,30 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             FixedUpdate,
             (
-                rules::advance.run_if(rules::decides),
-                rules::start_afresh,
-                combat::disable_dead_bodies,
-                pak::push_players,
-                grapple::hold_players,
-                movement::move_players,
-                weapons::fire,
-                weapons::fly,
-                combat::forget_landed_hits.run_if(rules::decides),
-                combat::kill_lost_players.run_if(rules::decides),
-                combat::apply_hits,
-                combat::recover.run_if(rules::decides),
-                combat::respawn,
-                rules::choose_places.run_if(rules::decides),
+                (
+                    arena::make_room.run_if(rules::decides),
+                    rules::advance.run_if(rules::decides),
+                    rules::start_afresh,
+                    combat::disable_dead_bodies,
+                )
+                    .chain(),
+                (
+                    arena::find_footing,
+                    pak::push_players,
+                    grapple::hold_players,
+                    movement::move_players,
+                )
+                    .chain(),
+                (weapons::fire, weapons::fly).chain(),
+                (
+                    combat::forget_landed_hits.run_if(rules::decides),
+                    combat::kill_lost_players.run_if(rules::decides),
+                    combat::apply_hits,
+                    combat::recover.run_if(rules::decides),
+                    combat::respawn,
+                    rules::choose_places.run_if(rules::decides),
+                )
+                    .chain(),
             )
                 .chain()
                 .in_set(Simulation),

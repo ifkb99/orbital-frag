@@ -5,9 +5,9 @@ use avian3d::prelude::*;
 use bevy::window::{Monitor, MonitorSelection, VideoModeSelection, WindowMode};
 use bevy::{prelude::*, window::PrimaryWindow};
 use orbifrag_core::{
-    arena::{ASTEROIDS, CENTER},
     combat::Dead,
     controls::Controls,
+    map::{Built, Map},
     player::{EYE_OFFSET, LocalPlayer, Player},
     rules::{Phase, Score},
 };
@@ -44,15 +44,15 @@ pub fn plugin(app: &mut App) {
 pub struct Watched(pub Option<Entity>);
 
 /// The view until there's a player to follow.
-fn overview() -> Transform {
-    Transform::from_xyz(-60.0, 60.0, 110.0).looking_at(CENTER, Vec3::Y)
+fn overview(map: &Map) -> Transform {
+    Transform::from_xyz(-60.0, 60.0, 110.0).looking_at(map.middle, Vec3::Y)
 }
 
-fn spawn_camera(mut commands: Commands) {
+fn spawn_camera(mut commands: Commands, map: Res<Map>) {
     commands.spawn((
         Name::new("Camera"),
         Camera3d::default(),
-        overview(),
+        overview(&map),
         // The gun hangs off the camera.
         Visibility::default(),
         Projection::from(PerspectiveProjection {
@@ -62,8 +62,8 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
-fn rest_in_the_menu(mut camera: Single<&mut Transform, With<Camera3d>>) {
-    camera.set_if_neq(overview());
+fn rest_in_the_menu(mut camera: Single<&mut Transform, With<Camera3d>>, map: Res<Map>) {
+    camera.set_if_neq(overview(&map));
 }
 
 fn set_field_of_view(
@@ -163,6 +163,9 @@ pub fn follow_player(
     others: Query<&Transform, (With<Player>, Without<LocalPlayer>, Without<Camera3d>)>,
     watched: Res<Watched>,
     controls: Res<Controls>,
+    map: Res<Map>,
+    space: SpatialQuery,
+    structures: Query<(), With<Built>>,
 ) {
     /// How far behind someone we watch them from, in m.
     const BEHIND: f32 = 9.0;
@@ -170,19 +173,33 @@ pub fn follow_player(
     camera.rotation = controls.look;
     if let Some(target) = watched.0.and_then(|watched| others.get(watched).ok()) {
         let place = target.translation + controls.look * Vec3::new(0.0, 1.5, BEHIND);
-        camera.translation = out_of_the_ground(place);
+        camera.translation = out_of_the_ground(&map, place);
         if camera.translation != place {
             camera.look_at(target.translation, controls.look * Vec3::Y);
+        }
+        // Nor behind a wall.
+        let from = target.translation;
+        if let Ok((direction, distance)) = Dir3::new_and_length(camera.translation - from)
+            && let Some(hit) = space.cast_ray_predicate(
+                from,
+                direction,
+                distance,
+                true,
+                &SpatialQueryFilter::default(),
+                &|entity| structures.contains(entity),
+            )
+        {
+            camera.translation = from + direction * (hit.distance - 0.3).max(0.0);
         }
         return;
     }
     camera.translation = body.translation + body.rotation * Vec3::Y * EYE_OFFSET;
 }
 
-fn out_of_the_ground(place: Vec3) -> Vec3 {
+fn out_of_the_ground(map: &Map, place: Vec3) -> Vec3 {
     const ROOM: f32 = 0.8;
 
-    for asteroid in &ASTEROIDS {
+    for asteroid in &map.asteroids {
         let out = place - asteroid.position;
         let least = asteroid.radius + ROOM;
         if out.length() < least {

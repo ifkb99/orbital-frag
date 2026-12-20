@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     combat::{Dead, Health, Hit, Hits},
     controls::PlayerInput,
+    map::Built,
     player::{self, EYE_OFFSET, Player},
     simulation::CurrentTick,
     tuning::Tuning,
@@ -461,6 +462,7 @@ fn pellet_direction(look: Quat, pellet: usize, spread_degrees: f32) -> Vec3 {
 pub fn fly(
     mut shooters: Query<(Entity, &mut InFlight)>,
     players: Query<(Entity, &Position), (With<Health>, Without<Dead>)>,
+    structures: Query<(), With<Built>>,
     space: SpatialQuery,
     mut hits: ResMut<Hits>,
     mut explosions: MessageWriter<Exploded>,
@@ -524,6 +526,10 @@ pub fn fly(
                     if strength <= 0.0 {
                         continue;
                     }
+                    let sheltered = |entity| structures.contains(entity);
+                    if !reaches(&space, &sheltered, at - direction * 0.05, position.0) {
+                        continue;
+                    }
                     let own = if victim == owner {
                         tuning.rocket_self_damage
                     } else {
@@ -548,6 +554,27 @@ pub fn fly(
             in_flight.0 = left;
         }
     }
+}
+
+/// Whether a blast gets to any part of someone's body past everything that shelters them.
+/// The ground never does: it's too curved to say where the shelter ends.
+fn reaches(
+    space: &SpatialQuery,
+    shelters: &dyn Fn(Entity) -> bool,
+    from: Vec3,
+    body: Vec3,
+) -> bool {
+    let Ok(towards) = Dir3::new(body - from) else {
+        return true;
+    };
+    let (a, b) = towards.any_orthonormal_pair();
+    let filter = SpatialQueryFilter::default();
+    [Vec3::ZERO, a, -a, b, -b].into_iter().any(|side| {
+        let part = body + side * player::RADIUS * 0.8;
+        Dir3::new_and_length(part - from).is_ok_and(|(direction, distance)| {
+            (space.cast_ray_predicate(from, direction, distance, true, &filter, shelters)).is_none()
+        })
+    })
 }
 
 #[cfg(test)]

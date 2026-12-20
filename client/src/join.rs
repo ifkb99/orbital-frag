@@ -17,7 +17,8 @@ use lightyear::{
 };
 use orbifrag_core::{
     combat::Hurt,
-    net::{ConnectionStatus, News, PROTOCOL, SharedTuning, Trouble},
+    map::Map,
+    net::{ConnectionStatus, News, PROTOCOL, SharedMap, SharedTuning, Trouble},
     player::{self, Player},
     simulation::CurrentTick,
     tuning::Tuning,
@@ -61,7 +62,10 @@ pub fn plugin(app: &mut App) {
             .after(ReplicationSystems::Receive)
             .run_if(joined),
     )
-    .add_systems(Update, (use_shared_tuning, hear_news).run_if(joined))
+    .add_systems(
+        Update,
+        (use_shared_tuning, use_shared_map, hear_news).run_if(joined),
+    )
     .add_observer(notice_connection)
     .add_observer(notice_disconnection);
 }
@@ -188,6 +192,17 @@ fn use_shared_tuning(
 ) {
     for shared in &shared {
         tuning.set_if_neq(shared.0.clone());
+    }
+}
+
+fn use_shared_map(shared: Query<&SharedMap, Changed<SharedMap>>, mut map: ResMut<Map>) {
+    for SharedMap(shared) in &shared {
+        match shared.problems() {
+            problems if problems.is_empty() => {
+                map.set_if_neq(shared.clone());
+            }
+            problems => error!("Can't use the host's map: {}", problems.join("\n")),
+        }
     }
 }
 

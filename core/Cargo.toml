@@ -16,8 +16,8 @@ lightyear = { workspace = true, features = [
     "std", "client", "server", "replication", "prediction", "interpolation", "frame_interpolation", "input_native", "netcode", "avian3d", "webtransport",
 ] }
 serde.workspace = true
+toml = "1.2"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-toml = "1.2"
 lightyear = { workspace = true, features = ["udp", "webtransport_self_signed"] }
 time = "0.3"

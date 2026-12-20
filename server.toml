@@ -1,5 +1,14 @@
 # Orbifrag server settings
 
+# ---- Map ----
+
+# How much there is to hide behind. map.toml says what that is.
+# 0  nothing but the asteroids
+# 1  open
+# 2  in between
+# 3  crowded
+cover = 2.0
+
 # ---- Movement ----
 
 # How hard the boots pull at ground level, in m/s2.
@@ -14,9 +23,11 @@ gravity_falloff = 1.0
 # The pull never fades below this, in m/s2, so the boots always bring you back.
 gravity_minimum = 4.0
 
-# Slows sideways drifting high above an asteroid, so you land instead of
-# circling forever. Has almost no effect near the ground. 0 allows orbits.
-orbit_drag = 0.5
+# Slows sideways drifting high above an asteroid while the boots are on, so you
+# land instead of circling forever. Only while you're moving away from it, so
+# falling past costs no speed: turn the boots off at the closest point for a
+# slingshot. 0 allows orbits.
+orbit_drag = 0.75
 
 # Top speed on the ground without bunny hopping, in m/s.
 run_speed = 9.0

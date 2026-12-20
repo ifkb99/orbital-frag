@@ -62,6 +62,7 @@ pub struct Tuning {
     pub results_delay: f32,
     pub respawn_delay: f32,
     pub arena_radius: f32,
+    pub cover: f32,
 }
 
 impl Default for Tuning {
@@ -70,7 +71,7 @@ impl Default for Tuning {
             gravity: 25.0,
             gravity_falloff: 1.0,
             gravity_minimum: 4.0,
-            orbit_drag: 0.5,
+            orbit_drag: 0.75,
             run_speed: 9.0,
             run_acceleration: 10.0,
             friction: 5.0,
@@ -116,6 +117,7 @@ impl Default for Tuning {
             results_delay: 12.0,
             respawn_delay: 1.5,
             arena_radius: 300.0,
+            cover: 2.0,
         }
     }
 }
@@ -130,6 +132,7 @@ pub struct Setting<'a> {
     pub value: &'a mut f32,
 }
 
+const MAP: &str = "Map";
 const MOVEMENT: &str = "Movement";
 const PAK: &str = "Jump pak";
 const GRAPPLE: &str = "Grapple";
@@ -146,6 +149,12 @@ impl Tuning {
             Setting { section, name, help, range, value }
         };
         vec![
+            setting(MAP, "cover", 0.0..=3.0, &mut self.cover,
+                "How much there is to hide behind. map.toml says what that is.\n\
+                 0  nothing but the asteroids\n\
+                 1  open\n\
+                 2  in between\n\
+                 3  crowded"),
             setting(MOVEMENT, "gravity", 0.0..=60.0, &mut self.gravity,
                 "How hard the boots pull at ground level, in m/s2."),
             setting(MOVEMENT, "gravity_falloff", 0.0..=4.0, &mut self.gravity_falloff,
@@ -156,8 +165,10 @@ impl Tuning {
             setting(MOVEMENT, "gravity_minimum", 0.0..=20.0, &mut self.gravity_minimum,
                 "The pull never fades below this, in m/s2, so the boots always bring you back."),
             setting(MOVEMENT, "orbit_drag", 0.0..=3.0, &mut self.orbit_drag,
-                "Slows sideways drifting high above an asteroid, so you land instead of\n\
-                 circling forever. Has almost no effect near the ground. 0 allows orbits."),
+                "Slows sideways drifting high above an asteroid while the boots are on, so you\n\
+                 land instead of circling forever. Only while you're moving away from it, so\n\
+                 falling past costs no speed: turn the boots off at the closest point for a\n\
+                 slingshot. 0 allows orbits."),
             setting(MOVEMENT, "run_speed", 1.0..=30.0, &mut self.run_speed,
                 "Top speed on the ground without bunny hopping, in m/s."),
             setting(MOVEMENT, "run_acceleration", 0.0..=30.0, &mut self.run_acceleration,

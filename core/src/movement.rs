@@ -12,14 +12,12 @@ use crate::{
     controls::PlayerInput,
     grapple::Grapple,
     pak::Pak,
-    player::{self, Grounded, Player},
+    player::{self, Footing, Grounded, Player},
     simulation::CurrentTick,
     tuning::Tuning,
 };
 
-/// Feet closer than this to the surface, in m, count as standing on it.
-const GROUND_REACH: f32 = 0.1;
-/// Moving away from the surface faster than this, in m/s, is leaving it.
+/// Moving away from the ground faster than this, in m/s, is leaving it.
 const LEAVING_SPEED: f32 = 2.0;
 /// How fast the body turns upright when the boots catch something, in radians/s.
 const UPRIGHT_SPEED: f32 = 8.0;
@@ -31,6 +29,7 @@ pub fn move_players(
             &Position,
             &mut Rotation,
             &mut LinearVelocity,
+            &Footing,
             &mut Grounded,
             &Pak,
             &Grapple,
@@ -43,7 +42,9 @@ pub fn move_players(
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
-    for (input, position, mut rotation, mut velocity, mut grounded, pak, grapple) in &mut players {
+    for (input, position, mut rotation, mut velocity, footing, mut grounded, pak, grapple) in
+        &mut players
+    {
         // With the boots off nothing touches your momentum.
         grounded.0 = false;
         if !input.boots {
@@ -54,17 +55,23 @@ pub fn move_players(
         };
         let up = attraction.up;
         rotation.0 = turned_upright(rotation.0, up, UPRIGHT_SPEED * dt);
-        if grapple.hook.is_some() && !near_ground(&attraction) {
+        if grapple.hook.is_some() && footing.0.is_none() {
             // The boots would only work against the rope.
             continue;
         }
         let pull = pull(&attraction, &tuning);
 
+        let standing = footing
+            .0
+            .filter(|floor| velocity.dot(*floor) < LEAVING_SPEED);
+        // On a ramp you run along it, and the boots hold on to it, so that you don't slide
+        // down. Jumps go straight up from everywhere.
+        let up = standing.filter(|_| !input.jump).unwrap_or(up);
+        let standing = standing.is_some();
+
         // Split the velocity, so that climbing and falling never affect steering.
         let mut rising = velocity.dot(up);
         let mut sliding = velocity.0 - up * rising;
-
-        let standing = near_ground(&attraction) && rising < LEAVING_SPEED;
         let steer = steering(input, up);
 
         if standing && input.jump {
@@ -90,19 +97,18 @@ pub fn move_players(
             let gain = tuning.air_acceleration * tuning.run_speed * grip * dt;
             sliding = accelerated(sliding, steer, tuning.air_speed * steer.length(), gain);
 
-            let altitude = attraction.height.max(0.0);
-            let far = altitude / (attraction.radius + altitude);
-            sliding *= (1.0 - tuning.orbit_drag * far * dt).max(0.0);
+            // Only on the way up. Every orbit has one, so none lasts forever, but falling past
+            // an asteroid costs nothing. Letting go at the closest point makes it a slingshot.
+            if rising >= 0.0 {
+                let altitude = attraction.height.max(0.0);
+                let far = altitude / (attraction.radius + altitude);
+                sliding *= (1.0 - tuning.orbit_drag * far * dt).max(0.0);
+            }
         }
         rising -= pull * dt;
 
         velocity.0 = sliding + up * rising;
     }
-}
-
-/// Whether someone there has their feet on the ground.
-pub fn near_ground(attraction: &Attraction) -> bool {
-    attraction.height - player::RADIUS < GROUND_REACH
 }
 
 /// How hard the boots pull, in m/s².

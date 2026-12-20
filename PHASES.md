@@ -454,25 +454,36 @@ Direct hits with rockets do 113 a second from any distance, or 83 with reloading
 
 **Done when:** nobody wins with only one weapon, and nobody asks what one is for.
 
-## Phase 10: The map
+## Phase 10: The map (first half built, needs a playtest)
 
 **The question:** how much open space, and how much to hide behind?
 
-**First, so that trying is cheap**
+**First, so that trying is cheap** (built)
 
 - The map moves out of the code into a file, which the host sends to everyone. The host can change it while people play, like `server.toml`. Otherwise, everyone would need a new version for every idea.
 - What now depends on the three asteroids has to come from the file: where you appear, where you look first, the middle of the arena and the practice dummies.
 
-**Two more asteroids**
+**Two more asteroids** (built)
 
 - Both small, and inside the space we have instead of around it. With two players, a bigger arena mostly means looking for each other.
 - The emptiest part is between the medium and the small asteroid, 93 m apart, while the other gaps are about 50 m. A first guess is one of 9 m radius at (30, 62, -20) and one of 11 m at (35, 20, -85). Then every asteroid has another one about 50 m away or closer, and no gap is below 30 m.
 
-**Structures, in three steps**
+**Structures, in three steps** (built)
 
 1. **Cover:** walls, pillars and arches on the surface. Down stays the middle of the asteroid.
 2. **Things to stand on:** platforms, ramps and roofs. Now the game only counts you as standing when you're on the asteroid itself, so a roof would be like ice. It has to look at what's really under your feet.
 3. **In between:** a few pieces that float in open space, as cover on the way and something to grapple. The boots don't pull towards them.
+
+**How it turned out**
+
+- The map is `map.toml`. Save it during a match, and everyone has the new map within a second. The menu shows where you're standing the way the file puts it, and what's wrong with the file if it has a mistake.
+- All three versions are in that one file: everything says from which `cover` on it's there. That's a setting, so the host's slider switches between them while people play.
+- On a curved surface, a straight ramp with a gentle slope never gets to the ground, which falls away faster than the ramp does. A `deck` is a platform with a ramp that always gets there.
+- The horizon is cover too. On the big asteroid, two people standing on the ground lose sight of each other after about 20 m, so height is worth a lot: a roof shows you more, and shows you to more people.
+- Walls stop blasts as well as shots.
+- Floating pieces can't be exactly halfway between two asteroids, or down changes while you walk across them. A test checks it for our map.
+- Boots as a slingshot: the drag that stops endless orbits used to slow you down on the way in, too. Now it only works on the way out. Falling past the big asteroid from 25 m/s gives 43 instead of 28, if you turn the boots off at the closest point.
+- Places to look at first when you play: is the middle version (2) too crowded or too open, are the roofs too strong, and does anyone use the floating pieces?
 
 **A reason to move**
 

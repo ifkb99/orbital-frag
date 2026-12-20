@@ -6,10 +6,11 @@ use avian3d::prelude::*;
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
-    arena::{ASTEROIDS, Attraction},
+    arena::Attraction,
     combat::{Dead, FULL_HEALTH, Health, Referee},
     controls::PlayerInput,
     grapple::Grapple,
+    map::{FOR_TESTS, Map},
     movement,
     pak::Pak,
     player::{self, Grounded, LocalPlayer, RADIUS},
@@ -18,11 +19,16 @@ use crate::{
     weapons::{Gun, InFlight, Weapon},
 };
 
+pub fn test_map() -> Map {
+    Map::read(FOR_TESTS).unwrap()
+}
+
 /// The simulation without a window, where every update is exactly one tick.
 pub fn windowless() -> App {
     let mut app = App::new();
     app.add_plugins((crate::windowless::plugin, crate::simulation::plugin))
         .init_resource::<Referee>()
+        .insert_resource(test_map())
         // Networking does this in the real game.
         .add_systems(FixedFirst, |mut tick: ResMut<CurrentTick>| tick.0 += 1)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
@@ -34,17 +40,22 @@ pub fn windowless() -> App {
     app
 }
 
-struct Game {
-    app: App,
+pub struct Game {
+    pub app: App,
     player: Entity,
 }
 
 impl Game {
     fn new(position: Vec3, velocity: Vec3) -> Self {
+        Self::on_map(test_map(), position, velocity)
+    }
+
+    pub fn on_map(map: Map, position: Vec3, velocity: Vec3) -> Self {
         let mut app = windowless();
+        app.insert_resource(map);
         let player = app
             .world_mut()
-            .spawn((LocalPlayer, player::body(player::spawn_point(0))))
+            .spawn((LocalPlayer, player::body(test_map().start(0))))
             .id();
         app.update();
         let mut game = Self { app, player };
@@ -58,40 +69,44 @@ impl Game {
         game
     }
 
-    fn set(&mut self, component: impl Component) {
+    pub fn set(&mut self, component: impl Component) {
         self.app
             .world_mut()
             .entity_mut(self.player)
             .insert(component);
     }
 
-    fn get<C: Component + Clone>(&self) -> C {
+    pub fn get<C: Component + Clone>(&self) -> C {
         self.app.world().get::<C>(self.player).unwrap().clone()
     }
 
-    fn input(&mut self, change: impl FnOnce(&mut PlayerInput)) {
+    pub fn input(&mut self, change: impl FnOnce(&mut PlayerInput)) {
         let mut input = self.get::<PlayerInput>();
         change(&mut input);
         self.set(input);
     }
 
-    fn run(&mut self, seconds: f64) {
+    pub fn run(&mut self, seconds: f64) {
         for _ in 0..(seconds * TICK_RATE) as usize {
             self.app.update();
         }
     }
 
-    fn position(&self) -> Vec3 {
+    pub fn position(&self) -> Vec3 {
         self.get::<Position>().0
     }
 
-    fn velocity(&self) -> Vec3 {
+    pub fn eye(&self) -> Vec3 {
+        self.position() + self.get::<Rotation>().0 * Vec3::Y * player::EYE_OFFSET
+    }
+
+    pub fn velocity(&self) -> Vec3 {
         self.get::<LinearVelocity>().0
     }
 
     /// Distance from the player's feet to an asteroid's surface.
     fn height(&self, asteroid: usize) -> f32 {
-        let spec = &ASTEROIDS[asteroid];
+        let spec = &test_map().asteroids[asteroid];
         self.position().distance(spec.position) - spec.radius - RADIUS
     }
 
@@ -239,6 +254,40 @@ fn boots_always_bring_you_back_without_steering() {
     }
 }
 
+/// Flies past the far side of the big asteroid with the boots on until the closest point,
+/// and off from there. Gives the speed at the closest point, the height there, and how far
+/// it turned you, in degrees.
+fn slingshot(aside: f32, speed: f32, orbit_drag: f32) -> (f32, f32, f32) {
+    let mut game = Game::new(Vec3::new(-45.0, -30.0 - aside, 0.0), Vec3::X * speed);
+    game.app.world_mut().resource_mut::<Tuning>().orbit_drag = orbit_drag;
+    for _ in 0..(8.0 * TICK_RATE) as usize {
+        game.run(1.0 / TICK_RATE);
+        if game.velocity().dot(game.position()) >= 0.0 {
+            break;
+        }
+    }
+    let closest = game.velocity();
+    let height = game.height(0);
+    game.input(|input| input.boots = false);
+    game.run(0.5);
+    let turned = game.velocity().angle_between(Vec3::X).to_degrees();
+    assert!((game.velocity().length() - closest.length()).abs() < 0.1);
+    (closest.length(), height, turned)
+}
+
+#[test]
+fn falling_past_an_asteroid_is_a_slingshot() {
+    let drag = Tuning::default().orbit_drag;
+    for (aside, speed) in [(15.0, 20.0), (25.0, 25.0), (30.0, 35.0)] {
+        let (fastest, _, turned) = slingshot(aside, speed, drag);
+        assert!(fastest > speed * 1.2, "{speed} m/s only became {fastest}");
+        assert!(turned > 5.0, "turned {turned} degrees");
+        // All the speed that the pull can give.
+        let (ideal, ..) = slingshot(aside, speed, 0.0);
+        assert!((fastest - ideal).abs() < 0.1, "{fastest} of {ideal} m/s");
+    }
+}
+
 #[test]
 fn drifting_out_of_the_arena_kills_you() {
     let mut game = Game::new(Vec3::NEG_Y * 250.0, Vec3::NEG_Y * 60.0);
@@ -277,7 +326,7 @@ fn pull_fades_with_height_as_the_config_file_says() {
 
 impl Game {
     /// Another player with nobody at the controls.
-    fn add_dummy(&mut self, position: Vec3) -> Entity {
+    pub fn add_dummy(&mut self, position: Vec3) -> Entity {
         let dummy = self.app.world_mut().spawn(player::body(position)).id();
         self.run(2.0 / TICK_RATE);
         dummy
@@ -310,7 +359,7 @@ impl Game {
         change(&mut self.app.world_mut().resource_mut::<Tuning>());
     }
 
-    fn aim(&mut self, direction: Vec3) {
+    pub fn aim(&mut self, direction: Vec3) {
         let up = direction.any_orthonormal_vector();
         self.input(|input| {
             input.look = Transform::default().looking_to(direction, up).rotation;
@@ -678,7 +727,7 @@ fn the_rope_goes_through_players_but_not_through_asteroids() {
     assert!(hooked.distance(Vec3::NEG_Y * 30.0) < 0.5, "{hooked}");
 
     // Behind the next one.
-    let next = &ASTEROIDS[1];
+    let next = &test_map().asteroids[1];
     let behind = next.position + (next.position - hooked).normalize() * (next.radius + 5.0);
     game.set(Position(behind));
     game.run(0.1);
@@ -708,7 +757,7 @@ fn the_grapple_never_makes_you_faster() {
         let mut before = game.velocity().length();
         for tick in 0..(20.0 * TICK_RATE) as u32 {
             // A hook every 1.5 seconds, always at the closest asteroid.
-            let towards = (ASTEROIDS.iter())
+            let towards = (test_map().asteroids.iter())
                 .map(|it| (it.position - game.position(), it.radius))
                 .min_by(|(a, r), (b, s)| (a.length() - r).total_cmp(&(b.length() - s)))
                 .unwrap()

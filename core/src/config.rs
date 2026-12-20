@@ -1,12 +1,22 @@
-//! Loads and saves [`Tuning`] as a commented file that's easy to edit by hand.
+//! Loads and saves [`Tuning`] as a commented file that's easy to edit by hand, and loads
+//! the [`Map`] whenever someone edits it.
 
-use std::{env, fs, io, path::Path};
+use std::{
+    env, fs, io,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
-use bevy::prelude::*;
+use bevy::{prelude::*, time::common_conditions::on_real_timer};
 
-use crate::tuning::Tuning;
+use crate::{
+    map::{Map, MapTrouble},
+    rules,
+    tuning::Tuning,
+};
 
 pub const FILE: &str = "server.toml";
+pub const MAP_FILE: &str = "map.toml";
 
 /// The settings and the logs are in the folder that the game was started from. When that
 /// has no settings, but the game's own folder does, moves there. File managers start
@@ -27,7 +37,15 @@ pub fn find_folder() {
 
 /// Before any other startup code, so everything sees the configured values.
 pub fn plugin(app: &mut App) {
-    app.add_systems(PreStartup, load);
+    app.init_resource::<LastRead>()
+        .add_systems(PreStartup, (load, load_map))
+        .add_systems(
+            Update,
+            load_map
+                .run_if(on_real_timer(Duration::from_millis(500)))
+                // In someone else's match, their map counts.
+                .run_if(rules::decides),
+        );
 }
 
 fn load(mut tuning: ResMut<Tuning>) {
@@ -44,6 +62,35 @@ fn load(mut tuning: ResMut<Tuning>) {
         }
         Err(error) => warn!("Can't read {FILE}, using the default settings: {error}"),
     }
+}
+
+/// When the map file had last been changed, as of the last time we read it.
+#[derive(Resource, Default)]
+struct LastRead(Option<SystemTime>);
+
+/// Only when the file has changed. Without one, the game uses its own.
+fn load_map(mut map: ResMut<Map>, mut trouble: ResMut<MapTrouble>, mut last: ResMut<LastRead>) {
+    let Ok(changed) = fs::metadata(MAP_FILE).and_then(|file| file.modified()) else {
+        return;
+    };
+    if last.0 == Some(changed) {
+        return;
+    }
+    last.0 = Some(changed);
+    let read = fs::read_to_string(MAP_FILE).map_err(|error| error.to_string());
+    let problem = match read.and_then(|text| Map::read(&text)) {
+        Ok(new) => {
+            info!("Loaded {MAP_FILE}");
+            map.set_if_neq(new);
+            String::new()
+        }
+        // Half of a file, while an editor is still saving it, also ends up here.
+        Err(problem) => {
+            warn!("Can't use {MAP_FILE}, keeping the last map: {problem}");
+            problem
+        }
+    };
+    trouble.set_if_neq(MapTrouble(problem));
 }
 
 pub fn save(tuning: &Tuning) -> io::Result<()> {

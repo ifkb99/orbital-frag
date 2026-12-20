@@ -14,6 +14,7 @@ use orbifrag_core::{
     combat::{Hits, Referee},
     controls::{Controls, PlayerInput},
     host::{self, Host, MOST_PLAYERS},
+    map::Map,
     net::{ConnectionStatus, SharedTuning, Trouble},
     player::{LocalPlayer, Player},
     simulation::TICK_RATE,
@@ -69,9 +70,9 @@ impl Switch {
     }
 }
 
-/// This machine's own settings, while the ones of someone else's match are in use.
+/// This machine's own settings and map, while the ones of someone else's match are in use.
 #[derive(Resource)]
-struct OwnTuning(Tuning);
+struct Own(Tuning, Map);
 
 /// Being able to play in every [`Mode`], starting with this one.
 pub struct Play {
@@ -179,8 +180,9 @@ fn leave(world: &mut World) {
     world.insert_resource(ConnectionStatus::default());
     world.insert_resource(Controls::default());
     world.insert_resource(Mode::Menu);
-    if let Some(OwnTuning(own)) = world.remove_resource() {
-        world.insert_resource(own);
+    if let Some(Own(tuning, map)) = world.remove_resource() {
+        world.insert_resource(tuning);
+        world.insert_resource(map);
     }
 }
 
@@ -191,8 +193,9 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
         #[cfg(not(target_family = "wasm"))]
         Mode::Host { port } => Some(*port),
         Mode::Join { host, way } => {
-            let own = world.resource::<Tuning>().clone();
-            world.insert_resource(OwnTuning(own));
+            let tuning = world.resource::<Tuning>().clone();
+            let map = world.resource::<Map>().clone();
+            world.insert_resource(Own(tuning, map));
             return join::start(world, *host, way);
         }
     };

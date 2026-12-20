@@ -25,6 +25,7 @@ use crate::{
     combat::{Dead, Health, Hurt},
     controls::PlayerInput,
     grapple::{Grapple, grapples_differ},
+    map::Map,
     pak::Pak,
     player::{Player, SpawnPoint},
     rules::{Phase, Score},
@@ -37,7 +38,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0009;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_000a;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -87,6 +88,10 @@ pub fn plugin(app: &mut App) {
 #[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SharedTuning(pub Tuning);
 
+/// Like [`SharedTuning`].
+#[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SharedMap(pub Map);
+
 /// What happened, from the host to everyone else, for showing it on screen.
 ///
 /// Shots and explosions are mostly shown before this arrives, because everyone simulates
@@ -134,6 +139,7 @@ fn protocol(app: &mut App) {
     app.component::<Player>().replicate();
     app.component::<SpawnPoint>().replicate();
     app.component::<SharedTuning>().replicate();
+    app.component::<SharedMap>().replicate();
     app.component::<Health>().replicate();
     app.component::<Phase>().replicate();
     app.component::<Score>().replicate();

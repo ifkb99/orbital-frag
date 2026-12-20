@@ -6,8 +6,8 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    arena,
     grapple::Grapple,
+    map::Map,
     pak::Pak,
     player::{Appeared, Grounded, Player, SpawnPoint},
     rules::{Phase, Score, ticks},
@@ -77,11 +77,12 @@ pub struct Hurt {
 
 pub fn kill_lost_players(
     players: Query<(Entity, &Position), (With<Player>, Without<Dead>)>,
+    map: Res<Map>,
     tuning: Res<Tuning>,
     mut hits: ResMut<Hits>,
 ) {
     for (victim, position) in &players {
-        if position.distance(arena::CENTER) > tuning.arena_radius {
+        if position.distance(map.middle) > tuning.arena_radius {
             hits.0.push(Hit {
                 victim,
                 attacker: None,

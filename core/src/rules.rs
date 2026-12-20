@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     combat::{Dead, FULL_HEALTH, Health, Referee},
     grapple::Grapple,
+    map::Map,
     pak::Pak,
-    player::{self, Appeared, PLACES, Player, SpawnPoint},
+    player::{self, Appeared, Player, SpawnPoint},
     simulation::{CurrentTick, TICK_RATE},
     tuning::Tuning,
     weapons::{Gun, InFlight},
@@ -224,6 +225,7 @@ pub fn choose_places(
         &mut SpawnPoint,
         Option<&Dead>,
     )>,
+    map: Res<Map>,
     tick: Res<CurrentTick>,
 ) {
     if let Some(Phase::Countdown { ends_at }) = phase.as_deref() {
@@ -233,7 +235,7 @@ pub fn choose_places(
             // enough, but someone may have joined.
             let turn = (*ends_at / NOTICE) as usize;
             for (_, number, _, mut spawn, _) in &mut players {
-                spawn.set_if_neq(SpawnPoint(player::spawn_point(number.0 + turn)));
+                spawn.set_if_neq(SpawnPoint(map.start(number.0 + turn)));
             }
             return;
         }
@@ -252,7 +254,7 @@ pub fn choose_places(
                 None => position.0,
             },
         );
-        if let Some(place) = safest_place(others)
+        if let Some(place) = safest_place(&map, others)
             && let Ok((_, _, _, mut spawn, _)) = players.get_mut(player)
         {
             spawn.set_if_neq(SpawnPoint(place));
@@ -261,12 +263,12 @@ pub fn choose_places(
 }
 
 /// The starting place furthest from everyone else. They're all the same if nobody's there.
-pub fn safest_place(others: impl Iterator<Item = Vec3>) -> Option<Vec3> {
+pub fn safest_place(map: &Map, others: impl Iterator<Item = Vec3>) -> Option<Vec3> {
     let others: Vec<Vec3> = others.collect();
     let room =
         |place: &Vec3| (others.iter().map(|other| other.distance(*place))).min_by(f32::total_cmp);
-    (0..PLACES)
-        .map(player::spawn_point)
+    (0..map.starts.len())
+        .map(|number| map.start(number))
         .filter_map(|place| Some((room(&place)?, place)))
         .max_by(|(a, _), (b, _)| a.total_cmp(b))
         .map(|(_, place)| place)

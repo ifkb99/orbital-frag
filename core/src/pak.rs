@@ -5,8 +5,12 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    arena::AsteroidField, combat::Dead, controls::PlayerInput, movement::near_ground,
-    player::Player, rules, simulation::CurrentTick, tuning::Tuning,
+    combat::Dead,
+    controls::PlayerInput,
+    player::{Footing, Player},
+    rules,
+    simulation::CurrentTick,
+    tuning::Tuning,
 };
 
 /// Only changes when someone presses or lets go of the key, so it's rarely sent. Everything
@@ -65,15 +69,14 @@ fn burst_ticks(tuning: &Tuning) -> u32 {
 
 pub fn push_players(
     mut players: Query<
-        (&PlayerInput, &Position, &mut LinearVelocity, &mut Pak),
+        (&PlayerInput, &Footing, &mut LinearVelocity, &mut Pak),
         (With<Player>, Without<Dead>),
     >,
-    field: AsteroidField,
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
 ) {
     let now = tick.0;
-    for (input, position, mut velocity, mut pak) in &mut players {
+    for (input, footing, mut velocity, mut pak) in &mut players {
         let mut next = *pak;
         // A press during a burst waits for its end, so that none is cut short.
         let busy = pak.pushing(now, &tuning).is_some();
@@ -91,12 +94,11 @@ pub fn push_players(
             continue;
         };
         // People look down a little when they run. The ground would swallow that part.
-        if let Some(nearest) = field.attraction(position.0)
-            && near_ground(&nearest)
-            && direction.dot(nearest.up) < 0.0
+        if let Some(floor) = footing.0
+            && direction.dot(floor) < 0.0
         {
             direction = direction
-                .reject_from(nearest.up)
+                .reject_from(floor)
                 .try_normalize()
                 .unwrap_or(direction);
         }

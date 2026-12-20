@@ -22,9 +22,11 @@ use orbifrag_core::{
     controls::{Controls, PlayerInput},
     grapple::Grapple,
     host::{DedicatedServer, MOST_PLAYERS, own_address},
+    map::{Built, FOR_TESTS, Map, Place},
     net::{ConnectionStatus, Trouble, shots_differ},
     player::{self, LocalPlayer, Player, SpawnPoint},
     rules::{Phase, Score},
+    shapes::Kind,
     simulation::{CurrentTick, Simulation, TICK_RATE},
     tuning::Tuning,
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
@@ -145,6 +147,10 @@ fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
     })
 }
 
+fn test_map() -> Map {
+    Map::read(FOR_TESTS).unwrap()
+}
+
 fn endless() -> Tuning {
     Tuning {
         lives: 0.0,
@@ -168,6 +174,7 @@ fn machine<M>(game: impl Plugins<M>) -> App {
     app.add_plugins(game)
         // Most of these are about what happens during a fight, so no match gets in between.
         .insert_resource(endless())
+        .insert_resource(test_map())
         .init_resource::<Trace>()
         .init_resource::<Inputs>()
         .init_resource::<Shown>()
@@ -371,7 +378,10 @@ const BAD_WIFI: Trouble = Trouble {
 
 /// Three players run, turn, jump, and switch their boots.
 fn move_about(dedicated: bool, trouble: Trouble) {
-    let mut game = Match::new(dedicated, 2, trouble);
+    move_about_in(Match::new(dedicated, 2, trouble), dedicated, trouble);
+}
+
+fn move_about_in(mut game: Match, dedicated: bool, trouble: Trouble) {
     let since = game.tick(0);
     // Nobody plays at a dedicated server.
     let players = usize::from(dedicated)..game.machines.len();
@@ -440,6 +450,71 @@ fn everyone_sees_the_same_match_on_a_bad_connection() {
     move_about(false, BAD_WIFI);
 }
 
+/// Puts everyone on the real map, with all of its cover.
+fn use_the_real_map(game: &mut Match) {
+    let host = game.machines[0].world_mut();
+    host.insert_resource(Map::default());
+    host.resource_mut::<Tuning>().cover = 3.0;
+    let all = Map::default().built(3).count();
+    for machine in 0..game.machines.len() {
+        game.run_until("the map", |game| game.count::<With<Built>>(machine) == all);
+        assert_eq!(
+            *game.machines[machine].world().resource::<Map>(),
+            Map::default()
+        );
+    }
+}
+
+#[test]
+fn everyone_sees_the_same_match_between_roofs_and_walls() {
+    let mut game = Match::new(false, 2, BAD_WIFI);
+    use_the_real_map(&mut game);
+    let map = Map::default();
+    // On a roof, in front of its ramp, and on something that floats.
+    let roof = map.structures.iter().find(|it| it.kind == Kind::Deck);
+    let roof = roof.unwrap();
+    let on_the_roof = |at: [f32; 2], height: f32| {
+        map.standing(&Place {
+            on: roof.on.clone(),
+            at,
+            height,
+        })
+    };
+    game.place(
+        "Player 1",
+        on_the_roof([roof.at[0] + 4.0, roof.at[1]], roof.size.y + 0.1),
+        Vec3::ZERO,
+    );
+    game.place(
+        "Player 2",
+        on_the_roof([roof.at[0] - 22.0, roof.at[1]], 0.0),
+        Vec3::ZERO,
+    );
+    let slab = map.floating[0].position;
+    game.place("Player 3", slab + Vec3::Y * 3.0, Vec3::ZERO);
+    game.run(1.0);
+    move_about_in(game, false, BAD_WIFI);
+}
+
+#[test]
+fn the_hosts_map_counts_until_you_leave() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    use_the_real_map(&mut game);
+    // A change while playing.
+    let mut changed = Map::default();
+    changed.structures.truncate(3);
+    changed.floating.clear();
+    game.machines[0].insert_resource(changed);
+    game.run_until("the change", |game| game.count::<With<Built>>(1) == 3);
+
+    let mut switch = game.machines[1].world_mut().resource_mut::<Switch>();
+    switch.to(Mode::Solo);
+    game.run_until("their own map", |game| {
+        game.count::<With<Built>>(1) == 0 && game.count::<With<Player>>(1) == 7
+    });
+    assert_eq!(*game.machines[1].world().resource::<Map>(), test_map());
+}
+
 #[test]
 fn any_ping_can_be_pretended() {
     for ping_ms in [1, 10, 19, 20] {
@@ -478,7 +553,7 @@ fn everyone_sees_the_same_match_on_a_server_without_a_window() {
 fn shoot_the_host(trouble: Trouble) {
     let mut game = Match::new(false, 1, trouble);
     let (host, guest) = ("Player 1", "Player 2");
-    let floor = player::spawn_point(0);
+    let floor = test_map().start(0);
     game.place(guest, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
     game.run(0.5);
 
@@ -561,7 +636,7 @@ fn shoot_someone_flying_past(shooter: usize, pellet_speed: f32) {
     tuning.shotgun_speed = pellet_speed;
     let names = ["Player 1", "Player 2"];
     let (me, target) = (names[shooter], names[1 - shooter]);
-    let floor = player::spawn_point(0);
+    let floor = test_map().start(0);
     game.control(1 - shooter, |controls| controls.boots = false);
     game.control(shooter, |controls| controls.weapon = Weapon::Shotgun);
     game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
@@ -671,7 +746,7 @@ fn four_people_shooting_do_not_flood_the_network() {
         for guest in 1..=4 {
             game.place(
                 &format!("Player {guest}"),
-                player::spawn_point(guest),
+                test_map().start(guest),
                 Vec3::ZERO,
             );
         }
@@ -681,7 +756,7 @@ fn four_people_shooting_do_not_flood_the_network() {
             // join in the same order.
             let who = game.own_name(guest);
             let up = game.get::<Rotation>(0, &who).unwrap().0 * Vec3::Y;
-            let out = game.whereabouts(0, &who) - orbifrag_core::arena::CENTER;
+            let out = game.whereabouts(0, &who) - test_map().middle;
             game.aim(guest, Vec3::ZERO, up + out.normalize());
             game.control(guest, |controls| {
                 controls.fire = weapon.is_some();
@@ -742,7 +817,7 @@ fn aiming_ahead_works_on_a_bad_connection() {
         let mut game = Match::new(false, 1, BAD_WIFI);
         let names = ["Player 1", "Player 2"];
         let (me, target) = (names[shooter], names[1 - shooter]);
-        let floor = player::spawn_point(0);
+        let floor = test_map().start(0);
         game.control(1 - shooter, |controls| controls.boots = false);
         game.control(shooter, |controls| controls.weapon = Weapon::MachineGun);
         game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
@@ -1257,7 +1332,7 @@ fn a_whole_match_goes_the_same_for_everyone() {
                 trace[&tick][name]
             };
             let place = at(0, began_at);
-            let nearest = (0..player::PLACES).map(|n| player::spawn_point(n).distance(place));
+            let nearest = (0..8).map(|n| test_map().start(n).distance(place));
             assert!(nearest.fold(f32::MAX, f32::min) < 0.3, "{name} at {place}");
             for i in 1..3 {
                 let (before, then) = (at(i, began_at - 1), at(i, began_at));

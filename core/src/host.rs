@@ -19,7 +19,8 @@ use crate::{browsers::Browsers, net::ConnectionStatus};
 use crate::{
     combat::{Hurt, Referee},
     controls::PlayerInput,
-    net::{News, NewsChannel, PROTOCOL, SharedTuning, Trouble},
+    map::Map,
+    net::{News, NewsChannel, PROTOCOL, SharedMap, SharedTuning, Trouble},
     player::{self, Number},
     rules::{self, Phase, Practice, Score},
     simulation::TICK_RATE,
@@ -27,8 +28,8 @@ use crate::{
     weapons::{Exploded, Shot},
 };
 
-/// There are this many places to start from.
-pub const MOST_PLAYERS: usize = player::PLACES;
+/// Every map has at least this many places to start from.
+pub const MOST_PLAYERS: usize = 8;
 
 /// A match that others can join, on a machine where nobody plays.
 #[cfg(not(target_family = "wasm"))]
@@ -75,7 +76,7 @@ pub fn plugin(app: &mut App) {
     })
     .add_systems(
         Update,
-        (share_tuning, share_news).run_if(resource_exists::<Referee>),
+        (share_tuning, share_map, share_news).run_if(resource_exists::<Referee>),
     )
     .add_observer(welcome_machine)
     .add_observer(spawn_player);
@@ -84,6 +85,7 @@ pub fn plugin(app: &mut App) {
 /// Starts a match. Whoever plays at this machine can take part after this.
 pub fn open(world: &mut World, host: Host) -> Entity {
     let tuning = world.resource::<Tuning>().clone();
+    let map = world.resource::<Map>().clone();
     world.init_resource::<Referee>();
     let server = world
         .spawn((
@@ -111,6 +113,7 @@ pub fn open(world: &mut World, host: Host) -> Entity {
     let mut shared = world.spawn((
         Name::new("Match"),
         SharedTuning(tuning),
+        SharedMap(map),
         Phase::Waiting,
         Replicate::to_clients(NetworkTarget::All),
     ));
@@ -129,6 +132,7 @@ fn spawn_player(
     machines: Query<&RemoteId, With<ClientOf>>,
     players: Query<(&Number, &Position, &Score)>,
     phase: Single<&Phase>,
+    map: Res<Map>,
     mut commands: Commands,
 ) {
     if !machines.contains(new.entity) {
@@ -137,8 +141,8 @@ fn spawn_player(
     let number = (0..MOST_PLAYERS)
         .find(|number| !players.iter().any(|(taken, ..)| taken.0 == *number))
         .unwrap_or_default();
-    let place = rules::safest_place(players.iter().map(|(_, position, _)| position.0))
-        .unwrap_or(player::spawn_point(0));
+    let place = rules::safest_place(&map, players.iter().map(|(_, position, _)| position.0))
+        .unwrap_or(map.start(0));
     let lives = match **phase {
         Phase::Playing { .. } => {
             rules::lives_for_latecomer(players.iter().map(|(.., score)| *score))
@@ -174,6 +178,12 @@ fn shared_player() -> impl Bundle {
 fn share_tuning(tuning: Res<Tuning>, mut shared: Single<&mut SharedTuning>) {
     if tuning.is_changed() {
         shared.set_if_neq(SharedTuning(tuning.clone()));
+    }
+}
+
+fn share_map(map: Res<Map>, mut shared: Single<&mut SharedMap>) {
+    if map.is_changed() {
+        shared.set_if_neq(SharedMap(map.clone()));
     }
 }
 

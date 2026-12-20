@@ -23,6 +23,7 @@ mod play;
 mod scenery;
 mod settings;
 mod sound;
+mod structures;
 mod synth;
 mod view;
 mod voice;
@@ -89,6 +90,7 @@ fn presentation(app: &mut App) {
         input::plugin,
         view::plugin,
         scenery::plugin,
+        structures::plugin,
         effects::plugin,
         sound::plugin,
         hud::plugin,
