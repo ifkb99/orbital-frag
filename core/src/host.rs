@@ -177,15 +177,16 @@ fn notice_absence(
     const SETTLED: f32 = 1.5;
 
     let now = time.elapsed_secs();
+    // They may be gone before this happens, hence the "try".
     for (player, controlled, was_absent) in &players {
         // Whoever plays at this machine is always here.
         let absent = machines
             .get(controlled.owner)
             .is_ok_and(|heard| now - heard.last > SILENCE || now - heard.first < SETTLED);
         if absent && !was_absent {
-            commands.entity(player).insert(Absent);
+            commands.entity(player).try_insert(Absent);
         } else if !absent && was_absent {
-            commands.entity(player).remove::<Absent>();
+            commands.entity(player).try_remove::<Absent>();
         }
     }
 }

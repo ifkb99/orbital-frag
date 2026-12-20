@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     net::{Ipv4Addr, SocketAddr, UdpSocket},
     path::Path,
+    sync::atomic::{AtomicU16, Ordering},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -161,12 +162,16 @@ fn endless() -> Tuning {
     }
 }
 
-/// One that nobody uses, and neither the one after it.
+/// One that nobody uses, and neither the one after it. Never the same twice, because many
+/// tests run at once. And below those that the system gives to whoever joins.
 fn free_port() -> u16 {
+    static TAKEN: AtomicU16 = AtomicU16::new(0);
+    // Someone may run the tests twice at the same time.
+    let first = 12_000 + (std::process::id() % 100) as u16 * 200;
     loop {
-        let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = free.local_addr().unwrap().port();
-        if port < u16::MAX && UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port + 1)).is_ok() {
+        let port = first + TAKEN.fetch_add(2, Ordering::Relaxed);
+        let is_free = |port| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok();
+        if is_free(port) && is_free(port + 1) {
             return port;
         }
     }
