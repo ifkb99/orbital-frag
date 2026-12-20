@@ -376,8 +376,9 @@ fn switching_weapons_does_not_skip_the_wait() {
     game.aim(Vec3::NEG_Y);
     game.shoot(Weapon::Shotgun);
     let speed = game.velocity().length();
+    let pellets = game.in_flight();
     game.shoot(Weapon::RocketLauncher);
-    assert_eq!(game.in_flight(), 0);
+    assert_eq!(game.in_flight(), pellets);
     assert_eq!(game.velocity().length(), speed);
 }
 
@@ -883,33 +884,39 @@ fn a_magazine_of_zero_never_runs_out() {
 }
 
 /// Damage the shotgun does to someone with this much space between the two bodies.
-fn shotgun_damage_at(gap: f32) -> f32 {
+fn shotgun_damage_at(gap: f32, pellet_speed: f32) -> f32 {
     let mut game = floating();
+    game.tune(|tuning| tuning.shotgun_speed = pellet_speed);
     let dummy = game.add_dummy(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
     game.aim_at(dummy);
     game.shoot(Weapon::Shotgun);
+    if pellet_speed > 0.0 {
+        game.run(f64::from(gap / pellet_speed) + 0.1);
+    }
     FULL_HEALTH - game.health(dummy)
 }
 
 #[test]
 fn the_shotgun_is_for_close_range() {
-    let damage = [1.0, 12.0, 25.0, 60.0].map(shotgun_damage_at);
-    assert_eq!(damage[0], 12.0 * Tuning::default().shotgun_damage);
-    assert!(damage.is_sorted_by(|near, far| near > far), "{damage:?}");
+    for speed in [0.0, Tuning::default().shotgun_speed] {
+        let damage = [1.0, 12.0, 25.0, 60.0].map(|gap| shotgun_damage_at(gap, speed));
+        assert_eq!(damage[0], 12.0 * Tuning::default().shotgun_damage);
+        let falls = damage.is_sorted_by(|near, far| near > far);
+        assert!(falls, "{damage:?} at {speed} m/s");
+    }
 }
 
 #[test]
 fn flying_pellets_hit_as_hard_as_instant_ones() {
     for gap in [1.0, 12.0] {
         let mut game = floating();
-        game.tune(|tuning| tuning.shotgun_speed = 150.0);
         let dummy = game.add_dummy(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
         game.aim_at(dummy);
         game.shoot(Weapon::Shotgun);
         game.run(0.3);
         assert_eq!(
             FULL_HEALTH - game.health(dummy),
-            shotgun_damage_at(gap),
+            shotgun_damage_at(gap, 0.0),
             "at {gap} m"
         );
         // Those that missed are still on their way, but not forever.

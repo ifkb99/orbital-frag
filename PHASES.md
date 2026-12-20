@@ -424,7 +424,7 @@ Every phase changes what machines tell each other, so each deploy means a new do
 **How it works now**
 
 - Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 120 m/s and end after 160 m. So at 30 m, you aim 5 m ahead of someone who drifts by at 20 m/s.
-- `shotgun_speed` in `server.toml`, or in the debug menu while you play, makes pellets fly. 0 is instant. 120 is a good one to compare it with. The rest of the shotgun stays the same.
+- `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 120 now, like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
 - Every weapon has a magazine: 4 rockets, 2 shotgun shells or 30 bullets. Reloading takes 2 seconds, or 1 for the shotgun. R starts it, and an empty weapon does it by itself. Switching weapons cancels it, so when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
 - Others hear it when you start to reload close to them.
 - So every gun is still an engine, but one with pauses. How much ammo you have in total is unlimited until there's something to pick up (Phase 10).
