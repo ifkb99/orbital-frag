@@ -117,7 +117,8 @@ pub fn save(tuning: &Tuning) -> io::Result<()> {
     fs::write(FILE, write(tuning))
 }
 
-fn write(tuning: &Tuning) -> String {
+/// As [`save`] writes it.
+pub fn write(tuning: &Tuning) -> String {
     let mut text = String::from("# Orbifrag server settings\n");
     let mut section = "";
     for setting in tuning.clone().settings() {

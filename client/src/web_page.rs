@@ -35,6 +35,18 @@ extern "C" {
     async fn ask_for_server() -> Result<(), wasm_bindgen::JsValue>;
 }
 
+#[wasm_bindgen]
+extern "C" {
+    /// The commit that the website's files were built from.
+    #[wasm_bindgen(js_name = newestVersion, catch)]
+    async fn ask_for_version() -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
+}
+
+/// What the website has now, if it says.
+pub async fn newest_version() -> Option<String> {
+    ask_for_version().await.ok()?.as_string()
+}
+
 fn on_canvas(name: &str) -> Option<String> {
     element("game")?.get_attribute(name)
 }

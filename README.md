@@ -6,7 +6,8 @@ in between. A jump pak and a grapple get you across the gaps. You fight with a r
 machine gun. Bots fill in when friends aren't around.
 
 **Play:** open https://orbifrag.nyaaa.fun in a browser, or download the desktop version for Windows or Linux from
-there. Both join the same public server.
+there. Both join the same public server. The menu says when a new version is out: the desktop version updates
+itself and starts again, and the browser loads the page again.
 
 ## Controls
 

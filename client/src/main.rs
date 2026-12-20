@@ -29,6 +29,7 @@ mod sound;
 mod sound_scenes;
 mod structures;
 mod synth;
+mod update;
 mod view;
 mod voice;
 #[cfg(target_family = "wasm")]
@@ -106,6 +107,7 @@ fn presentation(app: &mut App) {
         sound::plugin,
         hud::plugin,
         panel::plugin,
+        update::plugin,
         menu::plugin,
         settings::plugin,
         #[cfg(not(target_family = "wasm"))]

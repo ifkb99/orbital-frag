@@ -54,7 +54,7 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | 32 | Server commands from the VPS | 2 | Low | |
 | 33 | Server commands in the game, for admins | 3 | Medium | 31, 32 |
 
-Already built from `PLAN.md`: kill feed, scoreboard, timer, gun, hit and death sounds, boots powering up and down, settings, direct connect.
+Already built from `PLAN.md`: kill feed, scoreboard, updates from the menu, timer, gun, hit and death sounds, boots powering up and down, settings, direct connect.
 
 ## Movement
 

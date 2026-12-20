@@ -32,6 +32,7 @@ use crate::{
         FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES, SHARPNESSES,
         VOLUMES,
     },
+    update::{self, Updates},
 };
 
 const WIDTH: f32 = 300.0;
@@ -131,6 +132,7 @@ fn show(
     players: Query<Has<Bot>, With<Player>>,
     mut exit: MessageWriter<AppExit>,
     #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
+    mut updates: ResMut<Updates>,
     mut commands: Commands,
 ) -> Result {
     if is_captured(&cursor) {
@@ -168,7 +170,10 @@ fn show(
                 let mut edited = settings.clone();
                 wish = match *screen {
                     Screen::Settings => show_settings(ui, &mut edited, &monitors),
-                    Screen::Main if in_menu => show_start(ui, &mut edited, &mut status),
+                    Screen::Main if in_menu => {
+                        show_updates(ui, &mut updates);
+                        show_start(ui, &mut edited, &mut status)
+                    }
                     Screen::Main => show_pause(ui, &mode, &status, busy, &players),
                 };
                 settings.set_if_neq(edited);
@@ -214,6 +219,43 @@ fn button(ui: &mut Ui, text: &str) -> bool {
     let label = RichText::new(text).size(17.0);
     ui.add_sized([ui.available_width(), 34.0], Button::new(label))
         .clicked()
+}
+
+/// A newer version, if there is one, and which one this is.
+fn show_updates(ui: &mut Ui, updates: &mut Updates) {
+    if updates.newest.is_some() {
+        ui.vertical_centered(|ui| ui.label("A new version is out."));
+        let text = if cfg!(target_family = "wasm") {
+            "Load the new version"
+        } else if updates.installing() {
+            "Downloading the new version..."
+        } else {
+            "Update and restart"
+        };
+        let button = Button::new(RichText::new(text).size(17.0));
+        let enabled = !updates.installing();
+        if ui
+            .add_enabled_ui(enabled, |ui| {
+                ui.add_sized([ui.available_width(), 34.0], button)
+            })
+            .inner
+            .clicked()
+        {
+            updates.install();
+        }
+    }
+    if !updates.trouble.is_empty() {
+        ui.label(RichText::new(&updates.trouble).color(Color32::from_rgb(224, 176, 128)));
+    }
+    if let Some(commit) = update::COMMIT {
+        ui.vertical_centered(|ui| {
+            let version = format!("Version {}", &commit[..commit.len().min(7)]);
+            ui.label(RichText::new(version).small().weak());
+        });
+    }
+    if updates.newest.is_some() || !updates.trouble.is_empty() {
+        ui.add_space(6.0);
+    }
 }
 
 /// Others see it on the scoreboard, in the kill feed and in announcements.

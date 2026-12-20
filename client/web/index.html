@@ -137,6 +137,14 @@
         }
       };
 
+      // For src/update.rs: the commit that the site's files were built from. The game
+      // offers to load the page again when it's another than its own.
+      window.newestVersion = async () => {
+        const answer = await fetch("./version.txt", { cache: "no-store" });
+        if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
+        return (await answer.text()).trim();
+      };
+
       alone.onclick = play;
       online.onclick = async () => {
         online.disabled = true;
