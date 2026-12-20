@@ -19,6 +19,8 @@ mod menu;
 mod music;
 #[cfg(test)]
 mod net_tests;
+#[cfg(test)]
+mod notation;
 #[cfg(not(target_family = "wasm"))]
 mod pacing;
 mod panel;

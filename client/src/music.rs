@@ -1,8 +1,8 @@
 //! Music that follows the fight, made while it plays.
 //!
 //! Like the sounds, it's built out of waves and noise, so there's nothing to download. Only a
-//! few drum hits and a two-bar beat are made ahead. It plays all the time and gets denser as
-//! things heat up, in five tiers. A tier only changes at the start of a bar:
+//! few drum hits and the loop of a beat are made ahead. It plays all the time and gets denser
+//! as things heat up, in five tiers. A tier only changes at the start of a bar:
 //!
 //! 0. A drone in empty space, and now and then a bell.
 //! 1. Pads, and the beat as if behind a wall.
@@ -10,12 +10,17 @@
 //! 3. Guitars (in `Drift` the tune comes first).
 //! 4. Everything at once.
 //!
-//! There are a few takes on it to compare, each a [`Style`]. Not in the game yet: for now
-//! `cargo test -p orbifrag write_music -- --ignored` writes each to `target/sounds`.
+//! The parts are written out bar by bar in [`notation`], which reads like LilyPond, and
+//! each repeats with the meter of its [`Score`]. There are a few takes to compare, each a
+//! [`Style`]. Not in the game yet: for now `cargo test -p orbifrag write_music -- --ignored`
+//! writes each to `target/sounds`.
 
 use std::f32::consts::{PI, TAU};
 
-use crate::synth::RATE;
+use crate::{
+    notation::{self, Drum, Meter, Pitch, SIXTEENTH, WHOLE},
+    synth::RATE,
+};
 
 const SR: f32 = RATE as f32;
 
@@ -49,54 +54,58 @@ const TIERS: [f32; 4] = [0.1, 0.3, 0.55, 0.8];
 /// How far under a tier's line it has to go to drop it, so it doesn't flap.
 const HYSTERESIS: f32 = 0.05;
 
-/// Everything that makes one [`Style`] what it is.
-///
-/// Patterns have a character for every sixteenth note and repeat. Notes are in semitones
-/// above the chord's root: `0` to `9`, then `A` `B` `C` for 10 to 12, ring until the next
-/// one; `a` to `j` (0 to 9) are short and muted; `-` holds and `.` stops.
+/// Everything that makes one [`Style`] what it is. Parts are written at the pitch they
+/// sound, and each fills the meter exactly.
+#[derive(Clone, Copy)]
 struct Score {
-    /// Beats per minute.
+    /// Quarter notes per minute, whatever the time signature.
     tempo: f32,
-    /// The bass's lowest note, in Hz. Guitars are an octave above it, pads two and the tune
-    /// three.
-    key: f32,
-    /// How late every second sixteenth comes, as a part of one.
-    swing: f32,
-    /// Two bars each, in order: the root, then the pad's notes, in semitones above the key.
-    chords: [(i32, [i32; 4]); 4],
-    /// The two-bar beat that gets cut up: `X` loud, `x` normal, `g` a ghost note.
+    /// The time signature of every bar, which the parts are checked against and repeat with.
+    meter: &'static str,
+    /// The note the drone holds.
+    drone: &'static str,
+    /// What the pads play, four notes at a time. The bells pick from them too.
+    chords: &'static str,
+    /// The beat that gets cut up is a loop with a meter of its own. A shorter bar cuts it
+    /// short and a longer one goes on into its next bar.
+    beat_meter: &'static str,
     kick: &'static str,
     snare: &'static str,
-    /// `x` closed, `o` open, `r` a ride.
     hats: &'static str,
+    /// How late every second sixteenth of the beat comes, as a part of one.
+    swing: f32,
     /// How much the beat is cut up, at each tier, from 0 to 1.
     chop: [f32; 5],
-    /// Kicks on top of the beat from this tier on.
-    extra_kicks: (u8, &'static str),
+    /// Kicks on top of the beat from this tier on: a figure that repeats from the start of
+    /// every bar.
+    extra_kicks: Option<(u8, &'static str)>,
     /// Whether those are the distorted kind.
     gabber: bool,
+    /// From tier 2.
     bass: &'static str,
-    /// From tier 3 on, the bass plays what the guitars play.
+    /// Once the guitars play, the bass plays what they do, an octave lower.
     bass_doubles_guitar: bool,
     guitar_from: u8,
-    /// The first for its first tier, the second for the next.
+    /// Every note is the root of a power chord. The first riff is for the guitars' first
+    /// tier, the second for the next.
     riffs: [&'static str; 2],
     /// How hard the guitars are driven.
     drive: f32,
+    /// How much of a muted chord is left each time its strings go round: higher rings
+    /// longer.
+    muted_keep: f32,
+    /// How much of the guitars goes into the room.
+    guitar_room: f32,
+    /// Silences the guitars once the strings are this quiet, which distortion would hide.
+    /// 0 never does.
+    gate: f32,
     lead_from: u8,
-    lead: Tune,
+    lead: &'static str,
     lead_sound: LeadSound,
     /// How loud the pads are at each tier.
     pads: [f32; 5],
     /// Of all of it, so that the takes are equally loud at their busiest.
     loudness: f32,
-}
-
-enum Tune {
-    /// Semitones above the key, `-` and `.`, apart by spaces. Eight bars.
-    Melody(&'static str),
-    /// Which of the chord's notes, from `0` to `3`, `-` and `.`.
-    Arpeggio(&'static str),
 }
 
 #[derive(Clone, Copy)]
@@ -106,156 +115,153 @@ enum LeadSound {
     Brass,
 }
 
-/// A minor. Fmaj7, Gadd9, Em7, Am9.
+/// A minor: Fmaj7, Gadd9, Em7, Am(add9).
 static DRIFT: Score = Score {
     tempo: 174.0,
-    key: 55.0,
+    meter: "\\time 4/4 s1*8",
+    drone: "a,",
+    chords: "<f a c' e'>1 | q | <g b d' a'> | q | <e g b d'> | q | <a c' e' b'> | q |",
+    beat_meter: "\\time 4/4 s1*2",
+    kick: "bd8.-> bd4.. bd4. | bd8-> bd4 r16 bd8. bd4. |",
+    snare: "r4 sn8.-> \\parenthesize sn8 \\parenthesize sn8. sn-> \\parenthesize sn16 | \
+            r \\parenthesize sn8. sn4-> r16 \\parenthesize sn8. sn8-> sn-> |",
+    hats: "hh8 hh hh hh hh hh hh hho | hh hh hh hh16 hh hh8 hh hho hh |",
     swing: 0.06,
-    chords: [
-        (-4, [-4, 0, 3, 7]),
-        (-2, [-2, 2, 5, 12]),
-        (-5, [-5, -2, 2, 5]),
-        (0, [0, 3, 7, 14]),
-    ],
-    kick: "X..x......x.....X.x....x..x.....",
-    snare: "....X..g.g..X..g.g..X....g..X.X.",
-    hats: "x.x.x.x.x.x.x.o.x.x.x.xxx.x.o.x.",
     chop: [0.0, 0.0, 0.15, 0.3, 0.55],
-    extra_kicks: (5, "................"),
+    extra_kicks: None,
     gabber: false,
-    bass: "0-----------0---0-------7---C---",
+    bass: "f,,2. f,,4 | f,,2 c,4 f, | g,,2. g,,4 | g,,2 d,4 g, | \
+           e,,2. e,,4 | e,,2 b,,4 e, | a,,2. a,,4 | a,,2 e,4 a, |",
     bass_doubles_guitar: false,
     guitar_from: 4,
     riffs: [
-        "0-0-0-0-0-0-0-0-0-0-0-0-7-7-C-C-",
-        "0-0-0-0-0-0-0-0-0-0-0-0-7-7-C-C-",
+        "\\repeat unfold 12 { f,8 } c c f f | \\repeat unfold 12 { g,8 } d d g g | \
+         \\repeat unfold 12 { e,8 } b, b, e e | \\repeat unfold 12 { a,8 } e e a a |",
+        "\\repeat unfold 12 { f,8 } c c f f | \\repeat unfold 12 { g,8 } d d g g | \
+         \\repeat unfold 12 { e,8 } b, b, e e | \\repeat unfold 12 { a,8 } e e a a |",
     ],
     drive: 10.0,
+    muted_keep: 0.86,
+    guitar_room: 0.0,
+    gate: 0.0,
     lead_from: 3,
-    lead: Tune::Melody(
-        "12 - - - - - 15 - 14 - 12 - 7 - - - \
-         - - - - - - - - 8 - 7 - 3 - 5 - \
-         7 - - - - - - - 5 - 7 - 10 - - - \
-         12 - - - 14 - - - 10 - - - 7 - 5 - \
-         7 - - - - - - - 10 - 14 - - - 12 - \
-         10 - - - 7 - - - 5 - - - 2 - 3 - \
-         0 - - - - - - - - - - - 3 - 7 - \
-         14 - - - - - 12 - - - - - . . . .",
-    ),
+    lead: "a''4. c'''8 b'' a'' e''4~ | e''2 f''8 e'' c'' d'' | \
+           e''2 d''8 e'' g''4 | a'' b'' g'' e''8 d'' | \
+           e''2 g''8 b''4 a''8 | g''4 e'' d'' b'8 c'' | \
+           a'2. c''8 e'' | b''4. a'' r4 |",
     lead_sound: LeadSound::Soft,
     pads: [0.0, 1.0, 1.0, 0.9, 0.8],
     loudness: 1.05,
 };
 
-/// E, a little Phrygian. Em, F, D, Cmaj7.
+/// E, a little Phrygian: Em, F, D, Cmaj7.
 static FRENZY: Score = Score {
     tempo: 182.0,
-    key: 41.2,
+    meter: "\\time 4/4 s1*8",
+    drone: "e,",
+    chords: "<e b e' g'>1 | q | <f c' f' a'> | q | <d a d' fis'> | q | <c g b e'> | q |",
+    beat_meter: "\\time 4/4 s1*2",
+    kick: "bd8-> bd2 bd8 bd4 | bd4.-> bd4 bd r16 bd |",
+    snare: "r4 sn8.-> \\parenthesize sn8 \\parenthesize sn8. sn4-> | \
+            r8 \\parenthesize sn sn8.-> \\parenthesize sn4 r16 sn8-> \\parenthesize sn16 sn-> |",
+    hats: "hh16 hh hh8 hh16 hh hh8 hh16 hh hh8 hh16 hh hho8 | \
+           hh hh16 hh hh8 hh hh16 hh hh8 hh hh16 hh |",
     swing: 0.0,
-    chords: [
-        (0, [0, 7, 12, 15]),
-        (1, [1, 8, 13, 17]),
-        (-2, [-2, 5, 10, 14]),
-        (-4, [-4, 3, 7, 12]),
-    ],
-    kick: "X.x.......x.x...X.....x...x....x",
-    snare: "....X..g.g..X.....g.X..g....X.gX",
-    hats: "xxx.xxx.xxx.xxo.x.xxx.x.xxx.x.xx",
     chop: [0.0, 0.0, 0.25, 0.45, 0.75],
-    extra_kicks: (4, "X...X...X...X..."),
+    extra_kicks: Some((4, "bd4->")),
     gabber: true,
-    bass: "0-----0-----0---0-----0---C-7-0-",
+    bass: "e,,4. e,, e,,4 | e,,4. e,,4 e,8 b,, e,, | f,,4. f,, f,,4 | f,,4. f,,4 f,8 c, f,, | \
+           d,4. d, d,4 | d,4. d,4 d,8 a,, d, | c,4. c, c,4 | c,4. c,4 c,8 g,, c, |",
     bass_doubles_guitar: true,
     guitar_from: 3,
-    riffs: ["a.a.a.0-a.a.1-a.", "aaa.aaa.aa0-1-0-aaa.aaa.aa3-2-1-"],
+    riffs: [
+        "\\repeat unfold 2 { e,16-+ r e,-+ r e,-+ r e,8 e,16-+ r e,-+ r f,8 e,16-+ r | } \
+         \\repeat unfold 2 { f,16-+ r f,-+ r f,-+ r f,8 f,16-+ r f,-+ r fis,8 f,16-+ r | } \
+         \\repeat unfold 2 { d,16-+ r d,-+ r d,-+ r d,8 d,16-+ r d,-+ r ees,8 d,16-+ r | } \
+         \\repeat unfold 2 { c,16-+ r c,-+ r c,-+ r c,8 c,16-+ r c,-+ r des,8 c,16-+ r | }",
+        "e,16-+ e,-+ e,-+ r e,-+ e,-+ e,-+ r e,-+ e,-+ e,8 f, e, | \
+         e,16-+ e,-+ e,-+ r e,-+ e,-+ e,-+ r e,-+ e,-+ g,8 fis, f, | \
+         f,16-+ f,-+ f,-+ r f,-+ f,-+ f,-+ r f,-+ f,-+ f,8 fis, f, | \
+         f,16-+ f,-+ f,-+ r f,-+ f,-+ f,-+ r f,-+ f,-+ aes,8 g, fis, | \
+         d,16-+ d,-+ d,-+ r d,-+ d,-+ d,-+ r d,-+ d,-+ d,8 ees, d, | \
+         d,16-+ d,-+ d,-+ r d,-+ d,-+ d,-+ r d,-+ d,-+ f,8 e, ees, | \
+         c,16-+ c,-+ c,-+ r c,-+ c,-+ c,-+ r c,-+ c,-+ c,8 des, c, | \
+         c,16-+ c,-+ c,-+ r c,-+ c,-+ c,-+ r c,-+ c,-+ ees,8 d, des, |",
+    ],
     drive: 30.0,
+    muted_keep: 0.86,
+    guitar_room: 0.0,
+    gate: 0.0,
     lead_from: 4,
-    lead: Tune::Arpeggio("0123321023011032"),
+    lead: "\\repeat unfold 2 { e'16 b' e'' g'' g'' e'' b' e' e'' g'' e' b' b' e' g'' e'' | } \
+           \\repeat unfold 2 { f' c'' f'' a'' a'' f'' c'' f' f'' a'' f' c'' c'' f' a'' f'' | } \
+           \\repeat unfold 2 { d' a' d'' fis'' fis'' d'' a' d' d'' fis'' d' a' a' d' fis'' d'' | } \
+           \\repeat unfold 2 { c' g' b' e'' e'' b' g' c' b' e'' c' g' g' c' e'' b' | }",
     lead_sound: LeadSound::Screech,
     pads: [0.0, 0.7, 0.6, 0.5, 0.4],
     loudness: 0.78,
 };
 
-/// C minor. Cm, Ab, Bb, G.
+/// C minor: Cm, Ab, Bb, G.
 static FORGE: Score = Score {
     tempo: 144.0,
-    key: 32.7,
+    meter: "\\time 4/4 s1*8",
+    drone: "c,",
+    chords: "<c g c' ees'>1 | q | <aes, ees aes c'> | q | <bes, f bes d'> | q | <g, d g b> | q |",
+    beat_meter: "\\time 4/4 s1*2",
+    kick: "bd8-> bd4-> bd-> bd8-> bd4-> | bd8-> bd4-> bd8-> bd4.-> bd8-> |",
+    snare: "r2 sn-> | r sn4.-> \\parenthesize sn8 |",
+    hats: "\\repeat unfold 16 { cymr8 } |",
     swing: 0.0,
-    chords: [
-        (0, [0, 7, 12, 15]),
-        (-4, [-4, 3, 8, 12]),
-        (-2, [-2, 5, 10, 14]),
-        (-5, [-5, 2, 7, 11]),
-    ],
-    kick: "X.X...X...X.X...X.X...X.X.....X.",
-    snare: "........X...............X.....g.",
-    hats: "r.r.r.r.r.r.r.r.r.r.r.r.r.r.r.r.",
     chop: [0.0, 0.0, 0.05, 0.1, 0.25],
-    extra_kicks: (4, "xxxxxxxxxxxxxxxx"),
+    extra_kicks: Some((4, "bd16")),
     gabber: false,
-    bass: "0-------0-------0-------0---7-0-",
+    bass: "c,2 c, | c, c,4 g,,8 c, | aes,,2 aes,, | aes,, aes,,4 ees,8 aes,, | \
+           bes,,2 bes,, | bes,, bes,,4 f,,8 bes,, | g,,2 g,, | g,, g,,4 d,8 g,, |",
     bass_doubles_guitar: true,
     guitar_from: 3,
+    // Palm-muted chugs, played portato: each sounds for three quarters of its sixteenth.
     riffs: [
-        "a.a..a.a..a.0---a.a..a.a..a.3-1-",
-        "aaa.aa.aaa.a6-5-aaa.aa.aaa.a0-1-",
+        "c,16-+-_ r c,-+-_ r8 c,16-+-_ r c,-+-_ r8 c,16-+-_ r c,4 | \
+         c,16-+-_ r c,-+-_ r8 c,16-+-_ r c,-+-_ r8 c,16-+-_ r ees,8 des, | \
+         aes,,16-+-_ r aes,,-+-_ r8 aes,,16-+-_ r aes,,-+-_ r8 aes,,16-+-_ r aes,,4 | \
+         aes,,16-+-_ r aes,,-+-_ r8 aes,,16-+-_ r aes,,-+-_ r8 aes,,16-+-_ r b,,8 a,, | \
+         bes,,16-+-_ r bes,,-+-_ r8 bes,,16-+-_ r bes,,-+-_ r8 bes,,16-+-_ r bes,,4 | \
+         bes,,16-+-_ r bes,,-+-_ r8 bes,,16-+-_ r bes,,-+-_ r8 bes,,16-+-_ r des,8 b,, | \
+         g,,16-+-_ r g,,-+-_ r8 g,,16-+-_ r g,,-+-_ r8 g,,16-+-_ r g,,4 | \
+         g,,16-+-_ r g,,-+-_ r8 g,,16-+-_ r g,,-+-_ r8 g,,16-+-_ r bes,,8 aes,, |",
+        "c,16-+-_ c,-+-_ c,-+-_ r c,-+-_ c,-+-_ r c,-+-_ c,-+-_ c,-+-_ r c,-+-_ fis,8 f, | \
+         c,16-+-_ c,-+-_ c,-+-_ r c,-+-_ c,-+-_ r c,-+-_ c,-+-_ c,-+-_ r c,-+-_ c,8 des, | \
+         aes,,16-+-_ aes,,-+-_ aes,,-+-_ r aes,,-+-_ aes,,-+-_ r aes,,-+-_ \
+         aes,,-+-_ aes,,-+-_ r aes,,-+-_ d,8 des, | \
+         aes,,16-+-_ aes,,-+-_ aes,,-+-_ r aes,,-+-_ aes,,-+-_ r aes,,-+-_ \
+         aes,,-+-_ aes,,-+-_ r aes,,-+-_ aes,,8 a,, | \
+         bes,,16-+-_ bes,,-+-_ bes,,-+-_ r bes,,-+-_ bes,,-+-_ r bes,,-+-_ \
+         bes,,-+-_ bes,,-+-_ r bes,,-+-_ e,8 ees, | \
+         bes,,16-+-_ bes,,-+-_ bes,,-+-_ r bes,,-+-_ bes,,-+-_ r bes,,-+-_ \
+         bes,,-+-_ bes,,-+-_ r bes,,-+-_ bes,,8 b,, | \
+         g,,16-+-_ g,,-+-_ g,,-+-_ r g,,-+-_ g,,-+-_ r g,,-+-_ g,,-+-_ g,,-+-_ r g,,-+-_ des,8 c, | \
+         g,,16-+-_ g,,-+-_ g,,-+-_ r g,,-+-_ g,,-+-_ r g,,-+-_ g,,-+-_ g,,-+-_ r g,,-+-_ g,,8 aes,, |",
     ],
     drive: 40.0,
+    muted_keep: 0.93,
+    guitar_room: 0.6,
+    gate: 0.06,
     lead_from: 4,
-    lead: Tune::Melody(
-        "7 - - - - - - - 12 - - - - - - - \
-         15 - - - 14 - 12 - 10 - - - 12 - - - \
-         15 - - - - - - - 12 - - - 8 - - - \
-         10 - - - 12 - - - 15 - - - 17 - - - \
-         17 - - - - - - - 14 - - - 10 - - - \
-         12 - - - 14 - - - 15 - 17 - 19 - - - \
-         19 - - - - - - - - - - - 23 - - - \
-         26 - - - - - - - 24 - - - . . . .",
-    ),
+    lead: "g'2 c'' | ees''4 d''8 c'' bes'4 c'' | ees''2 c''4 aes' | bes' c'' ees'' f'' | \
+           f''2 d''4 bes' | c'' d'' ees''8 f'' g''4 | g''2. b''4 | d'''2 c'''4 r |",
     lead_sound: LeadSound::Brass,
     pads: [0.0, 0.8, 0.6, 0.5, 0.5],
     loudness: 0.94,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Note {
-    /// Rings until stopped.
-    Open(i32),
-    /// Short.
-    Muted(i32),
-    Hold,
-    Stop,
-}
-
-impl Note {
-    fn from_char(c: u8) -> Self {
-        match c {
-            b'0'..=b'9' => Self::Open(i32::from(c - b'0')),
-            b'A'..=b'C' => Self::Open(i32::from(c - b'A') + 10),
-            b'a'..=b'j' => Self::Muted(i32::from(c - b'a')),
-            b'-' => Self::Hold,
-            _ => Self::Stop,
-        }
-    }
-
-    fn from_word(word: &str) -> Self {
-        match word {
-            "-" => Self::Hold,
-            "." => Self::Stop,
-            number => Self::Open(number.parse().expect("a number of semitones")),
-        }
-    }
-}
-
-/// The character of a repeating pattern for this sixteenth.
-fn at(pattern: &str, step: usize) -> u8 {
-    let bytes = pattern.as_bytes();
-    bytes[step % bytes.len()]
-}
-
 fn semitones(count: f32) -> f32 {
     (count / 12.0).exp2()
 }
+
+/// The lowest the bass goes, in Hz: about its lowest string. Lower notes it doubles go up an
+/// octave, because headphones would play little more than their overtones.
+const BASS_LOWEST: f32 = 40.0;
 
 /// The parts, for listening to one at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +287,122 @@ impl Part {
     ];
 }
 
+/// A [`Score`], read.
+struct Read {
+    meter: Meter,
+    drone: f32,
+    chords: Track,
+    beat_meter: Meter,
+    beat: Vec<notation::Note>,
+    extra_kicks: Option<(u8, Vec<notation::Note>, u32)>,
+    bass: Track,
+    riffs: [Track; 2],
+    lead: Track,
+}
+
+impl Read {
+    /// What's wrong says which part and which bar.
+    fn new(score: &Score) -> Result<Self, String> {
+        let meter = Meter::read(score.meter).map_err(|it| format!("meter: {it}"))?;
+        let part = |name: &str, text: &str| {
+            let notes = notation::part(text, &meter).map_err(|it| format!("{name}: {it}"))?;
+            Ok::<_, String>(Track::new(&notes, meter.length))
+        };
+        let beat_meter = Meter::read(score.beat_meter).map_err(|it| format!("beat meter: {it}"))?;
+        let mut beat = Vec::new();
+        for (name, text) in [
+            ("kick", score.kick),
+            ("snare", score.snare),
+            ("hats", score.hats),
+        ] {
+            beat.extend(notation::part(text, &beat_meter).map_err(|it| format!("{name}: {it}"))?);
+        }
+        let extra_kicks = match score.extra_kicks {
+            Some((tier, text)) => {
+                let (notes, length) =
+                    notation::figure(text).map_err(|it| format!("extra kicks: {it}"))?;
+                if length == 0 {
+                    return Err("extra kicks: they take no time".into());
+                }
+                Some((tier, notes, length))
+            }
+            None => None,
+        };
+        let drone = notation::figure(score.drone)
+            .map_err(|it| format!("drone: {it}"))?
+            .0;
+        let drone = match drone.first().map(|it| it.pitches[0]) {
+            Some(Pitch::Note(midi)) => notation::hertz(midi),
+            _ => return Err("drone: one note".into()),
+        };
+        Ok(Self {
+            drone,
+            chords: part("chords", score.chords)?,
+            bass: part("bass", score.bass)?,
+            riffs: [
+                part("first riff", score.riffs[0])?,
+                part("second riff", score.riffs[1])?,
+            ],
+            lead: part("lead", score.lead)?,
+            meter,
+            beat_meter,
+            beat,
+            extra_kicks,
+        })
+    }
+}
+
+/// A written part, ready to play: what to do at which tick of the meter.
+struct Track {
+    events: Vec<(u32, Act)>,
+    /// The next one.
+    next: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Act {
+    /// Up to four notes, in Hz. With fewer, they're repeated.
+    Play {
+        pitches: [f32; 4],
+        muted: bool,
+    },
+    Stop,
+}
+
+impl Track {
+    fn new(notes: &[notation::Note], cycle: u32) -> Self {
+        let mut events = Vec::new();
+        for note in notes {
+            let heard: Vec<f32> = (note.pitches.iter())
+                .filter_map(|it| match it {
+                    Pitch::Note(midi) => Some(notation::hertz(*midi)),
+                    Pitch::Drum(_) => None,
+                })
+                .collect();
+            if heard.is_empty() {
+                continue;
+            }
+            let pitches = std::array::from_fn(|i| heard[i % heard.len()]);
+            let muted = note.muted;
+            events.push((note.start, Act::Play { pitches, muted }));
+            events.push(((note.start + note.sounding) % cycle, Act::Stop));
+        }
+        // At the same moment, what ends goes before what starts.
+        events.sort_by_key(|(tick, act)| (*tick, matches!(act, Act::Play { .. })));
+        Self { events, next: 0 }
+    }
+
+    /// What happens at this tick, one at a time. Ticks must come in order.
+    fn take(&mut self, tick: u32) -> Option<Act> {
+        let (at, act) = *self.events.get(self.next)?;
+        if at != tick {
+            return None;
+        }
+        self.next += 1;
+        Some(act)
+    }
+}
+
 /// Plays one [`Style`], one sample at a time. Never allocates once it's made, so the
 /// sound card's thread can call it.
 pub struct Band {
@@ -288,19 +410,27 @@ pub struct Band {
     rng: Rng,
     /// Samples so far.
     clock: u64,
-    /// In samples.
-    step_length: f64,
-    /// The next sixteenth to start.
-    step: u64,
+    /// The next tick to start, counted from the beginning.
+    tick: u64,
+    meter: Meter,
+    /// The bar that's playing, in the meter.
+    bar: usize,
     /// How much is going on, from 0 to 1, following what's wanted.
     level: f32,
     tier: u8,
     muffle: f32,
-    chord: usize,
+    /// What the pads play, in Hz.
+    chord: [f32; 4],
     /// Whether the end of this bar is a drum roll.
     roll: bool,
-    melody: Vec<Note>,
+    chords: Track,
+    bass_part: Track,
+    riffs: [Track; 2],
+    lead_part: Track,
+    /// From which tier, when in the bar in ticks and how loud, and how long the figure is.
+    extra_kicks: Option<(u8, Vec<(u32, f32)>, u32)>,
     beat: Beat,
+    beat_meter: Meter,
     /// Where the loudest snare is in the beat, in samples.
     snare_at: f32,
     beat_cutoff: f32,
@@ -318,20 +448,46 @@ pub struct Band {
     rumble: [OnePole; 2],
     /// How loud each [`Part`] is, to listen to one alone.
     mix: [f32; 7],
+    /// When each bar started, in samples.
+    #[cfg(test)]
+    bars_started: Vec<u64>,
 }
 
 impl Band {
     pub fn new(style: Style) -> Self {
-        let score = style.score();
-        let step_length = f64::from(RATE) * 60.0 / f64::from(score.tempo) / 4.0;
+        Self::playing(style.score())
+    }
+
+    fn playing(score: &'static Score) -> Self {
+        let read = Read::new(score).unwrap_or_else(|it| panic!("the score doesn't read: {it}"));
+        let tick_length = f64::from(RATE) * 60.0 / f64::from(score.tempo) / f64::from(WHOLE / 4);
         let kit = Kit::new();
-        let beat = Beat::new(beat_loop(score, &kit, step_length), step_length as f32);
-        let snare = (score.snare.bytes()).position(|it| it == b'X');
-        let melody = match score.lead {
-            Tune::Melody(tune) => tune.split_whitespace().map(Note::from_word).collect(),
-            Tune::Arpeggio(_) => Vec::new(),
-        };
+        let sixteenth = f64::from(SIXTEENTH) * tick_length;
+        let beat = Beat::new(
+            beat_loop(
+                &read.beat,
+                read.beat_meter.length,
+                score.swing,
+                &kit,
+                tick_length,
+            ),
+            sixteenth as f32,
+        );
+        let snare = (read.beat.iter())
+            .filter(|it| it.accent && it.pitches.contains(&Pitch::Drum(Drum::Snare)))
+            .map(|it| it.start)
+            .min();
+        let extra_kicks = read.extra_kicks.map(|(tier, notes, length)| {
+            let hits = notes
+                .iter()
+                .map(|it| (it.start, if it.accent { 0.5 } else { 0.3 }));
+            (tier, hits.collect(), length)
+        });
         let guitar = |seed, delay, detune| Guitar {
+            muted_keep: score.muted_keep,
+            gate: score.gate,
+            follow: 0.0,
+            open: 1.0,
             strings: std::array::from_fn(|_| Pluck::new()),
             tight: OnePole::default(),
             cab: [Svf::default(); 2],
@@ -346,16 +502,22 @@ impl Band {
             score,
             rng: Rng(0x2545_F491),
             clock: 0,
-            step_length,
-            step: 0,
+            tick: 0,
+            meter: read.meter,
+            bar: 0,
             level: 0.0,
             tier: 0,
             muffle: 0.0,
-            chord: 0,
+            chord: [0.0; 4],
             roll: false,
-            melody,
+            chords: read.chords,
+            bass_part: read.bass,
+            riffs: read.riffs,
+            lead_part: read.lead,
+            extra_kicks,
             beat,
-            snare_at: snare.unwrap_or(4) as f32 * step_length as f32,
+            beat_meter: read.beat_meter,
+            snare_at: (f64::from(snare.unwrap_or(SIXTEENTH * 4)) * tick_length) as f32,
             beat_cutoff: 500.0,
             hits: Hits::new(kit),
             bass: Bass::default(),
@@ -365,13 +527,15 @@ impl Band {
             ],
             lead: Lead::default(),
             pads: Pads::default(),
-            drone: Drone::new(score.key * 2.0),
+            drone: Drone::new(read.drone),
             bells: Bells::default(),
-            echo: Echo::new((3.0 * step_length) as usize),
+            echo: Echo::new((3.0 * sixteenth) as usize),
             room: Room::new(),
             master: [Svf::default(); 2],
             rumble: [OnePole::default(); 2],
             mix: [1.0; 7],
+            #[cfg(test)]
+            bars_started: Vec::new(),
         }
     }
 
@@ -403,100 +567,56 @@ impl Band {
         let rate = if wanted > self.level { RISE } else { FALL };
         self.level += (wanted - self.level) / (rate * SR);
         self.muffle += (muffled.clamp(0.0, 1.0) - self.muffle) / (MUFFLING * SR);
-        while self.step as f64 * self.step_length <= self.clock as f64 {
-            self.start_step();
-            self.step += 1;
+        // Both sides are whole numbers for a whole tempo, so no tick ever lands a sample
+        // early or late from rounding.
+        let tempo = f64::from(self.score.tempo) * f64::from(WHOLE / 4);
+        while self.tick as f64 * 60.0 * f64::from(RATE) <= self.clock as f64 * tempo {
+            self.start_tick();
+            self.tick += 1;
         }
         self.clock += 1;
         self.play()
     }
 
-    fn start_step(&mut self) {
-        let score = self.score;
-        let step = self.step as usize;
-        let (bar, sixteenth) = (step / 16, step % 16);
-        if sixteenth == 0 {
-            self.start_bar(bar);
-        }
-        let tier = self.tier;
-        let chord = score.chords[self.chord];
-
-        if tier >= 1 {
-            let slice = self.chop(bar, sixteenth);
-            self.beat.play(slice);
-        } else {
-            self.beat.play(Slice::SILENT);
-        }
-        if tier >= score.extra_kicks.0 {
-            let kick = if score.gabber { Kit::GABBER } else { Kit::KICK };
-            match at(score.extra_kicks.1, step) {
-                b'X' => self.hits.play(kick, 0.5),
-                b'x' => self.hits.play(kick, 0.3),
-                _ => {}
+    fn start_tick(&mut self) {
+        let tick = (self.tick % u64::from(self.meter.length)) as u32;
+        if tick == 0 {
+            self.bar = 0;
+            for track in [&mut self.chords, &mut self.bass_part, &mut self.lead_part]
+                .into_iter()
+                .chain(&mut self.riffs)
+            {
+                track.next = 0;
             }
+        } else if (self.meter.bars.get(self.bar + 1)).is_some_and(|it| it.start == tick) {
+            self.bar += 1;
         }
-
-        let riff = score.riffs[usize::from(tier.saturating_sub(score.guitar_from)).min(1)];
-        if tier >= score.guitar_from {
-            let pitch = score.key * 2.0 * semitones(chord.0 as f32);
-            for guitar in &mut self.guitars {
-                guitar.strum(match Note::from_char(at(riff, step)) {
-                    Note::Open(fret) => Some(Strum::Chord(pitch * semitones(fret as f32), false)),
-                    Note::Muted(fret) => Some(Strum::Chord(pitch * semitones(fret as f32), true)),
-                    Note::Hold => None,
-                    Note::Stop => Some(Strum::Choke),
-                });
+        let into = tick - self.meter.bars[self.bar].start;
+        let sixteenth = into
+            .is_multiple_of(SIXTEENTH)
+            .then_some((into / SIXTEENTH) as usize);
+        if let Some(sixteenth) = sixteenth {
+            if sixteenth == 0 {
+                self.start_bar();
             }
-        }
-        if tier >= 2 {
-            let pattern = if tier >= score.guitar_from && score.bass_doubles_guitar {
-                riff
+            let slice = if self.tier >= 1 {
+                self.chop(sixteenth)
             } else {
-                score.bass
+                Slice::SILENT
             };
-            let pitch = |fret: i32| {
-                let pitch = score.key * semitones((chord.0 + fret) as f32);
-                // Lower than this, headphones play little more than its overtones.
-                if pitch < 40.0 { pitch * 2.0 } else { pitch }
-            };
-            let short = (0.6 * self.step_length) as u32;
-            match Note::from_char(at(pattern, step)) {
-                Note::Open(fret) => self.bass.play(pitch(fret), None),
-                Note::Muted(fret) => self.bass.play(pitch(fret), Some(short)),
-                Note::Hold => {}
-                Note::Stop => self.bass.release(),
-            }
+            self.beat.play(slice);
         }
-        if tier >= score.lead_from {
-            let base = score.key * 8.0;
-            let note = match score.lead {
-                Tune::Melody(_) => self.melody[step % self.melody.len()],
-                Tune::Arpeggio(pattern) => match at(pattern, step) {
-                    index @ b'0'..=b'3' => Note::Open(chord.1[usize::from(index - b'0')]),
-                    b'-' => Note::Hold,
-                    _ => Note::Stop,
-                },
-            };
-            match note {
-                Note::Open(note) | Note::Muted(note) => {
-                    self.lead.play(base * semitones(note as f32));
-                }
-                Note::Hold => {}
-                Note::Stop => self.lead.release(),
-            }
-        }
-        // Now and then a bell, from the chord, while it's quiet.
-        let chance = [0.14, 0.07, 0.05, 0.0, 0.0][usize::from(tier)];
-        if sixteenth % 2 == 0 && self.rng.unit() < chance {
-            let note = chord.1[self.rng.below(4)] + if self.rng.unit() < 0.5 { 12 } else { 24 };
-            let pan = self.rng.unit();
-            self.bells
-                .ring(score.key * 4.0 * semitones(note as f32), pan);
+        self.extra_kicks(into);
+        self.play_parts(tick);
+        if let Some(sixteenth) = sixteenth {
+            self.ring_bells(sixteenth);
         }
     }
 
-    fn start_bar(&mut self, bar: usize) {
+    fn start_bar(&mut self) {
         let score = self.score;
+        #[cfg(test)]
+        self.bars_started.push(self.clock);
         let before = self.tier;
         let mut tier = before;
         while tier < 4 && self.level >= TIERS[usize::from(tier)] {
@@ -506,12 +626,9 @@ impl Band {
             tier -= 1;
         }
         self.tier = tier;
-        if tier >= 3 && (tier > before || bar.is_multiple_of(8)) {
+        if tier >= 3 && (tier > before || self.bar == 0) {
             self.hits.play(Kit::CRASH, 0.45);
         }
-        self.chord = (bar / 2) % score.chords.len();
-        let notes = score.chords[self.chord].1;
-        self.pads.target = notes.map(|it| score.key * 4.0 * semitones(it as f32));
         if tier < score.guitar_from {
             for guitar in &mut self.guitars {
                 guitar.strum(Some(Strum::Choke));
@@ -523,30 +640,127 @@ impl Band {
         if tier < 2 {
             self.bass.release();
         }
-        self.roll = bar % 4 == 3 && self.rng.unit() < score.chop[usize::from(tier)] * 1.5;
+        self.roll = self.bar % 4 == 3 && self.rng.unit() < score.chop[usize::from(tier)] * 1.5;
     }
 
-    /// Which piece of the beat to play for this sixteenth. Usually the one that belongs
-    /// there, but the more that goes on, the more often another, backwards, faster, or the
-    /// same again and again.
-    fn chop(&mut self, bar: usize, sixteenth: usize) -> Slice {
-        let length = self.step_length as f32;
-        let home = Slice::plain(((bar % 2) * 16 + sixteenth) as f32 * length);
+    fn extra_kicks(&mut self, into: u32) {
+        let Some((from, kicks, length)) = &self.extra_kicks else {
+            return;
+        };
+        if self.tier < *from {
+            return;
+        }
+        let kick = if self.score.gabber {
+            Kit::GABBER
+        } else {
+            Kit::KICK
+        };
+        for (at, gain) in kicks {
+            if *at == into % length {
+                self.hits.play(kick, *gain);
+            }
+        }
+    }
+
+    /// Whatever the written parts do now.
+    fn play_parts(&mut self, tick: u32) {
+        let score = self.score;
+        let tier = self.tier;
+        while let Some(act) = self.chords.take(tick) {
+            if let Act::Play { pitches, .. } = act {
+                self.chord = pitches;
+                self.pads.target = pitches;
+            }
+        }
+        let guitars_play = tier >= score.guitar_from;
+        let active = usize::from(tier.saturating_sub(score.guitar_from)).min(1);
+        let doubled = guitars_play && score.bass_doubles_guitar;
+        for (i, riff) in self.riffs.iter_mut().enumerate() {
+            while let Some(act) = riff.take(tick) {
+                if !guitars_play || i != active {
+                    continue;
+                }
+                for guitar in &mut self.guitars {
+                    guitar.strum(Some(match act {
+                        Act::Play { pitches, muted } => Strum::Chord(pitches[0], muted),
+                        Act::Stop => Strum::Choke,
+                    }));
+                }
+                if doubled {
+                    match act {
+                        Act::Play { pitches, muted } => {
+                            let pitch = pitches[0] / 2.0;
+                            let pitch = if pitch < BASS_LOWEST {
+                                pitch * 2.0
+                            } else {
+                                pitch
+                            };
+                            // A muted chug is short on the bass, whatever the guitar does.
+                            let short = (0.6 * self.beat.step_length) as u32;
+                            self.bass.play(pitch, muted.then_some(short));
+                        }
+                        Act::Stop => self.bass.release(),
+                    }
+                }
+            }
+        }
+        while let Some(act) = self.bass_part.take(tick) {
+            if tier < 2 || doubled {
+                continue;
+            }
+            match act {
+                Act::Play { pitches, .. } => self.bass.play(pitches[0], None),
+                Act::Stop => self.bass.release(),
+            }
+        }
+        while let Some(act) = self.lead_part.take(tick) {
+            if tier < score.lead_from {
+                continue;
+            }
+            match act {
+                Act::Play { pitches, .. } => self.lead.play(pitches[0]),
+                Act::Stop => self.lead.release(),
+            }
+        }
+    }
+
+    /// Now and then a bell, from the chord, while it's quiet.
+    fn ring_bells(&mut self, sixteenth: usize) {
+        let chance = [0.14, 0.07, 0.05, 0.0, 0.0][usize::from(self.tier)];
+        if sixteenth.is_multiple_of(2) && self.rng.unit() < chance {
+            let note = self.chord[self.rng.below(4)];
+            let octaves = if self.rng.unit() < 0.5 { 2.0 } else { 4.0 };
+            let pan = self.rng.unit();
+            self.bells.ring(note * octaves, pan);
+        }
+    }
+
+    /// Which piece of the beat to play for this sixteenth of the bar. Usually the one that
+    /// belongs there, but the more that goes on, the more often another, backwards, faster,
+    /// or the same again and again.
+    fn chop(&mut self, sixteenth: usize) -> Slice {
+        let length = self.beat.step_length;
+        let steps = (self.beat_meter.length / SIXTEENTH) as usize;
+        let loop_bar = &self.beat_meter.bars[self.bar % self.beat_meter.bars.len()];
+        let step = ((loop_bar.start / SIXTEENTH) as usize + sixteenth) % steps;
+        let home = Slice::plain(step as f32 * length);
         let amount = self.score.chop[usize::from(self.tier)];
         if amount <= 0.0 {
             return home;
         }
-        if self.roll && sixteenth >= 12 {
-            let faster = (sixteenth - 12) as f32;
+        // A roll over the last four sixteenths of the bar, faster and faster.
+        let in_bar = (self.meter.bars[self.bar].length / SIXTEENTH) as usize;
+        if self.roll && sixteenth + 4 >= in_bar {
+            let faster = (sixteenth + 4 - in_bar) as f32;
             return Slice {
                 start: self.snare_at,
-                every: length / if sixteenth < 14 { 2.0 } else { 4.0 },
+                every: length / if faster < 2.0 { 2.0 } else { 4.0 },
                 speed: 1.0 + 0.08 * faster,
                 gain: 0.75 + 0.08 * faster,
                 ..home
             };
         }
-        let random = |rng: &mut Rng| rng.below(32) as f32 * length;
+        let random = |rng: &mut Rng| rng.below(steps) as f32 * length;
         let chance = self.rng.unit() / amount;
         if chance < 0.25 {
             // The same again, maybe twice as fast.
@@ -612,7 +826,8 @@ impl Band {
         let low = self.bass.next() * 0.15 * bass;
         add([low; 2]);
         let [left, right] = &mut self.guitars;
-        add([left, right].map(|it| it.next(score.drive) * 0.16 * guitars));
+        let strings = [left, right].map(|it| it.next(score.drive) * 0.16 * guitars);
+        add(strings);
         let tune = self.lead.next(score.lead_sound) * 0.12 * lead;
         add([tune; 2]);
         let ringing = self.bells.next().map(|it| it * 0.06 * bells);
@@ -622,6 +837,7 @@ impl Band {
         let room = (space[0] + space[1]) * 0.3
             + (chords[0] + chords[1]) * 0.8
             + drums * 0.15
+            + (strings[0] + strings[1]) * score.guitar_room
             + tune * 0.6
             + (ringing[0] + ringing[1]) * 1.2;
         add(self.room.next(room));
@@ -853,35 +1069,41 @@ fn loudest_at_one(mut samples: Vec<f32>) -> Vec<f32> {
     samples
 }
 
-/// The two bars of drums that get cut up, made once. What rings past the end comes back at
-/// the start, so it repeats without a seam.
-fn beat_loop(score: &Score, kit: &Kit, step_length: f64) -> Vec<f32> {
-    let length = (32.0 * step_length) as usize;
+/// The drums that get cut up, made once. What rings past the end comes back at the start,
+/// so it repeats without a seam.
+fn beat_loop(
+    notes: &[notation::Note],
+    ticks: u32,
+    swing: f32,
+    kit: &Kit,
+    tick_length: f64,
+) -> Vec<f32> {
+    let length = (f64::from(ticks) * tick_length) as usize;
     let mut out = vec![0.0; length];
-    for step in 0..32 {
-        let late = if step % 2 == 1 { score.swing } else { 0.0 };
-        let start = ((step as f64 + f64::from(late)) * step_length) as usize;
-        let mut add = |sound: usize, gain: f32| {
+    for note in notes {
+        let offbeat = note.start % (2 * SIXTEENTH) == SIXTEENTH;
+        let late = if offbeat {
+            f64::from(swing * SIXTEENTH as f32)
+        } else {
+            0.0
+        };
+        let start = ((f64::from(note.start) + late) * tick_length) as usize;
+        for pitch in &note.pitches {
+            let Pitch::Drum(drum) = pitch else {
+                continue;
+            };
+            let (sound, gain) = match drum {
+                Drum::Kick => (Kit::KICK, if note.accent { 0.75 } else { 0.55 }),
+                Drum::Snare if note.ghost => (Kit::SNARE, 0.3),
+                Drum::Snare => (Kit::SNARE, if note.accent { 1.0 } else { 0.75 }),
+                Drum::Hat => (Kit::HAT, 0.5),
+                Drum::OpenHat => (Kit::OPEN_HAT, 0.45),
+                Drum::Ride => (Kit::RIDE, 0.4),
+                Drum::Crash => (Kit::CRASH, 0.45),
+            };
             for (i, it) in kit.0[sound].iter().enumerate() {
                 out[(start + i) % length] += it * gain;
             }
-        };
-        match at(score.kick, step) {
-            b'X' => add(Kit::KICK, 0.75),
-            b'x' => add(Kit::KICK, 0.55),
-            _ => {}
-        }
-        match at(score.snare, step) {
-            b'X' => add(Kit::SNARE, 1.0),
-            b'x' => add(Kit::SNARE, 0.75),
-            b'g' => add(Kit::SNARE, 0.3),
-            _ => {}
-        }
-        match at(score.hats, step) {
-            b'x' => add(Kit::HAT, 0.5),
-            b'o' => add(Kit::OPEN_HAT, 0.45),
-            b'r' => add(Kit::RIDE, 0.4),
-            _ => {}
         }
     }
     // Glued together a little, like a break off a record.
@@ -1070,6 +1292,7 @@ struct Bass {
 }
 
 impl Bass {
+    /// For as long as it's held, or this many samples.
     fn play(&mut self, pitch: f32, length: Option<u32>) {
         self.pitch = pitch;
         self.gate = true;
@@ -1168,10 +1391,22 @@ struct Guitar {
     /// In samples: nobody plays exactly together.
     delay: u32,
     detune: f32,
+    muted_keep: f32,
+    gate: f32,
+    /// How loud the strings have been just now.
+    follow: f32,
+    /// How far the gate is open, from 0 to 1.
+    open: f32,
     rng: Rng,
 }
 
 impl Guitar {
+    fn choke(&mut self) {
+        for string in &mut self.strings {
+            string.keep = string.keep.min(0.6);
+        }
+    }
+
     fn strum(&mut self, strum: Option<Strum>) {
         if let Some(strum) = strum {
             self.pending = Some((self.delay, strum));
@@ -1185,17 +1420,17 @@ impl Guitar {
             } else {
                 match *strum {
                     Strum::Chord(pitch, muted) => {
-                        let (brightness, keep) = if muted { (0.25, 0.86) } else { (0.6, 0.997) };
+                        let (brightness, keep) = if muted {
+                            (0.25, self.muted_keep)
+                        } else {
+                            (0.6, 0.997)
+                        };
                         for (string, interval) in self.strings.iter_mut().zip([0.0, 7.0, 12.0]) {
                             let pitch = pitch * self.detune * semitones(interval);
                             string.pluck(pitch, brightness, keep, &mut self.rng);
                         }
                     }
-                    Strum::Choke => {
-                        for string in &mut self.strings {
-                            string.keep = string.keep.min(0.6);
-                        }
-                    }
+                    Strum::Choke => self.choke(),
                 }
                 self.pending = None;
             }
@@ -1208,7 +1443,16 @@ impl Guitar {
         let cab = self.cab[0].low(driven, 2600.0, 0.9);
         let cab = self.cab[1].low(cab, 1800.0, 0.6);
         let body = self.body.low(driven, 300.0);
-        self.dc.high(cab + body * 1.5, 70.0)
+        let out = self.dc.high(cab + body * 1.5, 70.0);
+        if self.gate <= 0.0 {
+            return out;
+        }
+        // Longer than one time round the lowest string, so it doesn't flutter.
+        const LET_GO: f32 = 1.0 - 1.0 / (0.03 * SR);
+        self.follow = raw.abs().max(self.follow * LET_GO);
+        let wanted = (self.follow / self.gate).min(1.0);
+        self.open += (wanted - self.open) * 0.01;
+        out * self.open * self.open
     }
 }
 
@@ -1519,29 +1763,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_pattern_fits_the_bars() {
+    fn every_score_reads() {
         for style in Style::ALL {
             let score = style.score();
-            for beat in [score.kick, score.snare, score.hats] {
-                assert_eq!(beat.len(), 32, "{style:?}");
-            }
-            let bars = [
-                score.bass,
-                score.riffs[0],
-                score.riffs[1],
-                score.extra_kicks.1,
-            ];
-            for pattern in bars {
-                assert!(pattern.len() % 16 == 0, "{style:?}: {pattern}");
-            }
-            match score.lead {
-                Tune::Melody(tune) => {
-                    assert_eq!(tune.split_whitespace().count(), 8 * 16, "{style:?}");
-                    tune.split_whitespace()
-                        .for_each(|it| _ = Note::from_word(it));
+            let read = Read::new(score).unwrap_or_else(|it| panic!("{style:?}, {it}"));
+            // Pads play four notes at a time.
+            for (_, act) in &read.chords.events {
+                if let Act::Play { pitches, .. } = act {
+                    assert!(pitches.iter().all(|it| *it > 0.0), "{style:?}");
                 }
-                Tune::Arpeggio(pattern) => assert!(pattern.len() % 16 == 0),
             }
+            for (_, act) in &read.bass.events {
+                if let Act::Play { pitches, .. } = act {
+                    assert!(pitches[0] >= BASS_LOWEST, "{style:?}: {} Hz", pitches[0]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bars_start_where_the_meter_says_even_when_it_changes() {
+        let rests = "r1 | r8*7 |";
+        let score: &'static Score = Box::leak(Box::new(Score {
+            meter: "\\time 4/4 s1 \\time 7/8 s8*7",
+            chords: rests,
+            bass: rests,
+            riffs: [rests; 2],
+            lead: rests,
+            ..FORGE
+        }));
+        let mut band = Band::playing(score);
+        let seconds = 8;
+        for _ in 0..RATE * seconds {
+            band.next(0.0, 0.0);
+        }
+        // 4/4, 7/8, 4/4, 7/8...
+        let quarter = 60.0 / f64::from(score.tempo) * f64::from(RATE);
+        let mut expected = Vec::new();
+        let mut at = 0.0;
+        for bar in 0.. {
+            if at >= f64::from(RATE * seconds) {
+                break;
+            }
+            expected.push(at.ceil() as u64);
+            at += quarter * if bar % 2 == 0 { 4.0 } else { 3.5 };
+        }
+        assert_eq!(band.bars_started.len(), expected.len());
+        for (heard, wanted) in band.bars_started.iter().zip(&expected) {
+            assert!(heard.abs_diff(*wanted) <= 1, "{heard} {wanted}");
         }
     }
 
