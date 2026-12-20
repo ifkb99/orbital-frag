@@ -60,6 +60,7 @@ pub struct Tuning {
     pub health_pack: f32,
     pub health_pack_delay: f32,
     pub lives: f32,
+    pub bots: f32,
     pub match_minutes: f32,
     pub countdown: f32,
     pub results_delay: f32,
@@ -119,6 +120,7 @@ impl Default for Tuning {
             health_pack: 50.0,
             health_pack_delay: 30.0,
             lives: 20.0,
+            bots: 4.0,
             match_minutes: 10.0,
             countdown: 5.0,
             results_delay: 12.0,
@@ -278,6 +280,10 @@ impl Tuning {
             setting(MATCH, "lives", 0.0..=50.0, &mut self.lives,
                 "How often you can die before you're out, from the next match on. The last one\n\
                  standing wins. 0 means no matches, just fighting without an end."),
+            setting(MATCH, "bots", 0.0..=8.0, &mut self.bots,
+                "While anyone plays in a match others can join, bots fill it up to this many\n\
+                 players. One leaves when someone joins, and they all go when nobody is left.\n\
+                 0 means no bots, unless someone adds them."),
             setting(MATCH, "match_minutes", 0.0..=30.0, &mut self.match_minutes,
                 "How long a match lasts at most, from the next one on. Then whoever has the most\n\
                  lives wins, and after that the most kills. 0 means no limit."),

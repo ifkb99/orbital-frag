@@ -81,7 +81,14 @@ pub fn plugin(app: &mut App) {
     .add_plugins(bots::plugin)
     .add_systems(
         Update,
-        (share_tuning, share_map, share_news, notice_absence).run_if(resource_exists::<Referee>),
+        (
+            share_tuning,
+            share_map,
+            share_news,
+            notice_absence,
+            fill_with_bots,
+        )
+            .run_if(resource_exists::<Referee>),
     )
     .add_systems(
         FixedLast,
@@ -217,6 +224,41 @@ pub fn add_bot(mut newcomers: Newcomers) {
     let mut spawned = newcomers.spawn("Bot");
     let seed = spawned.id().index_u32();
     spawned.insert(bots::mind(seed.into()));
+}
+
+/// Keeps a match others can join at [`Tuning::bots`] players while anyone is there, by adding
+/// or removing one bot at a time. People count from the moment they join, and until they're
+/// gone, so that a bad connection doesn't swap bots in and out.
+fn fill_with_bots(
+    mut newcomers: Newcomers,
+    bots: Query<(Entity, &Score), With<Bot>>,
+    people: Query<(), (With<Player>, Without<Bot>)>,
+    practice: Query<(), With<Practice>>,
+    tuning: Res<Tuning>,
+) {
+    let wanted = tuning.bots.round().clamp(0.0, MOST_PLAYERS as f32) as usize;
+    if wanted == 0 || !practice.is_empty() {
+        return;
+    }
+    let people = people.iter().len();
+    let wanted = if people == 0 {
+        0
+    } else {
+        wanted.saturating_sub(people)
+    };
+    let present = bots.iter().len();
+    if present < wanted {
+        add_bot(newcomers);
+    } else if present > wanted {
+        // Whoever is furthest behind, so that the match changes as little as possible.
+        let leaving = (bots.iter())
+            .min_by_key(|(bot, score)| (score.lives, score.kills, std::cmp::Reverse(*bot)))
+            .map(|(bot, _)| bot);
+        if let Some(bot) = leaving {
+            info!("A bot leaves, to keep the match at {} players", tuning.bots);
+            newcomers.commands.entity(bot).despawn();
+        }
+    }
 }
 
 /// All of them.

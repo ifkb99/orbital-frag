@@ -187,6 +187,11 @@ health_pack_delay = 30.0
 # standing wins. 0 means no matches, just fighting without an end.
 lives = 20.0
 
+# While anyone plays in a match others can join, bots fill it up to this many
+# players. One leaves when someone joins, and they all go when nobody is left.
+# 0 means no bots, unless someone adds them.
+bots = 4.0
+
 # How long a match lasts at most, from the next one on. Then whoever has the most
 # lives wins, and after that the most kills. 0 means no limit.
 match_minutes = 10.0

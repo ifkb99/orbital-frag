@@ -170,6 +170,8 @@ fn test_map() -> Map {
 fn endless() -> Tuning {
     Tuning {
         lives: 0.0,
+        // Tests add their own.
+        bots: 0.0,
         ..default()
     }
 }
@@ -620,6 +622,45 @@ fn one_person_and_a_bot_are_enough_for_a_match() {
     game.run_until("the end", |game| {
         !matches!(phase(game), Phase::Playing { .. })
     });
+}
+
+/// As on the real server: one person and three bots, until a friend takes the place of one.
+#[test]
+fn bots_keep_a_server_full_while_anyone_is_there() {
+    let port = free_port();
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    let mut game = Match {
+        machines: vec![server(port, None, default())],
+    };
+    let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
+    (tuning.bots, tuning.lives, tuning.countdown) = (4.0, 5.0, 0.5);
+    game.run(1.0);
+    assert_eq!(
+        game.count::<With<Player>>(0),
+        0,
+        "bots without anyone to play with"
+    );
+    let counts = |game: &mut Match| {
+        let bots = game.count::<With<Bot>>(0);
+        (game.count::<With<Player>>(0) - bots, bots)
+    };
+    game.machines.push(player(join(address), default()));
+    game.run_until("bots for the first one", |game| counts(game) == (1, 3));
+    let phase = |game: &mut Match| {
+        let world = game.machines[0].world_mut();
+        *world.query::<&Phase>().single(world).unwrap()
+    };
+    game.run_until("the match", |game| {
+        matches!(phase(game), Phase::Playing { .. })
+    });
+    game.machines.push(player(join(address), default()));
+    game.run_until("a bot to make room", |game| counts(game) == (2, 2));
+    // And they stay that way.
+    game.run(1.0);
+    assert_eq!(counts(&mut game), (2, 2));
+    assert!(matches!(phase(&mut game), Phase::Playing { .. }));
+    game.machines.truncate(1);
+    game.run_until("everyone to go", |game| counts(game) == (0, 0));
 }
 
 /// As when you host, add a bot, and then a friend comes along.
@@ -1939,7 +1980,7 @@ fn a_whole_match_goes_the_same_for_everyone() {
         countdown: 1.0,
         results_delay: 1.5,
         respawn_delay: 0.2,
-        ..default()
+        ..endless()
     });
     for machine in 0..3 {
         game.control(machine, |controls| controls.movement = Vec2::Y);
