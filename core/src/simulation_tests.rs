@@ -9,6 +9,7 @@ use crate::{
     arena::{ASTEROIDS, Attraction},
     combat::{Dead, FULL_HEALTH, Health, Referee},
     controls::PlayerInput,
+    grapple::Grapple,
     movement,
     pak::Pak,
     player::{self, Grounded, LocalPlayer, RADIUS},
@@ -532,6 +533,191 @@ fn rocket_jumps_go_higher_than_the_jump_pak() {
          rocket {rocket:.1} m"
     );
     assert!(pak > jump * 2.0 && rocket > both * 1.3);
+}
+
+/// Below the big asteroid with the boots off. It's straight up from there.
+fn below(distance: f32, velocity: Vec3) -> Game {
+    let mut game = Game::new(Vec3::NEG_Y * (30.0 + distance), velocity);
+    game.input(|input| input.boots = false);
+    game.aim(Vec3::Y);
+    game
+}
+
+fn hook(game: &mut Game) -> bool {
+    game.input(|input| input.grapple = true);
+    game.run(0.05);
+    game.get::<Grapple>().hook.is_some()
+}
+
+#[test]
+fn swinging_around_turns_you_without_costing_speed() {
+    for speed in [5.0, 25.0, 50.0] {
+        let mut game = below(20.0, Vec3::X * speed);
+        assert!(hook(&mut game));
+        while game.velocity().x > 0.0 {
+            game.run(1.0 / TICK_RATE);
+            let hook = game.get::<Grapple>().hook.expect("let go too early");
+            let away = game.position().distance(hook.at);
+            // Around 19 m, as the rope starts at the middle of the body.
+            assert!((away - hook.length.unwrap()).abs() < 0.1, "{away} m");
+        }
+        let now = game.velocity().length();
+        println!("{now:.2} of {speed} m/s left after a quarter turn");
+        assert!((now - speed).abs() < 0.01 * speed);
+        // Letting go changes nothing.
+        let before = game.velocity();
+        game.input(|input| input.grapple = false);
+        game.run(0.1);
+        assert!(game.velocity().distance(before) < 0.01);
+    }
+}
+
+/// Flying towards something and past it.
+#[test]
+fn the_rope_gets_its_length_at_the_closest_point() {
+    let mut game = Game::new(Vec3::new(-18.0, -42.0, 0.0), Vec3::X * 25.0);
+    game.input(|input| input.boots = false);
+    game.aim(Vec3::NEG_Y * 30.0 - game.position());
+    assert!(hook(&mut game));
+    game.run(0.3);
+    assert_eq!(game.get::<Grapple>().hook.unwrap().length, None);
+    assert!(game.velocity().distance(Vec3::X * 25.0) < 0.01);
+    game.run(0.6);
+    let length = |game: &Game| game.get::<Grapple>().hook.unwrap().length.unwrap();
+    let first = length(&game);
+    assert!((11.0..13.0).contains(&first), "{first} m");
+    assert!((game.velocity().length() - 25.0).abs() < 0.2);
+
+    // Getting closer makes it loose, but not shorter.
+    let towards = (game.get::<Grapple>().hook.unwrap().at - game.position()).normalize();
+    game.set(LinearVelocity(towards * 10.0));
+    game.run(0.3);
+    game.set(LinearVelocity(-towards * 10.0));
+    game.run(0.1);
+    assert!(game.velocity().distance(-towards * 10.0) < 0.01);
+    assert_eq!(length(&game), first);
+}
+
+/// Passing below the big asteroid, 8 m from it.
+#[test]
+fn hooking_on_to_the_far_edge_takes_you_further_around() {
+    let turned = |speed: f32, edge: f32| {
+        let mut game = below(8.0, Vec3::X * speed);
+        // From straight up to the edge, as seen from there.
+        let widest = (30.0_f32 / 38.0).asin();
+        let angle = edge * widest;
+        game.aim(Vec3::new(angle.sin(), angle.cos(), 0.0));
+        let mut before = game.velocity();
+        assert!(hook(&mut game));
+        let mut angle = 0.0;
+        while game.get::<Grapple>().hook.is_some() && game.height(0) > 0.1 {
+            game.run(1.0 / TICK_RATE);
+            angle += before.angle_between(game.velocity()).to_degrees();
+            before = game.velocity();
+        }
+        let height = game.height(0);
+        println!(
+            "{speed} m/s, {edge} of the way to the edge: {angle:.0} degrees, {height:.1} m up"
+        );
+        angle
+    };
+    for speed in [25.0, 50.0] {
+        let (middle, edge) = (turned(speed, 0.0), turned(speed, 0.95));
+        assert!(middle > 85.0 && edge > middle + 20.0);
+    }
+}
+
+#[test]
+fn hooking_on_to_something_behind_you_stops_you() {
+    let mut game = below(15.0, Vec3::NEG_Y * 30.0);
+    assert!(hook(&mut game));
+    game.run(3.0);
+    assert!(game.velocity().length() < 0.5, "{}", game.velocity());
+    assert!(game.height(0) < 20.0);
+}
+
+#[test]
+fn the_grapple_has_its_limits() {
+    let range = Tuning::default().grapple_range;
+    // Too far, until you get close enough. The key can stay down for that.
+    let mut game = below(range + 5.0, Vec3::Y * 10.0);
+    assert!(!hook(&mut game));
+    game.run(1.0);
+    assert!(game.get::<Grapple>().hook.is_some());
+
+    // After letting go, it takes a while.
+    game.input(|input| input.grapple = false);
+    game.run(0.1);
+    assert!(!hook(&mut game));
+    game.run(f64::from(Tuning::default().grapple_delay));
+    assert!(game.get::<Grapple>().hook.is_some());
+
+    // Nothing to hold on to.
+    let mut game = below(15.0, Vec3::ZERO);
+    game.aim(Vec3::X);
+    assert!(!hook(&mut game));
+
+    let mut game = below(15.0, Vec3::ZERO);
+    game.tune(|tuning| tuning.grapple_range = 0.0);
+    assert!(!hook(&mut game));
+}
+
+#[test]
+fn the_rope_goes_through_players_but_not_through_asteroids() {
+    let mut game = below(15.0, Vec3::ZERO);
+    game.add_dummy(Vec3::NEG_Y * 38.0);
+    assert!(hook(&mut game));
+    let hooked = game.get::<Grapple>().hook.unwrap().at;
+    assert!(hooked.distance(Vec3::NEG_Y * 30.0) < 0.5, "{hooked}");
+
+    // Behind the next one.
+    let next = &ASTEROIDS[1];
+    let behind = next.position + (next.position - hooked).normalize() * (next.radius + 5.0);
+    game.set(Position(behind));
+    game.run(0.1);
+    assert_eq!(game.get::<Grapple>().hook, None);
+}
+
+#[test]
+fn hooking_on_while_standing_does_not_make_the_ground_slippery() {
+    let mut game = standing();
+    let up = game.position().normalize();
+    game.aim(Vec3::X - up * 0.37);
+    assert!(hook(&mut game));
+    game.input(|input| input.movement = Vec2::NEG_Y);
+    game.run(0.3);
+    assert!(game.get::<Grounded>().0);
+    game.input(|input| input.movement = Vec2::ZERO);
+    game.run(1.0);
+    assert!(game.velocity().length() < 0.1);
+}
+
+/// The grapple costs nothing, so it must not be a way to get fast.
+#[test]
+fn the_grapple_never_makes_you_faster() {
+    for speed in [10.0, 40.0] {
+        let mut game = below(12.0, Vec3::X * speed);
+        let mut hooks = 0;
+        let mut before = game.velocity().length();
+        for tick in 0..(20.0 * TICK_RATE) as u32 {
+            // A hook every 1.5 seconds, always at the closest asteroid.
+            let towards = (ASTEROIDS.iter())
+                .map(|it| (it.position - game.position(), it.radius))
+                .min_by(|(a, r), (b, s)| (a.length() - r).total_cmp(&(b.length() - s)))
+                .unwrap()
+                .0;
+            game.aim(towards + towards.any_orthogonal_vector().normalize() * 5.0);
+            let was_free = game.get::<Grapple>().hook.is_none();
+            game.input(|input| input.grapple = tick % 96 < 25);
+            game.run(1.0 / TICK_RATE);
+            hooks += u32::from(was_free && game.get::<Grapple>().hook.is_some());
+            let now = game.velocity().length();
+            assert!(now < before + 0.01, "from {before} to {now} m/s");
+            before = now;
+        }
+        println!("{hooks} hooks, from {speed} to {before:.1} m/s");
+        assert!(hooks > 0);
+    }
 }
 
 #[test]

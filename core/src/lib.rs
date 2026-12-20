@@ -10,6 +10,7 @@ pub mod command_line;
 #[cfg(not(target_family = "wasm"))]
 pub mod config;
 pub mod controls;
+pub mod grapple;
 pub mod host;
 pub mod logging;
 pub mod movement;

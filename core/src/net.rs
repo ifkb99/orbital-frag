@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     combat::{Dead, Health, Hurt},
     controls::PlayerInput,
+    grapple::{Grapple, grapples_differ},
     pak::Pak,
     player::{Player, SpawnPoint},
     rules::{Phase, Score},
@@ -36,7 +37,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0005;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0006;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -140,6 +141,10 @@ fn protocol(app: &mut App) {
     // What has to be rewound. LightyearAvianPlugin adds position, rotation and velocity.
     app.component::<Gun>().replicate().predict();
     app.component::<Pak>().replicate().predict();
+    app.component::<Grapple>()
+        .replicate()
+        .predict()
+        .with_rollback_condition(grapples_differ);
     app.component::<Dead>().replicate().predict();
     app.component::<Rockets>()
         .replicate()

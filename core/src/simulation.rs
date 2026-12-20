@@ -3,7 +3,7 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::{arena, combat, movement, pak, rules, tally, tuning, weapons};
+use crate::{arena, combat, grapple, movement, pak, rules, tally, tuning, weapons};
 
 /// Simulation ticks per second. The frame rate is independent of this.
 pub const TICK_RATE: f64 = 64.0;
@@ -36,6 +36,7 @@ pub fn plugin(app: &mut App) {
                 rules::start_afresh,
                 combat::disable_dead_bodies,
                 pak::push_players,
+                grapple::hold_players,
                 movement::move_players,
                 weapons::fire,
                 weapons::fly_rockets,

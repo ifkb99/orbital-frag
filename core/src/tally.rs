@@ -7,6 +7,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use crate::{
     combat::{Dead, Hurt},
     controls::PlayerInput,
+    grapple::Grapple,
     pak::Pak,
     player::Player,
     rules::{self, Phase},
@@ -34,6 +35,10 @@ pub struct Tally {
     pub top_speed: f32,
     /// Of the jump pak.
     pub bursts: u32,
+    /// Of the grapple.
+    pub hooks: u32,
+    /// Seconds.
+    pub on_the_rope: f32,
     pub rockets: Used,
     pub shotgun: Used,
     /// Hit by their own rocket, and lived.
@@ -66,13 +71,15 @@ impl std::fmt::Display for Tally {
         write!(
             f,
             "{}: alive for {:.0} s, boots off {:.0}% of it. Speed: average {:.0} m/s, top {:.0}. \
-             Jump pak: {} bursts",
+             Jump pak: {} bursts. Grapple: {} hooks, on the rope {:.0}% of the time",
             self.name,
             self.alive,
             self.boots_off / alive * 100.0,
             self.travelled / alive,
             self.top_speed,
             self.bursts,
+            self.hooks,
+            self.on_the_rope / alive * 100.0,
         )?;
         for (name, used) in [("Rockets", self.rockets), ("Shotgun", self.shotgun)] {
             let Used {
@@ -102,6 +109,7 @@ fn count(
             &PlayerInput,
             &LinearVelocity,
             &Pak,
+            &Grapple,
             Has<Dead>,
         ),
         With<Player>,
@@ -127,7 +135,7 @@ fn count(
     *was_playing = playing;
 
     let dt = time.delta_secs();
-    for (player, name, input, velocity, pak, dead) in &players {
+    for (player, name, input, velocity, pak, grapple, dead) in &players {
         let tally = tallies.0.entry(player).or_default();
         if tally.name.is_empty() {
             tally.name = name.to_string();
@@ -138,6 +146,10 @@ fn count(
             tally.travelled += speed * dt;
             tally.top_speed = tally.top_speed.max(speed);
             tally.bursts += u32::from(pak.burst.is_some_and(|burst| burst.began_at == tick.0));
+            if let Some(hook) = grapple.hook {
+                tally.on_the_rope += dt;
+                tally.hooks += u32::from(hook.since == tick.0);
+            }
             if !input.boots {
                 tally.boots_off += dt;
             }

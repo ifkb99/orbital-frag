@@ -24,6 +24,9 @@ pub enum Sound {
     BootsOff,
     /// The jump pak.
     Burst,
+    /// The grapple catches something.
+    Hook,
+    Unhook,
     Land,
     /// Going fast. Repeats.
     Rush,
@@ -33,7 +36,7 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Rocket,
         Self::Shotgun,
         Self::Explosion,
@@ -45,6 +48,8 @@ impl Sound {
         Self::BootsOn,
         Self::BootsOff,
         Self::Burst,
+        Self::Hook,
+        Self::Unhook,
         Self::Land,
         Self::Rush,
         Self::CountdownBeep,
@@ -144,6 +149,23 @@ impl Sound {
                     (jet * 1.6 + body) * swell * fade((t - 0.14).max(0.0), 16.0),
                     32.0,
                 )
+            }),
+            // A line shooting out, and metal biting into rock.
+            Self::Hook => render(0.32, |t| {
+                const BITE: f32 = 0.07;
+                let since = t - BITE;
+                if since < 0.0 {
+                    let line = dull.pass(noise.next(), 2500.0 + 50_000.0 * t);
+                    return line * 0.8 + second.saw(300.0 + 9000.0 * t) * 0.15;
+                }
+                let ring = tone.sine(940.0) * 0.5 + third.sine(1510.0) * 0.35;
+                let crack = dull.pass(noise.next(), 3500.0) * fade(since, 70.0) * 2.0;
+                ring * fade(since, 16.0) + crack
+            }),
+            // Only a snap.
+            Self::Unhook => render(0.12, |t| {
+                let snap = dull.pass(noise.next(), 3000.0) * fade(t, 80.0) * 1.5;
+                snap + tone.sine(380.0 + 500.0 * fade(t, 40.0)) * 0.6 * fade(t, 35.0)
             }),
             Self::Land => render(0.16, |t| {
                 let thud = tone.sine(48.0 + 70.0 * fade(t, 35.0)) * fade(t, 22.0);

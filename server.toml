@@ -55,6 +55,15 @@ pak_push = 10.0
 # Seconds that a burst takes. 0 is a single kick.
 pak_length = 0.2
 
+# ---- Grapple ----
+
+# How far the grapple reaches, in m. Most gaps between the asteroids are about
+# 50 m. 0 turns the grapple off.
+grapple_range = 25.0
+
+# Seconds between letting go and the next hook.
+grapple_delay = 1.0
+
 # ---- Rocket launcher ----
 
 # How fast rockets fly, in m/s.

@@ -35,7 +35,7 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | 13 | Player models with a clear silhouette | 3 | Low | |
 | 14 | Teams, with colors | 3 | Low | 13 helps |
 | 15 | More match types | 3 | Medium | 14 for team ones |
-| 16 | Grapple to asteroids | 3 | High | |
+| 16 | Grapple to asteroids (built) | 3 | High | |
 | 17 | Instakill melee at high speed | 3 | High | |
 | 18 | Heat-up laser | 3 | High | |
 | 19 | Music | 3 | High | |

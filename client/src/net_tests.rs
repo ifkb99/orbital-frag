@@ -16,6 +16,7 @@ use orbifrag_core::{
     browsers::Browsers,
     combat::{Dead, FULL_HEALTH, Health, Hurt},
     controls::{Controls, PlayerInput},
+    grapple::Grapple,
     host::{DedicatedServer, MOST_PLAYERS, own_address},
     net::{ConnectionStatus, Trouble, rockets_differ},
     player::{self, LocalPlayer, Player, SpawnPoint},
@@ -332,6 +333,7 @@ fn move_about(dedicated: bool, trouble: Trouble) {
                 controls.jump = n.is_multiple_of(3);
                 controls.boots = !n.is_multiple_of(5);
                 controls.pak = n % 4 == 1;
+                controls.grapple = n % 4 == 2;
                 controls.look *= Quat::from_rotation_y(0.4);
             });
         }
@@ -342,6 +344,7 @@ fn move_about(dedicated: bool, trouble: Trouble) {
             controls.movement = Vec2::ZERO;
             controls.jump = false;
             controls.pak = false;
+            controls.grapple = false;
             controls.boots = true;
         });
     }
@@ -550,6 +553,42 @@ fn the_host_hits_what_it_sees() {
     shoot_someone_flying_past(0);
 }
 
+/// Once as the host, and once as someone who joined.
+#[test]
+fn everyone_sees_the_same_swing_on_a_bad_connection() {
+    for swinger in 0..2 {
+        let mut game = Match::new(false, 1, BAD_WIFI);
+        let names = ["Player 1", "Player 2"];
+        let me = names[swinger];
+        game.control(swinger, |controls| controls.boots = false);
+        game.run(0.3);
+        let since = game.tick(0);
+        game.place(me, Vec3::new(-14.0, -50.0, 0.0), Vec3::X * 35.0);
+        game.run(0.3);
+        let from = game.whereabouts(swinger, me);
+        game.aim(swinger, from, Vec3::new(0.0, -29.0, 0.0));
+        game.control(swinger, |controls| controls.grapple = true);
+        game.run(0.5);
+        let hooks = [0, 1].map(|i| game.get::<Grapple>(i, me).unwrap().hook.expect("no rope"));
+        assert_eq!(hooks[0].since, hooks[1].since);
+        assert!(hooks[0].at.distance(hooks[1].at) < 0.1, "{hooks:?}");
+        game.run(0.2);
+        game.control(swinger, |controls| controls.grapple = false);
+        game.run(0.2);
+        let velocity = game.get::<LinearVelocity>(0, me).unwrap().0;
+        // Long enough for every correction to arrive.
+        game.run(0.6);
+
+        let (own, others) = game.mistakes(since);
+        let all = if swinger == 0 { &others } else { &own };
+        // Nobody but the host knows about being put somewhere else.
+        let off = all[all.len() * 9 / 10];
+        println!("{me}: {velocity:.1} after it, {off:.3} m off in the worst tenth");
+        assert!(velocity.y > 20.0 && (velocity.length() - 35.0).abs() < 0.5);
+        assert!(off < 0.05);
+    }
+}
+
 #[test]
 fn identical_rockets_never_cause_a_replay() {
     for step in 0..1000 {
@@ -733,6 +772,7 @@ fn a_long_fight_stays_fair_and_fast() {
                 controls.jump = n.is_multiple_of(3);
                 controls.boots = !n.is_multiple_of(11);
                 controls.pak = n % 6 == 1;
+                controls.grapple = n % 7 > 3;
                 controls.weapon = [Weapon::RocketLauncher, Weapon::Shotgun][n / 5 % 2];
                 controls.fire = true;
             });
