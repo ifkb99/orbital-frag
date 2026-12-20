@@ -6254,6 +6254,8 @@ dependencies = [
  "orbifrag-core",
  "serde",
  "toml",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

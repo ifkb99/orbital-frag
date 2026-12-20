@@ -55,11 +55,13 @@ RUN rustup target add wasm32-unknown-unknown
 # Has to match Cargo.lock. client/web/build.sh checks that.
 RUN cargo install wasm-bindgen-cli --version 0.2.129 --locked
 RUN cargo build --profile web --target wasm32-unknown-unknown --locked -p orbifrag
+RUN apt-get update && apt-get install -y --no-install-recommends brotli && rm -rf /var/lib/apt/lists/*
 COPY core core
 COPY client client
-# nginx sends the .gz files as they are, so they can be compressed as far as possible.
+# nginx sends the .gz and .br files as they are, so they can be compressed as far as possible.
+# Brotli makes the game a third smaller than gzip does, and takes a minute.
 RUN touch core/src/lib.rs client/src/main.rs && client/web/build.sh && rm client/web/build.sh \
-  && find client/web -type f -exec gzip -9 -k {} +
+  && find client/web -type f -exec gzip -9 -k {} + && brotli -q 11 --lgwin=24 client/web/pkg/*.wasm
 
 FROM nginx:alpine AS web
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf

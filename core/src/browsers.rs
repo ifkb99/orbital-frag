@@ -20,6 +20,8 @@ use lightyear::prelude::{
 };
 use time::{Duration as Span, OffsetDateTime};
 
+use crate::net::PROTOCOL;
+
 const FILE: &str = "browsers/server.json";
 
 /// A day of leeway for players whose clock is wrong, and the longest that browsers allow.
@@ -127,7 +129,10 @@ fn publish(file: &Path, address: &str, fingerprint: &str) -> io::Result<()> {
         fs::create_dir_all(folder)?;
     }
     let new = file.with_extension("new");
-    let text = format!("{{\"address\": \"{address}\", \"fingerprint\": \"{fingerprint}\"}}\n");
+    // With the protocol, a page that was opened before an update can tell that it's outdated.
+    let text = format!(
+        "{{\"address\": \"{address}\", \"fingerprint\": \"{fingerprint}\", \"protocol\": \"{PROTOCOL:x}\"}}\n"
+    );
     fs::write(&new, text)?;
     fs::rename(new, file)
 }
