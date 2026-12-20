@@ -137,13 +137,14 @@ Starting numbers, measured by the automated tests' simulation at the default set
 
 | | While developing | With the standalone build |
 |---|---|---|
+| Choose in the menu | `cargo run --features dev` | `orbifrag` |
 | Play, and let others join | `cargo run --features dev -- host` | `orbifrag host` |
 | Join | `cargo run --features dev -- join 192.168.1.20` | `orbifrag join 192.168.1.20` |
 | Host without a window | `cargo run -p orbifrag-server` | `orbifrag-server` |
 
 The standalone build is the one to copy to another machine: `cargo build --release`, then take `target/release/orbifrag` (and `server.toml` for whoever hosts). For hosting without a window, `cargo build --release -p orbifrag-server` makes `target/release/orbifrag-server`. The development build only runs where it was built.
 
-`--port` picks another port (UDP 5888 unless you say otherwise; a firewall on the host has to let it in). `--ping 60 --loss 3` pretends that the connection is bad. Without anything, you play alone with the dummies, which aren't in multiplayer.
+`--port` picks another port (UDP 5888 unless you say otherwise; a firewall on the host has to let it in). `--ping 60 --loss 3` pretends that the connection is bad. Practising alone, there are dummies to shoot at, which aren't in multiplayer.
 
 How it works:
 
@@ -165,9 +166,8 @@ Also tried: two copies of the standalone build on one machine, 10 minutes of mov
 
 Known and left for later:
 
-- When someone quits or crashes, the others see them stand still for a few seconds before they disappear.
+- When someone crashes or loses their connection, the others see them stand still for a few seconds before they disappear.
 - On a bad connection, about 1 in 25 explosions is shown on your screen without having happened: a rocket that seemed to hit someone who just dodged it. It does no damage, and the rocket's real explosion is still shown.
-- After losing the connection, you have to start the game again to rejoin. The menu in Phase 4 is the place for that.
 
 **Done when:** two machines on your LAN can fight for 10 minutes with no visible rubber-banding, wrong hits or disconnects.
 
@@ -222,21 +222,47 @@ So that friends can playtest by opening a link: https://orbifrag.nyaaa.fun, then
 
 **Done when:** a friend opens the link and plays against someone on the desktop version.
 
-## Phase 4: Match rules
+## Phase 4: Match rules (built)
 
-- Match flow: waiting, countdown, playing, results, restart
-- 10-minute timer and X lives each
-- Kill credit, including for knocking someone out of bounds
-- Spawn points away from enemies
-- HUD: health, lives, timer, scoreboard
-- Simple menu: host, join, quit
+The question it answers: do lives and a clock make each fight matter? Not in it: teams, names, lobbies and voting.
 
-**Done when:** a full match runs from menu to results to rematch without restarting the game.
+**How a match goes**
+
+1. Waiting: with fewer than two players, you can move, shoot and respawn freely. Nothing counts.
+2. Countdown: 5 seconds, still warming up.
+3. Playing: everyone starts in a place of their own, with 20 lives, for at most 10 minutes. At 0 lives you're out, and you watch the others.
+4. Results: 12 seconds in which nobody can hurt each other. Then the next match begins by itself.
+
+**Rules**
+
+- The last one standing wins. When time is up, it's whoever has the most lives, then the most kills. If those are equal too, it's a draw.
+- Getting lost in space counts as a kill for the last player who hit you, unless you landed in between. It costs a life either way, and so does blowing yourself up.
+- You come back at the starting place furthest from everyone else.
+- Whoever joins during a match gets as many lives as the player with the fewest, so they can play right away without an advantage. Someone who is out could leave and join again to get back in; among friends that's fine.
+- `lives`, `match_minutes`, `countdown` and `results_delay` are settings of the server, like the rest. 0 lives means fighting without an end, and 0 minutes means no time limit. Practising alone never ends.
+
+**How it works**
+
+- The host announces when the countdown ends as a tick, ahead of time. So everyone starts on the same tick, without waiting for a message (`rules.rs`).
+- Starting, leaving and joining matches all happen in one running game (`play.rs`). Leaving tells the others at once, so your place is free right away.
+
+**Menu**
+
+- Starting the game without anything after its name opens the menu: join, host, practise, settings, quit. `orbifrag host` and `orbifrag join` still go straight into a match, and `orbifrag practice` is what starting without anything used to do.
+- Esc shows the menu during a match, next to the debug menu. Everyone sees the server's settings there, but only the host can change them.
+- In a browser, the page is the main menu, and leaving a match goes back to it.
+- Settings are each player's own, and are remembered: on Linux in `~/.config/orbifrag/settings.toml`, in a browser in its storage. Mouse sensitivity, roll speed, field of view, fullscreen, resolution, frame rate cap. Browsers have sharpness instead of the last three, which helps slow computers.
+- Window managers that tile, such as i3, decide the size of windows themselves. There the resolution only matters in fullscreen.
+- Volume comes with sound, in Phase 5.
+
+**Tests:** pull requests to `main` now run the tests before merging, except the ones that play over a network. Those need a machine to themselves, so they only run while developing.
+
+**Done when:** a full match runs from menu to results to rematch without restarting the game, and your settings are still there the next time you start it.
 
 ## Phase 5: Playtest and finish the MVP
 
 - Play with real people, watch what they never use, and fix causes before tuning numbers
-- Basic sound: weapons, boots on/off, hits, speed
+- Basic sound: weapons, boots on/off, hits, speed. With a volume slider in the settings menu.
 - Release build that others on the LAN can run
 
 **Done when:** a group finishes a match and wants another.
@@ -280,6 +306,6 @@ Each has a default, so none of them blocks Phase 0.
 | 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | Tabled |
 | 2 | Is ammo limited? | Unlimited, limited by fire rate, so recoil is always available as a way to move | Phase 2 |
 | 3 | Does your own rocket hurt you? | Yes, at reduced damage, like Quake | Phase 2 |
-| 4 | How many lives, and who wins at 10 minutes? | 5 lives. Last one standing wins; on time, most lives left, then most kills. | Phase 4 |
+| 4 | How many lives, and who wins at 10 minutes? | Decided: 20 lives. Last one standing wins; on time, most lives left, then most kills. Both are settings. | Phase 4 |
 | 5 | How many players? | Design for 2 to 8 | Phase 3 |
-| 6 | Does health come back during a life? | No, for now. There are no pickups in the MVP, so every rocket jump costs you for good. Options: slow recovery, health for kills, or cheaper rocket jumps. | Phase 4 |
+| 6 | Does health come back during a life? | No, for now. There are no pickups in the MVP, so every rocket jump costs you for good. Options: slow recovery, health for kills, or cheaper rocket jumps. Decide after playing matches. | Phase 5 |

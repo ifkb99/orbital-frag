@@ -1,0 +1,305 @@
+//! Plays matches without a window, with made-up hits instead of weapons.
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+use crate::{
+    combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
+    player::{self, Number},
+    rules::{NO_END, Phase, Practice, Score, ticks},
+    simulation_tests::windowless,
+    tuning::Tuning,
+};
+
+struct Match {
+    app: App,
+    players: Vec<Entity>,
+}
+
+impl Match {
+    fn new(players: usize, tune: impl FnOnce(&mut Tuning)) -> Self {
+        let mut app = windowless();
+        let mut tuning = Tuning {
+            lives: 2.0,
+            match_minutes: 0.1,
+            countdown: 1.0,
+            results_delay: 2.0,
+            respawn_delay: 0.2,
+            ..default()
+        };
+        tune(&mut tuning);
+        app.insert_resource(tuning);
+        app.world_mut().spawn(Phase::Waiting);
+        let mut game = Self {
+            app,
+            players: vec![],
+        };
+        for number in 0..players {
+            game.add_player(number);
+        }
+        game
+    }
+
+    fn add_player(&mut self, number: usize) {
+        let player = self.app.world_mut().spawn((
+            Name::new(format!("Player {}", number + 1)),
+            Number(number),
+            player::body(player::spawn_point(number)),
+        ));
+        self.players.push(player.id());
+    }
+
+    /// One whose match has just begun.
+    fn begun(players: usize, tune: impl FnOnce(&mut Tuning)) -> Self {
+        let mut game = Self::new(players, tune);
+        game.run(1.1);
+        assert!(matches!(game.phase(), Phase::Playing { .. }));
+        game
+    }
+
+    fn run(&mut self, seconds: f32) {
+        for _ in 0..ticks(seconds) {
+            self.app.update();
+        }
+    }
+
+    fn phase(&mut self) -> Phase {
+        let world = self.app.world_mut();
+        *world.query::<&Phase>().single(world).unwrap()
+    }
+
+    fn get<C: Component + Clone>(&self, player: usize) -> Option<C> {
+        self.app.world().get(self.players[player]).cloned()
+    }
+
+    fn score(&self, player: usize) -> (u32, u32) {
+        let score: Score = self.get(player).unwrap();
+        (score.lives, score.kills)
+    }
+
+    fn hit(&mut self, attacker: usize, victim: usize, damage: f32, push: Vec3) {
+        let (attacker, victim) = (Some(self.players[attacker]), self.players[victim]);
+        self.app.world_mut().resource_mut::<Hits>().0.push(Hit {
+            victim,
+            attacker,
+            damage,
+            push,
+        });
+        self.app.update();
+    }
+
+    fn kill(&mut self, attacker: usize, victim: usize) {
+        self.hit(attacker, victim, 1000.0, Vec3::ZERO);
+    }
+
+    fn lose_in_space(&mut self, player: usize) {
+        let far = Position(Vec3::Y * 5000.0);
+        self.app
+            .world_mut()
+            .entity_mut(self.players[player])
+            .insert(far);
+        self.app.update();
+    }
+
+    fn place(&self, player: usize) -> Vec3 {
+        self.get::<Position>(player).unwrap().0
+    }
+}
+
+#[test]
+fn a_match_waits_counts_down_plays_and_starts_again() {
+    let mut game = Match::new(1, |_| {});
+    game.run(3.0);
+    assert_eq!(game.phase(), Phase::Waiting);
+
+    game.add_player(1);
+    game.run(0.5);
+    assert!(matches!(game.phase(), Phase::Countdown { .. }));
+    // Warming up costs nothing.
+    game.kill(0, 1);
+    assert_eq!((game.score(0), game.score(1)), ((0, 0), (0, 0)));
+    game.run(0.6);
+    assert!(matches!(game.phase(), Phase::Playing { .. }));
+    assert_eq!((game.score(0), game.score(1)), ((2, 0), (2, 0)));
+    assert_eq!(game.get(1), Some(Health(FULL_HEALTH)));
+
+    game.kill(0, 1);
+    assert_eq!((game.score(0), game.score(1)), ((2, 1), (1, 0)));
+    game.run(0.3);
+    assert!(game.get::<Dead>(1).is_none(), "should be back");
+    game.kill(0, 1);
+    game.run(0.3);
+    assert!(matches!(game.phase(), Phase::Results { .. }));
+    // Out, and nobody can hurt the winner any more.
+    assert_eq!(game.get(1), Some(Dead { until_tick: None }));
+    game.kill(0, 0);
+    assert_eq!((game.score(0), game.score(1)), ((2, 2), (0, 0)));
+    assert!(game.get::<Dead>(0).is_none());
+
+    game.run(2.0);
+    assert!(matches!(game.phase(), Phase::Countdown { .. }));
+    assert!(game.get::<Dead>(1).is_none(), "should be warming up");
+    game.run(1.0);
+    assert!(matches!(game.phase(), Phase::Playing { .. }));
+    assert_eq!((game.score(0), game.score(1)), ((2, 0), (2, 0)));
+}
+
+#[test]
+fn a_match_ends_when_time_is_up() {
+    let mut game = Match::begun(2, |_| {});
+    game.run(5.7);
+    assert!(matches!(game.phase(), Phase::Playing { .. }));
+    game.run(0.4);
+    assert!(matches!(game.phase(), Phase::Results { .. }));
+
+    let mut game = Match::begun(2, |tuning| tuning.match_minutes = 0.0);
+    game.run(20.0);
+    assert!(matches!(
+        game.phase(),
+        Phase::Playing {
+            ends_at: NO_END,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn everyone_starts_in_a_place_of_their_own_and_another_one_next_time() {
+    let mut game = Match::begun(8, |tuning| {
+        (tuning.match_minutes, tuning.results_delay) = (0.02, 0.5)
+    });
+    let mut before = vec![];
+    for _ in 0..2 {
+        let places: Vec<_> = (0..8).map(|player| game.place(player)).collect();
+        for (i, a) in places.iter().enumerate() {
+            for b in &places[..i] {
+                assert!(a.distance(*b) > 10.0, "{a} and {b}");
+            }
+        }
+        assert_ne!(places, before);
+        before = places;
+        game.run(0.5);
+        while !matches!(game.phase(), Phase::Playing { .. }) {
+            game.app.update();
+        }
+        game.run(0.1);
+    }
+}
+
+#[test]
+fn you_come_back_far_from_everyone_else() {
+    let mut game = Match::begun(3, |tuning| {
+        (tuning.lives, tuning.respawn_delay) = (9.0, 1.0)
+    });
+    for _ in 0..4 {
+        let (a, b) = (game.place(0), game.place(1));
+        game.kill(0, 2);
+        game.run(1.1);
+        let here = game.place(2);
+        assert!(game.get::<Dead>(2).is_none());
+        let room = |place: Vec3| place.distance(a).min(place.distance(b));
+        let best = (0..8).map(|n| room(player::spawn_point(n)));
+        let best = best.max_by(f32::total_cmp).unwrap();
+        assert!(room(here) > best - 1.0, "{} of {best} m", room(here));
+        // Follow them.
+        let close = Position(here + (here - player::spawn_point(0)).normalize() * 8.0);
+        let player = game.players[0];
+        game.app.world_mut().entity_mut(player).insert(close);
+    }
+}
+
+#[test]
+fn knocking_someone_into_space_is_a_kill_until_they_land() {
+    let credited = |wait: f32| {
+        let mut game = Match::begun(2, |_| {});
+        let up = game.place(1).normalize();
+        game.hit(0, 1, 1.0, up * 3.0);
+        game.run(wait);
+        game.lose_in_space(1);
+        let lost: Vec<_> = game
+            .app
+            .world_mut()
+            .resource_mut::<Messages<Hurt>>()
+            .drain()
+            .filter(|hurt| hurt.killed)
+            .map(|hurt| (hurt.attacker, hurt.lost))
+            .collect();
+        assert_eq!(game.score(1).0, 1, "it always costs a life");
+        assert!(lost.iter().all(|(_, lost)| *lost) && lost.len() == 1);
+        (game.score(0).1, lost[0].0.is_some())
+    };
+    assert_eq!(credited(0.2), (1, true), "still in the air");
+    assert_eq!(credited(4.0), (0, false), "landed long ago");
+}
+
+#[test]
+fn blowing_yourself_up_costs_a_life_but_is_no_kill() {
+    let mut game = Match::begun(2, |_| {});
+    game.kill(0, 0);
+    assert_eq!((game.score(0), game.score(1)), ((1, 0), (2, 0)));
+}
+
+#[test]
+fn coming_and_going_during_a_match() {
+    let mut game = Match::begun(3, |tuning| tuning.lives = 3.0);
+    game.kill(0, 1);
+    // Someone leaves. The others play on.
+    let gone = game.players.pop().unwrap();
+    game.app.world_mut().despawn(gone);
+    game.run(0.5);
+    assert!(matches!(game.phase(), Phase::Playing { .. }));
+    // The last one left has won.
+    let gone = game.players.pop().unwrap();
+    game.app.world_mut().despawn(gone);
+    game.run(0.1);
+    assert!(matches!(game.phase(), Phase::Results { .. }));
+    assert_eq!(game.score(0), (3, 1));
+    // Nobody to play against.
+    game.run(2.1);
+    assert_eq!(game.phase(), Phase::Waiting);
+    // And nobody at all.
+    let mut game = Match::begun(2, |_| {});
+    for gone in std::mem::take(&mut game.players) {
+        game.app.world_mut().despawn(gone);
+    }
+    game.run(0.1);
+    assert_eq!(game.phase(), Phase::Waiting);
+}
+
+#[test]
+fn practice_and_servers_without_lives_never_end() {
+    let mut game = Match::new(2, |tuning| tuning.lives = 0.0);
+    game.run(2.0);
+    assert_eq!(game.phase(), Phase::Endless);
+    for kills in 1..4 {
+        game.kill(0, 1);
+        assert_eq!((game.score(0), game.score(1)), ((0, kills), (0, 0)));
+        game.run(0.5);
+        assert!(game.get::<Dead>(1).is_none());
+    }
+
+    let mut game = Match::new(0, |_| {});
+    let world = game.app.world_mut();
+    let shared = world
+        .query_filtered::<Entity, With<Phase>>()
+        .single(world)
+        .unwrap();
+    world.entity_mut(shared).insert(Practice);
+    (0..2).for_each(|number| game.add_player(number));
+    game.run(2.0);
+    assert_eq!(game.phase(), Phase::Endless);
+}
+
+#[test]
+fn turning_matches_off_lets_everyone_play_again() {
+    let mut game = Match::begun(3, |_| {});
+    for _ in 0..2 {
+        game.kill(0, 1);
+        game.run(0.3);
+    }
+    assert_eq!(game.get(1), Some(Dead { until_tick: None }));
+    game.app.world_mut().resource_mut::<Tuning>().lives = 0.0;
+    game.run(0.2);
+    assert_eq!(game.phase(), Phase::Endless);
+    assert!(game.get::<Dead>(1).is_none());
+}

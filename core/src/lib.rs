@@ -15,6 +15,9 @@ pub mod logging;
 pub mod movement;
 pub mod net;
 pub mod player;
+pub mod rules;
+#[cfg(test)]
+mod rules_tests;
 pub mod simulation;
 #[cfg(test)]
 mod simulation_tests;

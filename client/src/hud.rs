@@ -11,11 +11,13 @@ use orbifrag_core::{
     combat::{Dead, Health, Hurt},
     controls::Controls,
     net::ConnectionStatus,
-    player::{Grounded, LocalPlayer, RADIUS},
+    player::{Grounded, LocalPlayer, Player, RADIUS},
+    rules::{self, Phase, Score},
+    simulation::{CurrentTick, TICK_RATE},
     weapons::Weapon,
 };
 
-use crate::{input::is_captured, play::Mode};
+use crate::{input::is_captured, play::Mode, view::Watched};
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(FrameTimeDiagnosticsPlugin::default())
@@ -23,9 +25,12 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                update_help,
+                update_corner,
                 update_connection,
                 update_status,
+                update_clock,
+                update_situation,
+                update_scores,
                 react_to_hurt,
                 fade_reactions,
             )
@@ -33,8 +38,20 @@ pub fn plugin(app: &mut App) {
         );
 }
 
+/// The frame rate, and how to get to the menu.
 #[derive(Component)]
-struct HelpText;
+struct CornerText;
+
+/// The time that's left.
+#[derive(Component)]
+struct ClockText;
+
+/// What's going on when you aren't simply playing.
+#[derive(Component)]
+struct SituationText;
+
+#[derive(Component)]
+struct ScoresText;
 
 #[derive(Component)]
 struct StatusText;
@@ -62,7 +79,7 @@ struct Announcement {
 
 fn spawn_hud(mut commands: Commands) {
     commands.spawn((
-        HelpText,
+        CornerText,
         Text::default(),
         Node {
             position_type: PositionType::Absolute,
@@ -109,8 +126,32 @@ fn spawn_hud(mut commands: Commands) {
         justify_content: JustifyContent::Center,
         ..default()
     };
+    let shadow = || BackgroundColor(Color::srgba(0.0, 0.0, 0.02, 0.6));
+    let padding = || Node {
+        padding: UiRect::axes(px(16), px(8)),
+        ..default()
+    };
     commands.spawn((
-        centered(30),
+        Node {
+            top: px(12),
+            ..centered(0)
+        },
+        children![(ClockText, Text::default(), TextFont::from_font_size(28.0))],
+    ));
+    commands.spawn((
+        centered(76),
+        children![(
+            SituationText,
+            Text::default(),
+            TextLayout::justify(Justify::Center),
+        )],
+    ));
+    commands.spawn((
+        centered(36),
+        children![(ScoresText, Text::default(), shadow(), padding())],
+    ));
+    commands.spawn((
+        centered(28),
         children![(Announcement::default(), Text::default())],
     ));
     commands.spawn((
@@ -123,8 +164,8 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
-fn update_help(
-    mut text: Single<&mut Text, With<HelpText>>,
+fn update_corner(
+    mut text: Single<&mut Text, With<CornerText>>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     diagnostics: Res<DiagnosticsStore>,
 ) {
@@ -133,17 +174,11 @@ fn update_help(
         .and_then(|fps| fps.smoothed())
         .unwrap_or_default();
     let help = if is_captured(&cursor) {
-        "Esc: tuning"
+        "\nEsc: menu"
     } else {
-        "Click to play\n\n\
-         WASD: move\n\
-         Space: jump (hold to keep hopping)\n\
-         Right click or F: mag boots on/off\n\
-         Left click: shoot\n\
-         1/2: rocket launcher/shotgun\n\
-         Q/E: roll, boots off"
+        ""
     };
-    text.set_if_neq(Text(format!("{fps:.0} fps\n{help}")));
+    text.set_if_neq(Text(format!("{fps:.0} fps{help}")));
 }
 
 fn update_connection(
@@ -152,20 +187,147 @@ fn update_connection(
     mode: Res<Mode>,
     status: Res<ConnectionStatus>,
 ) {
-    // For the host it says how to join, which would only be in the way of playing.
-    let hide = mode.decides() && is_captured(&cursor);
+    // The menu shows it too. For the host it says how to join, which would only be in the
+    // way of playing.
+    let hide = mode.decides() || !is_captured(&cursor);
     let status = if hide { "" } else { &status.0 };
     text.set_if_neq(Text::new(status));
 }
 
+/// Whole seconds, where 0 only shows once the time is up.
+fn seconds_until(tick: u32, now: CurrentTick) -> u32 {
+    let left = f64::from(tick.saturating_sub(now.0));
+    (left / TICK_RATE).ceil() as u32
+}
+
+fn update_clock(
+    mut text: Single<&mut Text, With<ClockText>>,
+    phase: Option<Single<&Phase>>,
+    now: Res<CurrentTick>,
+) {
+    let clock = match phase.as_deref() {
+        Some(phase @ Phase::Playing { .. }) => phase.ends_at().map(|end| {
+            let left = seconds_until(end, *now);
+            format!("{}:{:02}", left / 60, left % 60)
+        }),
+        _ => None,
+    };
+    text.set_if_neq(Text(clock.unwrap_or_default()));
+}
+
+/// Names in the order of the standings, and whether the first has won.
+fn standings(players: &[(String, Score, bool)]) -> (Vec<&(String, Score, bool)>, bool) {
+    let mut sorted: Vec<_> = players.iter().collect();
+    sorted.sort_by(|a, b| {
+        rules::rank(&a.1)
+            .cmp(&rules::rank(&b.1))
+            .then(a.0.cmp(&b.0))
+    });
+    let won = match sorted[..] {
+        [] => false,
+        [_] => true,
+        [first, second, ..] => rules::rank(&first.1) < rules::rank(&second.1),
+    };
+    (sorted, won)
+}
+
+fn all_players(
+    players: &Query<(&Name, &Score, Has<LocalPlayer>), With<Player>>,
+) -> Vec<(String, Score, bool)> {
+    (players.iter())
+        .map(|(name, score, me)| (name.to_string(), *score, me))
+        .collect()
+}
+
+fn update_situation(
+    mut text: Single<&mut Text, With<SituationText>>,
+    phase: Option<Single<&Phase>>,
+    players: Query<(&Name, &Score, Has<LocalPlayer>), With<Player>>,
+    watched: Res<Watched>,
+    names: Query<&Name>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    now: Res<CurrentTick>,
+) {
+    let situation = match phase.as_deref() {
+        // The menu is in the way.
+        _ if !is_captured(&cursor) => String::new(),
+        Some(Phase::Waiting) => "Waiting for another player. Warm up!".into(),
+        Some(Phase::Countdown { ends_at }) => {
+            format!("The match starts in {}", seconds_until(*ends_at, *now))
+        }
+        Some(Phase::Playing { .. }) => (watched.0)
+            .and_then(|watched| names.get(watched).ok())
+            .map_or_else(String::new, |name| {
+                format!("You're out. Watching {name}\nClick: next player")
+            }),
+        Some(Phase::Results { ends_at }) => {
+            let players = all_players(&players);
+            let result = match standings(&players) {
+                (sorted, true) if sorted[0].2 => "You won!".into(),
+                (sorted, true) => format!("{} won", sorted[0].0),
+                (_, false) => "A draw".into(),
+            };
+            let wait = seconds_until(*ends_at, *now);
+            format!("{result}\nNext match in {wait}")
+        }
+        Some(Phase::Endless) | None => String::new(),
+    };
+    text.set_if_neq(Text(situation));
+}
+
+fn update_scores(
+    scores: Single<(&mut Text, &mut Visibility), With<ScoresText>>,
+    phase: Option<Single<&Phase>>,
+    players: Query<(&Name, &Score, Has<LocalPlayer>), With<Player>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    keys: Res<ButtonInput<KeyCode>>,
+) {
+    let (mut text, mut visibility) = scores.into_inner();
+    let over = matches!(phase.as_deref(), Some(Phase::Results { .. }));
+    let show = phase.is_some() && is_captured(&cursor) && (over || keys.pressed(KeyCode::Tab));
+    visibility.set_if_neq(if show {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    if !show {
+        return;
+    }
+    let endless = matches!(phase.as_deref(), Some(Phase::Endless));
+    let mut table = format!("  {:<14}{:>6}{:>6}", "", "Lives", "Kills");
+    let players = all_players(&players);
+    for (name, score, me) in standings(&players).0 {
+        let mark = if *me { '>' } else { ' ' };
+        let lives = match endless {
+            true => "-".into(),
+            false => score.lives.to_string(),
+        };
+        table += &format!("\n{mark} {name:<14}{lives:>6}{:>6}", score.kills);
+    }
+    text.set_if_neq(Text(table));
+}
+
 fn update_status(
     mut text: Single<&mut Text, With<StatusText>>,
-    player: Single<(&Transform, &LinearVelocity, &Grounded, &Health), With<LocalPlayer>>,
+    player: Option<
+        Single<(&Transform, &LinearVelocity, &Grounded, &Health, &Score), With<LocalPlayer>>,
+    >,
+    phase: Option<Single<&Phase>>,
+    watched: Res<Watched>,
     input: Res<Controls>,
     field: AsteroidField,
     names: Query<&Name>,
 ) {
-    let (body, velocity, grounded, health) = *player;
+    let Some(player) = player.filter(|_| watched.0.is_none()) else {
+        text.set_if_neq(Text::default());
+        return;
+    };
+    let (body, velocity, grounded, health, score) = *player;
+    let lives = match phase.as_deref() {
+        Some(Phase::Playing { .. }) => format!("\nLives {}  Kills {}", score.lives, score.kills),
+        Some(Phase::Endless) => format!("\nKills {}", score.kills),
+        _ => String::new(),
+    };
     let weapon = match input.weapon {
         Weapon::RocketLauncher => "Rocket launcher",
         Weapon::Shotgun => "Shotgun",
@@ -185,7 +347,7 @@ fn update_status(
             format!("{name}: {height:.0} m")
         });
     text.set_if_neq(Text(format!(
-        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}\n{weapon}",
+        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}{lives}\n{weapon}",
         velocity.length(),
         health.0.ceil()
     )));
@@ -215,7 +377,13 @@ fn react_to_hurt(
         let news = match event.attacker {
             _ if !event.killed => continue,
             Some(_) if mine && to_me => "You blew yourself up".to_string(),
+            Some(_) if mine && event.lost => {
+                format!("You knocked {} into space", name(event.victim))
+            }
             Some(_) if mine => format!("You destroyed {}", name(event.victim)),
+            Some(attacker) if to_me && event.lost => {
+                format!("{} knocked you into space", name(attacker))
+            }
             Some(attacker) if to_me => format!("{} destroyed you", name(attacker)),
             None if to_me => "You were lost in space".to_string(),
             _ => continue,
@@ -230,7 +398,9 @@ fn fade_reactions(
     crosshair: Single<(&mut Crosshair, &mut Node, &mut BackgroundColor), Without<HurtTint>>,
     tint: Single<(&mut HurtTint, &mut BackgroundColor), Without<Crosshair>>,
     announcement: Single<(&mut Announcement, &mut Text)>,
-    dead: Query<(), (With<LocalPlayer>, With<Dead>)>,
+    dead: Query<&Dead, With<LocalPlayer>>,
+    watched: Res<Watched>,
+    player: Query<(), With<LocalPlayer>>,
     time: Res<Time>,
 ) {
     let dt = time.delta_secs();
@@ -243,14 +413,16 @@ fn fade_reactions(
         (true, true) => (16.0, Color::srgb(1.0, 0.2, 0.15)),
     };
     (node.width, node.height) = (px(size), px(size));
-    color.0 = shade;
+    let aiming = watched.0.is_none() && !player.is_empty();
+    color.0 = if aiming { shade } else { Color::NONE };
 
     let (mut tint, mut color) = tint.into_inner();
-    // Stays red until you respawn.
-    tint.0 = if dead.is_empty() {
-        tint.0 * (-5.0 * dt).exp()
-    } else {
+    // Stays red until you respawn, if you do.
+    let coming_back = dead.iter().any(|dead| dead.until_tick.is_some());
+    tint.0 = if coming_back {
         1.0
+    } else {
+        tint.0 * (-5.0 * dt).exp()
     };
     color.0 = Color::srgba(0.8, 0.05, 0.0, 0.3 * tint.0);
 
