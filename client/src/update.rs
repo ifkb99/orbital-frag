@@ -122,9 +122,10 @@ fn look_when_the_menu_opens(mode: Res<Mode>, mut updates: ResMut<Updates>) {
 }
 
 fn follow_up(mut updates: ResMut<Updates>, mut exit: MessageWriter<AppExit>) {
-    if let Some(found) = finished(&mut updates.looking) {
-        // Silently: without the internet, or on a LAN, there's nothing to say.
-        updates.newest = found.filter(|newest| Some(newest.commit.as_str()) != COMMIT);
+    // Silently when it can't tell: without the internet, or on a LAN, there's nothing to
+    // say. Nor to forget about a version it found before.
+    if let Some(Some(found)) = finished(&mut updates.looking) {
+        updates.newest = (Some(found.commit.as_str()) != COMMIT).then_some(found);
         if let Some(newest) = &updates.newest {
             info!("A new version is out: {}", newest.commit);
         }
@@ -199,8 +200,14 @@ mod desktop {
     /// Where Windows can't let go of the running program, it waits here until the next start.
     const OLD: &str = "orbifrag.old.exe";
 
+    // Without post-quantum key exchange, which public downloads don't need. Its
+    // replacement is a second cryptography library in C, for this alone.
+    #[expect(deprecated)]
     fn agent(timeout: Duration) -> ureq::Agent {
+        let ring = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(ring);
         ureq::Agent::config_builder()
+            .tls_config(tls.build())
             .timeout_global(Some(timeout))
             .user_agent(concat!("orbifrag/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -276,9 +283,17 @@ mod desktop {
         }
     }
 
-    /// Every file in the archive, by name, without the folder they're in.
-    #[cfg(unix)]
+    /// Every file in the archive, by name, without the folder they're in. Windows gets a
+    /// zip, and Linux a tar.gz.
     pub(super) fn unpack(archive: &[u8]) -> std::io::Result<HashMap<String, Vec<u8>>> {
+        if archive.starts_with(b"PK") {
+            unpack_zip(archive)
+        } else {
+            unpack_tar(archive)
+        }
+    }
+
+    fn unpack_tar(archive: &[u8]) -> std::io::Result<HashMap<String, Vec<u8>>> {
         let mut files = HashMap::new();
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
         for entry in tar.entries()? {
@@ -298,8 +313,7 @@ mod desktop {
         Ok(files)
     }
 
-    #[cfg(windows)]
-    pub(super) fn unpack(archive: &[u8]) -> std::io::Result<HashMap<String, Vec<u8>>> {
+    fn unpack_zip(archive: &[u8]) -> std::io::Result<HashMap<String, Vec<u8>>> {
         let mut files = HashMap::new();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))?;
         for index in 0..zip.len() {
@@ -343,16 +357,7 @@ mod desktop {
             fs::rename(&waiting, program)?;
         }
         #[cfg(windows)]
-        {
-            // Windows doesn't let anything replace a running program, but it can be moved.
-            let old = folder.join(OLD);
-            let _ = fs::remove_file(&old);
-            fs::rename(program, &old)?;
-            if let Err(error) = fs::rename(&waiting, program) {
-                let _ = fs::rename(&old, program);
-                return Err(error);
-            }
-        }
+        move_aside(program, &waiting, &folder.join(OLD))?;
         if let Some(text) = files.get("HOW_TO_PLAY.txt") {
             fs::write(folder.join("HOW_TO_PLAY.txt"), text)?;
         }
@@ -371,6 +376,18 @@ mod desktop {
                 Err(_) => new,
             };
             fs::write(&path, merged)?;
+        }
+        Ok(())
+    }
+
+    /// Windows doesn't let anything replace a running program, but it can be moved.
+    #[cfg(any(windows, test))]
+    pub(super) fn move_aside(program: &Path, new: &Path, old: &Path) -> std::io::Result<()> {
+        let _ = fs::remove_file(old);
+        fs::rename(program, old)?;
+        if let Err(error) = fs::rename(new, program) {
+            let _ = fs::rename(old, program);
+            return Err(error);
         }
         Ok(())
     }
@@ -548,6 +565,59 @@ sha256 = "ff00"
         assert!(put_in_place(&folder, &program, &empty).is_err());
         assert_eq!(read("orbifrag"), "old");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_windows_download_unpacks_and_takes_the_place_of_the_running_program() {
+        use std::io::Write;
+        let mut archive = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut archive);
+            let options = zip::write::SimpleFileOptions::default();
+            zip.add_directory("orbifrag/", options).unwrap();
+            for (name, text) in [
+                ("orbifrag/orbifrag.exe", "new"),
+                ("orbifrag/map.toml", "map"),
+            ] {
+                zip.start_file(name, options).unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let files = unpack(archive.get_ref()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files["orbifrag.exe"], b"new");
+
+        let folder = std::env::temp_dir().join(format!("orbifrag-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let [program, new, old] =
+            ["orbifrag.exe", "orbifrag.update", "orbifrag.old.exe"].map(|name| folder.join(name));
+        std::fs::write(&program, "old").unwrap();
+        std::fs::write(&new, "new").unwrap();
+        // Left from the last time.
+        std::fs::write(&old, "older").unwrap();
+        move_aside(&program, &new, &old).unwrap();
+        let read = |path| std::fs::read_to_string(path).unwrap();
+        assert_eq!((read(&program), read(&old)), ("new".into(), "old".into()));
+        assert!(!new.exists());
+        // When the new one can't be moved in, the old one goes back.
+        assert!(move_aside(&program, &folder.join("missing"), &old).is_err());
+        assert_eq!(read(&program), "new");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The defaults are what each setting is compared to, to tell what the player changed.
+    #[test]
+    fn the_shipped_settings_are_the_defaults() {
+        let shipped = include_str!("../../server.toml")
+            .parse::<toml::Table>()
+            .unwrap();
+        let mut tuning = orbifrag_core::tuning::Tuning::default();
+        for setting in tuning.settings() {
+            let value = shipped[setting.name].as_float().map(|value| value as f32);
+            assert_eq!(value, Some(*setting.value), "{}", setting.name);
+        }
     }
 
     /// Against the real release, which needs the internet: `cargo test -- --ignored`.
