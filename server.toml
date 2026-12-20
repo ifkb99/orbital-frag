@@ -172,7 +172,7 @@ machine_gun_reload = 2.0
 health_recovery = 0.0
 
 # How much health you get back for killing someone. Never more than full.
-health_for_kill = 0.0
+health_for_kill = 50.0
 
 # How much health you get from a health pack. map.toml says where they are. 0 means
 # there are none.

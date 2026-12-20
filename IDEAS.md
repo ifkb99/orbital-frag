@@ -19,7 +19,7 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | # | Idea | Difficulty | Doubt | Needs first |
 |---|---|---|---|---|
 | 1 | Scroll wheel for boot strength | 1 | Medium | |
-| 2 | Health from kills or over time | 1 | Medium | A playtest. It's built, but off |
+| 2 | Health from kills or over time | 1 | Medium | A playtest. Kills give 50 since 20 December; over time is still off |
 | 3 | Title screen with logo and floating level | 2 | Low | |
 | 4 | A nearby sun, dark sides of asteroids | 2 | Low | Best as part of a new map |
 | 5 | Find LAN games automatically | 2 | Low | |

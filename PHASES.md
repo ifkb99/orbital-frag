@@ -297,7 +297,7 @@ What matters most, first:
 
 **Health**
 
-- Two new server settings, both 0 until a playtest says otherwise: `health_recovery` (how much comes back each second) and `health_for_kill`.
+- Two new server settings, both 0 until a playtest says otherwise: `health_recovery` (how much comes back each second) and `health_for_kill`. After the first playtests with bots, a kill gives 50.
 
 **The playtest**
 

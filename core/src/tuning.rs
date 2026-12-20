@@ -117,7 +117,7 @@ impl Default for Tuning {
             machine_gun_magazine: 20.0,
             machine_gun_reload: 2.0,
             health_recovery: 0.0,
-            health_for_kill: 0.0,
+            health_for_kill: 50.0,
             health_pack: 50.0,
             health_pack_delay: 30.0,
             lives: 20.0,
