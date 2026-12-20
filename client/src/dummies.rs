@@ -2,10 +2,27 @@
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
-use orbifrag_core::{controls::PlayerInput, map::Map, player, simulation::Simulation};
+use orbifrag_core::{bots::Bot, controls::PlayerInput, map::Map, player, simulation::Simulation};
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(FixedUpdate, run_laps.before(Simulation));
+    app.add_systems(Update, make_way_for_bots)
+        .add_systems(FixedUpdate, run_laps.before(Simulation));
+}
+
+#[derive(Component)]
+pub struct Dummy;
+
+/// With someone who shoots back there's no need for them, and bots would only shoot at them.
+fn make_way_for_bots(
+    mut commands: Commands,
+    bots: Query<(), With<Bot>>,
+    dummies: Query<Entity, With<Dummy>>,
+) {
+    if !bots.is_empty() {
+        for dummy in &dummies {
+            commands.entity(dummy).despawn();
+        }
+    }
 }
 
 /// Runs around its asteroid, on the circle around this axis.
@@ -18,6 +35,7 @@ struct Runner {
 pub fn spawn(mut commands: Commands, map: Res<Map>) {
     for (i, place) in map.dummies.iter().enumerate() {
         commands.spawn((
+            Dummy,
             Name::new(format!("Dummy {}", i + 1)),
             player::body(map.standing(place)),
         ));
@@ -27,6 +45,7 @@ pub fn spawn(mut commands: Commands, map: Res<Map>) {
         let center = map.center_of(place);
         let radius = map.standing(place).distance(center);
         commands.spawn((
+            Dummy,
             Name::new("Runner"),
             Runner { around, center },
             player::body(center + around.any_orthonormal_vector() * radius),

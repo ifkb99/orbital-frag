@@ -571,6 +571,15 @@ All of this was measured on one fast computer, with players who have no window. 
 
 **Done when:** the middle level beats you sometimes, and you can tell why.
 
+`BOTS.md` has the research behind this. It's built in six steps:
+
+1. **Done.** One bot over the network. It decides 0.2 s ahead and the host sends its keys to everyone, so most people never have to correct where they see it.
+2. **Done.** Getting around. Eight times a second it tries out a few dozen moves with the rules as they are right now, and follows the best one. None of the moves are written down, so bots still know how to move after the settings or the map change.
+3. **Done.** A fight: it sees and hears what a player could, its aim starts off target and settles, and it picks weapons by distance. One level only. "Add a bot" is in the menu when you practise alone or host, and the debug menu says what each bot is doing and why.
+4. Three levels, and a habit for each bot.
+5. Bots on the server.
+6. Bots against bots in fast-forward, as a report.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.

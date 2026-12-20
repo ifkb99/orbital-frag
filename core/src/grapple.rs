@@ -10,12 +10,12 @@ use crate::{
     combat::Dead,
     controls::PlayerInput,
     player::{EYE_OFFSET, Player, RADIUS},
-    simulation::CurrentTick,
+    simulation::{CurrentTick, TickRate},
     tuning::Tuning,
 };
 
 /// Closer than this to the hook, in m, you've arrived.
-const ARRIVED: f32 = RADIUS + 1.5;
+pub const ARRIVED: f32 = RADIUS + 1.5;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Grapple {
     pub hook: Option<Hook>,
@@ -49,6 +49,60 @@ impl Default for Grapple {
 impl Grapple {
     pub fn is_ready(&self, now: u32) -> bool {
         self.hook.is_none() && now >= self.ready_at_tick
+    }
+
+    /// As if the match ran at [`STEPS`](crate::simulation::STEPS) all along.
+    pub fn in_steps(self, rate: TickRate) -> Self {
+        Self {
+            hook: self.hook.map(|hook| Hook {
+                since: rate.step(hook.since),
+                ..hook
+            }),
+            ready_at_tick: rate.step(self.ready_at_tick),
+            ..self
+        }
+    }
+
+    /// Hooks on or lets go. Where a hook would land and whether something is in the way of the
+    /// rope is up to whoever asks, because bots look ahead with this too.
+    pub fn advance(
+        &mut self,
+        input: &PlayerInput,
+        position: Vec3,
+        now: CurrentTick,
+        tuning: &Tuning,
+        aimed_at: impl FnOnce() -> Option<Vec3>,
+        in_the_way: impl FnOnce(Vec3) -> bool,
+    ) {
+        if !input.grapple || tuning.grapple_range <= 0.0 {
+            self.let_go(now, tuning);
+            self.used = false;
+        } else if let Some(hook) = self.hook {
+            if position.distance(hook.at) < ARRIVED || in_the_way(hook.at) {
+                self.let_go(now, tuning);
+            }
+        } else if !self.used
+            && self.is_ready(now.0)
+            && let Some(at) = aimed_at()
+        {
+            self.hook = Some(Hook {
+                at,
+                since: now.0,
+                length: None,
+            });
+            self.used = true;
+        }
+    }
+
+    /// The velocity that the rope leaves you, if it's tight.
+    pub fn hold(&mut self, position: Vec3, velocity: Vec3, dt: f32) -> Option<Vec3> {
+        let hook = self.hook.as_mut()?;
+        let rope = hook.at - position;
+        if velocity.dot(rope) > 0.0 {
+            return None;
+        }
+        let length = *hook.length.get_or_insert(rope.length());
+        Some(held_back(velocity, rope, length, dt))
     }
 
     fn let_go(&mut self, now: CurrentTick, tuning: &Tuning) {
@@ -134,34 +188,19 @@ pub fn hold_players(
     tuning: Res<Tuning>,
     time: Res<Time>,
 ) {
-    let now = tick.0;
     for (input, position, rotation, mut velocity, mut grapple) in &mut players {
         let eye = position.0 + rotation.0 * Vec3::Y * EYE_OFFSET;
         let mut next = *grapple;
-        if !input.grapple || tuning.grapple_range <= 0.0 {
-            next.let_go(*tick, &tuning);
-            next.used = false;
-        } else if let Some(hook) = next.hook {
-            if position.distance(hook.at) < ARRIVED || anchors.in_the_way(position.0, hook.at) {
-                next.let_go(*tick, &tuning);
-            }
-        } else if !next.used
-            && next.is_ready(now)
-            && let Some(at) = anchors.aimed_at(eye, input.look, &tuning)
-        {
-            next.hook = Some(Hook {
-                at,
-                since: now,
-                length: None,
-            });
-            next.used = true;
-        }
-        if let Some(hook) = &mut next.hook {
-            let rope = hook.at - position.0;
-            if velocity.dot(rope) <= 0.0 {
-                let length = *hook.length.get_or_insert(rope.length());
-                velocity.0 = held_back(velocity.0, rope, length, time.delta_secs());
-            }
+        next.advance(
+            input,
+            position.0,
+            *tick,
+            &tuning,
+            || anchors.aimed_at(eye, input.look, &tuning),
+            |hook| anchors.in_the_way(position.0, hook),
+        );
+        if let Some(held) = next.hold(position.0, velocity.0, time.delta_secs()) {
+            velocity.0 = held;
         }
         grapple.set_if_neq(next);
     }

@@ -8,7 +8,7 @@ use crate::{
     combat::Dead,
     controls::PlayerInput,
     player::{Footing, Player},
-    simulation::CurrentTick,
+    simulation::{CurrentTick, TickRate},
     tuning::Tuning,
 };
 
@@ -50,6 +50,49 @@ impl Pak {
         (tuning.pak_charges.round() - missing).max(0.0)
     }
 
+    /// As if the match ran at [`STEPS`](crate::simulation::STEPS) all along.
+    pub fn in_steps(self, rate: TickRate) -> Self {
+        Self {
+            full_at: rate.step(self.full_at),
+            burst: self.burst.map(|burst| Burst {
+                began_at: rate.step(burst.began_at),
+                ..burst
+            }),
+            ..self
+        }
+    }
+
+    /// What becomes of it in this tick.
+    pub fn after(self, input: &PlayerInput, now: CurrentTick, tuning: &Tuning) -> Self {
+        let mut next = self;
+        // A press during a burst waits for its end, so that none is cut short.
+        let busy = self.pushing(now, tuning).is_some();
+        next.held = input.pak && (self.held || !busy);
+        if input.pak && !self.held && !busy && self.charges(now, tuning) >= 1.0 {
+            next.full_at = self.full_at.max(now.0) + refill_ticks(now, tuning);
+            next.burst = Some(Burst {
+                began_at: now.0,
+                direction: wanted_direction(input),
+            });
+        }
+        next
+    }
+
+    /// What it adds to the velocity in this tick.
+    pub fn push(&self, footing: Option<Vec3>, now: CurrentTick, tuning: &Tuning) -> Option<Vec3> {
+        let mut direction = self.pushing(now, tuning)?;
+        // People look down a little when they run. The ground would swallow that part.
+        if let Some(floor) = footing
+            && direction.dot(floor) < 0.0
+        {
+            direction = direction
+                .reject_from(floor)
+                .try_normalize()
+                .unwrap_or(direction);
+        }
+        Some(direction * tuning.pak_push / burst_ticks(now, tuning) as f32)
+    }
+
     /// The way it's pushing right now.
     pub fn pushing(&self, now: CurrentTick, tuning: &Tuning) -> Option<Vec3> {
         let burst = self.burst?;
@@ -74,34 +117,12 @@ pub fn push_players(
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
 ) {
-    let now = *tick;
     for (input, footing, mut velocity, mut pak) in &mut players {
-        let mut next = *pak;
-        // A press during a burst waits for its end, so that none is cut short.
-        let busy = pak.pushing(now, &tuning).is_some();
-        next.held = input.pak && (pak.held || !busy);
-        if input.pak && !pak.held && !busy && pak.charges(now, &tuning) >= 1.0 {
-            next.full_at = pak.full_at.max(now.0) + refill_ticks(now, &tuning);
-            next.burst = Some(Burst {
-                began_at: now.0,
-                direction: wanted_direction(input),
-            });
-        }
+        let next = pak.after(input, *tick, &tuning);
         pak.set_if_neq(next);
-
-        let Some(mut direction) = next.pushing(now, &tuning) else {
-            continue;
-        };
-        // People look down a little when they run. The ground would swallow that part.
-        if let Some(floor) = footing.0
-            && direction.dot(floor) < 0.0
-        {
-            direction = direction
-                .reject_from(floor)
-                .try_normalize()
-                .unwrap_or(direction);
+        if let Some(push) = next.push(footing.0, *tick, &tuning) {
+            velocity.0 += push;
         }
-        velocity.0 += direction * tuning.pak_push / burst_ticks(now, &tuning) as f32;
     }
 }
 

@@ -29,7 +29,7 @@ pub fn windowless() -> App {
     windowless_at(TickRate::default())
 }
 
-fn windowless_at(rate: TickRate) -> App {
+pub fn windowless_at(rate: TickRate) -> App {
     let mut app = App::new();
     app.add_plugins((crate::windowless::plugin, crate::simulation::plugin))
         .init_resource::<Referee>()

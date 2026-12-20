@@ -221,10 +221,10 @@ fn adopt_tick_rate(new: On<Insert<TickRate>>, rates: Query<&TickRate>, mut comma
     }
 }
 
-pub fn use_tick_rate(world: &mut World, rate: TickRate) {
-    /// Seconds of inputs in every message, in case others got lost.
-    const REPEATED: f32 = 0.08;
+/// Seconds of inputs in every message, in case others got lost.
+pub const REPEATED: f32 = 0.08;
 
+pub fn use_tick_rate(world: &mut World, rate: TickRate) {
     let mut tick = world.resource_mut::<CurrentTick>();
     tick.1 = rate;
     let repeated = tick.count(REPEATED) as u16;

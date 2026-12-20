@@ -92,6 +92,11 @@ impl Weapon {
         }
     }
 
+    /// How fast what it fires is, in m/s. 0 hits at once.
+    pub fn speed(self, tuning: &Tuning) -> f32 {
+        self.stats(tuning).speed
+    }
+
     /// Of its pellets or bullets in flight, in m. The shorter, the fewer there are to keep
     /// track of. Rockets have none.
     fn range(self) -> f32 {

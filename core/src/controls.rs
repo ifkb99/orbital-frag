@@ -75,7 +75,7 @@ struct Packed([u8; 8]);
 
 /// The most that the parts of `look` and `movement` can be, as whole numbers.
 const LOOK_STEPS: f32 = 16383.0;
-const MOVEMENT_STEPS: f32 = 7.0;
+pub const MOVEMENT_STEPS: f32 = 7.0;
 
 /// Leaves out one part, which follows from the others because the length is 1. Without the
 /// largest, none of them can be more than 1/√2.

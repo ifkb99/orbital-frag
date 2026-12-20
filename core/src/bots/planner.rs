@@ -1,0 +1,771 @@
+//! Getting somewhere: tries out a few dozen ways of moving in its head, and does the best one.
+//!
+//! None of the moves are written down anywhere. A bot jumps off one asteroid and lands on the
+//! next because that's what gets it there soonest by the rules as they are right now. So it
+//! still knows how to move after someone changes the settings or the map.
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+
+use super::{
+    Bot, Random,
+    foresight::{Body, Foresight, Terrain, meets},
+};
+use crate::{
+    combat::Dead,
+    controls::{MOVEMENT_STEPS, PlayerInput},
+    grapple::Grapple,
+    map::Map,
+    movement,
+    pak::Pak,
+    player::{EYE_OFFSET, Number, RADIUS},
+    simulation::CurrentTick,
+    tuning::Tuning,
+};
+
+/// How many [steps](crate::simulation::STEPS) pass from one plan to the next.
+const THINKS_EVERY: u32 = 8;
+/// How many seconds it looks ahead before it estimates the rest.
+const HORIZON: f32 = 2.5;
+/// Seconds that another plan has to be better by, or else it sticks to the one it has.
+const STUBBORN: f32 = 0.3;
+/// How many times it checks on the other one while it looks ahead in a fight.
+const MOMENTS: u32 = 10;
+/// Seconds that a plan may be behind the best one after a while before it's hopeless.
+const CLEARLY: f32 = 1.5;
+/// What a charge of the pak is worth, in seconds. Having one left gets you out of trouble.
+const CHARGE: f32 = 0.3;
+/// Closer than this to where it wants to be, in m, it's there.
+pub const THERE: f32 = 3.0;
+
+/// Less than this, in m, isn't getting anywhere.
+const SAME_PLACE: f32 = 4.0;
+
+/// Where a bot is going, and how.
+#[derive(Component, Debug)]
+pub struct Planner {
+    pub goal: Option<Vec3>,
+    /// What it keeps its eyes on, whichever way it moves. Or else it looks where it's going.
+    pub watched: Option<Vec3>,
+    /// Then it isn't about getting anywhere.
+    pub fight: Option<Fight>,
+    /// Where it will be when what it decides now counts.
+    pub foreseen: Vec3,
+    /// And how fast.
+    pub speeding: Vec3,
+    plan: Option<Plan>,
+    /// Ticks since the plan was made.
+    age: u32,
+    /// Where it was the last time it got anywhere, and the ticks since then.
+    stayed: (Vec3, u32),
+    random: Random,
+}
+
+impl Planner {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            goal: None,
+            watched: None,
+            fight: None,
+            foreseen: Vec3::ZERO,
+            speeding: Vec3::ZERO,
+            plan: None,
+            age: 0,
+            stayed: (Vec3::ZERO, 0),
+            random: Random(seed),
+        }
+    }
+
+    /// Whether it needs a new goal.
+    pub fn arrived(&self) -> bool {
+        (self.goal).is_none_or(|it| it.distance(self.foreseen) < THERE)
+    }
+
+    pub fn forget(&mut self) {
+        *self = Self::new(self.random.0);
+    }
+}
+
+/// Where a fight should take place.
+#[derive(Debug, Clone, Copy)]
+pub struct Fight {
+    /// Of the other one.
+    pub place: Vec3,
+    pub velocity: Vec3,
+    /// How close to them and how far from them it wants to be, in m.
+    pub near: f32,
+    pub far: f32,
+    /// How much it would rather not be seen. 0 wants to see them, whatever comes of it.
+    pub hide: f32,
+}
+
+/// Keys to hold for a while.
+#[derive(Debug, Clone, Copy)]
+struct Part {
+    seconds: f32,
+    aim: Aim,
+    run: bool,
+    boots: bool,
+    jump: bool,
+    pak: bool,
+    grapple: bool,
+}
+
+/// Where to look, and so also where to run and where the pak pushes.
+#[derive(Debug, Clone, Copy)]
+enum Aim {
+    At(Vec3),
+    Along(Vec3),
+    /// Whichever way makes the pak change your course towards there.
+    Course(Vec3),
+}
+
+/// The last part goes on until there's a new plan.
+#[derive(Debug, Clone, Copy)]
+struct Plan([Part; 3]);
+
+impl Plan {
+    /// What to hold after this time, for someone who keeps an eye on something or not.
+    fn keys(
+        &self,
+        mut time: f32,
+        body: &Body,
+        up: Vec3,
+        watched: Option<Vec3>,
+        push: f32,
+        dt: f32,
+    ) -> PlayerInput {
+        let mut part = &self.0[2];
+        for earlier in &self.0[..2] {
+            if time < earlier.seconds {
+                part = earlier;
+                break;
+            }
+            time -= earlier.seconds;
+        }
+        let way = match part.aim {
+            Aim::Along(direction) => direction,
+            Aim::At(place) => place - body.position,
+            Aim::Course(place) => correction(body.velocity, place - body.position, push),
+        };
+        let way = way.try_normalize().unwrap_or(Vec3::NEG_Z);
+        // The rope goes where you look.
+        let throwing = part.grapple && body.grapple.hook.is_none();
+        let facing = match watched {
+            Some(place) if !throwing => {
+                let eye = body.position + up * EYE_OFFSET;
+                (place - eye).normalize_or(way)
+            }
+            _ => way,
+        };
+        let look = turned(body.look, facing, up, dt);
+        let (movement, fits) = if part.pak || !part.boots {
+            towards(way, look * Vec3::X, look * Vec3::NEG_Z)
+        } else {
+            let right = (look * Vec3::X).reject_from(up).normalize_or_zero();
+            let (movement, _) = towards(way.reject_from(up), right, up.cross(right));
+            (movement, 1.0)
+        };
+        PlayerInput {
+            look,
+            movement: if part.run { movement } else { Vec2::ZERO },
+            jump: part.jump,
+            // It pushes along the keys, and those only go the ways they go from here.
+            pak: part.pak && fits > 0.85,
+            grapple: part.grapple && (!throwing || look.mul_vec3(Vec3::NEG_Z).dot(way) > 0.999),
+            boots: part.boots,
+            ..default()
+        }
+    }
+
+    /// The seconds after which nothing pulls or pushes any more. Infinite if something does.
+    fn drifts_after(&self) -> f32 {
+        let last = &self.0[2];
+        if last.boots || last.grapple || last.pak {
+            return f32::INFINITY;
+        }
+        self.0[0].seconds + self.0[1].seconds
+    }
+
+    /// What's left of it after some time.
+    fn after(mut self, mut time: f32) -> Self {
+        for part in &mut self.0[..2] {
+            let gone = time.min(part.seconds);
+            part.seconds -= gone;
+            time -= gone;
+        }
+        self
+    }
+}
+
+/// The keys that go this way, for someone whose keys go right and forward like that. Also how
+/// well they can, from 0 to 1.
+fn towards(way: Vec3, right: Vec3, forward: Vec3) -> (Vec2, f32) {
+    let keys = Vec2::new(way.dot(right), way.dot(forward));
+    let fits = keys.length() / way.length().max(1e-3);
+    // As they arrive on other machines.
+    let steps = MOVEMENT_STEPS;
+    ((keys.normalize_or_zero() * steps).round() / steps, fits)
+}
+
+/// The part of what's left that a view turns in a second.
+pub const EAGER: f32 = 16.0;
+
+/// Turns the view the way a hand does: fast at first, then slower as it gets there.
+pub fn turned(look: Quat, facing: Vec3, up: Vec3, dt: f32) -> Quat {
+    /// In radians/s.
+    const FASTEST: f32 = 11.0;
+    let wanted = Transform::default().looking_to(facing, up).rotation;
+    // Bots do this thousands of times to look ahead, so it's close to the real angle but
+    // without any sines.
+    let left = (8.0 * (1.0 - look.dot(wanted).abs())).max(0.0).sqrt();
+    let step = (left * EAGER).min(FASTEST) * dt;
+    if left <= step.max(1e-3) {
+        wanted
+    } else {
+        look.lerp(wanted, step / left)
+    }
+}
+
+/// Which way to push so that you end up flying towards something, as fast as possible.
+fn correction(velocity: Vec3, towards: Vec3, push: f32) -> Vec3 {
+    let Some(towards) = towards.try_normalize() else {
+        return -velocity;
+    };
+    let along = velocity.dot(towards);
+    let sideways = velocity - towards * along;
+    let left = push * push - sideways.length_squared();
+    towards * left.max(0.0).sqrt() - sideways
+}
+
+/// What's left between a place and the goal, guessed from distances only.
+struct Route {
+    goal: Vec3,
+    goal_asteroid: usize,
+    /// From each asteroid to the goal's, in seconds, and the next one on the way.
+    from: Vec<(f32, usize)>,
+}
+
+impl Route {
+    fn new(terrain: &Terrain, tuning: &Tuning, goal: Vec3) -> Self {
+        // Never better than what it can really do. Or else staying where it is and dreaming of
+        // a fast jump always looks better than jumping.
+        let push = if tuning.pak_charges >= 1.0 {
+            tuning.pak_push
+        } else {
+            0.0
+        };
+        let speed = (tuning.jump_speed + 0.4 * push).max(3.0);
+        let asteroids = &terrain.asteroids;
+        let height = |i: usize| asteroids[i].1.distance(goal) - asteroids[i].2;
+        let goal_asteroid = (0..asteroids.len())
+            .min_by(|a, b| height(*a).total_cmp(&height(*b)))
+            .unwrap_or_default();
+        let mut from = vec![(f32::INFINITY, goal_asteroid); asteroids.len()];
+        from[goal_asteroid].0 = 0.0;
+        for _ in 0..asteroids.len() {
+            for a in 0..asteroids.len() {
+                for b in 0..asteroids.len() {
+                    let gap = asteroids[a].1.distance(asteroids[b].1);
+                    let gap = (gap - asteroids[a].2 - asteroids[b].2).max(0.0);
+                    // Long jumps go wrong more often.
+                    let through = from[b].0 + 2.0 + gap / speed + (gap / 60.0).powi(2);
+                    if through < from[a].0 {
+                        from[a] = (through, b);
+                    }
+                }
+            }
+        }
+        Self {
+            goal,
+            goal_asteroid,
+            from,
+        }
+    }
+
+    /// Where to head for from this asteroid.
+    fn next_stop(&self, terrain: &Terrain, asteroid: usize) -> Vec3 {
+        if asteroid == self.goal_asteroid {
+            self.goal
+        } else {
+            terrain.asteroids[self.from[asteroid].1].1
+        }
+    }
+
+    /// Seconds from a place on an asteroid.
+    fn on_foot(&self, foresight: &Foresight, asteroid: usize, place: Vec3) -> f32 {
+        let (_, middle, radius) = foresight.terrain.asteroids[asteroid];
+        let speed = foresight.tuning.run_speed.max(1.0);
+        let up = place - middle;
+        if asteroid == self.goal_asteroid {
+            let height = (up.length() - self.goal.distance(middle)).abs();
+            return (up.angle_between(self.goal - middle) * radius + height) / speed;
+        }
+        let (seconds, next) = self.from[asteroid];
+        let (_, next_middle, _) = foresight.terrain.asteroids[next];
+        // You can see the next one from here, and so jump there, unless it's far around.
+        let around = (up.angle_between(next_middle - middle) - 0.6).max(0.0);
+        // Which side of it you land on only matters if it's the last one.
+        let last = if next == self.goal_asteroid {
+            let landing = (middle - next_middle).angle_between(self.goal - next_middle);
+            landing * foresight.terrain.asteroids[next].2 / speed
+        } else {
+            0.0
+        };
+        around * radius / speed + seconds + last
+    }
+
+    /// Seconds from any place in space, at any speed.
+    fn estimate(&self, foresight: &Foresight, arena: (Vec3, f32), body: &Body) -> f32 {
+        let Some(attraction) = foresight.terrain.attraction(body.position) else {
+            return 0.0;
+        };
+        let asteroids = &foresight.terrain.asteroids;
+        let index = |entity| asteroids.iter().position(|it| it.0 == entity);
+        let nearest = index(attraction.asteroid).unwrap_or_default();
+        let (_, middle, radius) = asteroids[nearest];
+
+        // Turning on the boots, and falling to whatever is nearest.
+        let pull = movement::pull(&attraction, foresight.tuning).max(0.1);
+        let rising = body.velocity.dot(attraction.up);
+        let height = (attraction.height - RADIUS).max(0.0);
+        let fall = (rising + (rising * rising + 2.0 * pull * height).sqrt()) / pull;
+        let sliding = body.velocity - attraction.up * rising;
+        let landing =
+            middle + (body.position + sliding * fall - middle).normalize_or(attraction.up) * radius;
+        let falling = fall + self.on_foot(foresight, nearest, landing);
+
+        // Or flying on in a straight line.
+        let (direction, speed) = body.velocity.normalize_and_length();
+        let flying = (asteroids.iter().enumerate())
+            .filter_map(|(i, (_, middle, radius))| {
+                let way = meets(body.position, direction, *middle, radius + RADIUS)?;
+                (speed > 0.5).then_some((way, i))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(way, i)| {
+                let landing = body.position + direction * way;
+                way / speed + self.on_foot(foresight, i, landing)
+            });
+
+        // Nobody comes back from out there.
+        let (arena_middle, arena_radius) = arena;
+        let out = body.position.distance(arena_middle) / arena_radius;
+        let danger = 60.0 * (out - 0.7).max(0.0);
+        falling.min(flying.unwrap_or(f32::INFINITY)) + danger
+    }
+}
+
+/// Decides what every bot presses [`AHEAD`](super::AHEAD) seconds from now.
+pub fn think(
+    mut bots: Query<
+        (
+            &mut Bot,
+            &mut Planner,
+            &Number,
+            &Position,
+            &LinearVelocity,
+            &Pak,
+            &Grapple,
+        ),
+        Without<Dead>,
+    >,
+    terrain: Res<Terrain>,
+    tuning: Res<Tuning>,
+    map: Res<Map>,
+    tick: Res<CurrentTick>,
+) {
+    let arena = (map.middle, tuning.arena_radius);
+    for (mut bot, mut planner, number, position, velocity, pak, grapple) in &mut bots {
+        let mut body = Body::new(position.0, velocity.0, *pak, *grapple);
+        body.look = bot.keys.look;
+        // What it already decided can't be changed any more. So it thinks about where that
+        // leaves it.
+        let everything = Foresight {
+            terrain: &terrain,
+            tuning: &tuning,
+        };
+        let mut now = *tick;
+        for keys in &bot.decided {
+            everything.step(&mut body, keys, now);
+            now.0 += 1;
+        }
+        let Some((attraction, _)) = everything.ground(&mut body) else {
+            continue;
+        };
+
+        let planner = &mut *planner;
+        planner.foreseen = body.position;
+        planner.speeding = body.velocity;
+        planner.stayed.1 += 1;
+        if body.position.distance(planner.stayed.0) > SAME_PLACE {
+            planner.stayed = (body.position, 0);
+        }
+        // Not all of them in the same tick.
+        let turn = (number.0 as u32 * 3) % THINKS_EVERY;
+        let step = tick.1.step(tick.0);
+        if planner.plan.is_none() || (tick.begins_step() && step % THINKS_EVERY == turn) {
+            let seconds = planner.age as f32 / tick.1.per_second() as f32;
+            let reach = body.velocity.length() * HORIZON + 30.0;
+            let nearby = terrain.around(body.position, reach);
+            let foresight = Foresight {
+                terrain: &nearby,
+                tuning: &tuning,
+            };
+            let route = Route::new(&nearby, &tuning, planner.goal.unwrap_or(body.position));
+            let old = planner.plan.map(|plan| plan.after(seconds));
+            let (body, now) = body.in_steps(now);
+            let thought = Thought {
+                foresight,
+                arena,
+                route,
+                watched: planner.watched,
+                fight: planner.fight,
+                now,
+                restless: planner.stayed.1 as f32 / tick.1.per_second() as f32,
+            };
+            planner.plan = Some(thought.best(&body, old, &mut planner.random));
+            planner.age = 0;
+        }
+        let Some(plan) = planner.plan else {
+            continue;
+        };
+        let seconds = planner.age as f32 / tick.1.per_second() as f32;
+        let dt = 1.0 / tick.1.per_second() as f32;
+        bot.keys = plan.keys(
+            seconds,
+            &body,
+            attraction.up,
+            planner.watched,
+            tuning.pak_push,
+            dt,
+        );
+        planner.age += 1;
+    }
+}
+
+struct Thought<'a> {
+    foresight: Foresight<'a>,
+    arena: (Vec3, f32),
+    route: Route,
+    watched: Option<Vec3>,
+    fight: Option<Fight>,
+    now: CurrentTick,
+    /// Seconds since it got anywhere. The longer, the less it likes to stay, whatever it
+    /// thinks that is good for.
+    restless: f32,
+}
+
+impl Thought<'_> {
+    /// Seconds until it's there, with everything that speaks against it. Doesn't look closer
+    /// at what's clearly worse than the best so far.
+    fn cost(&self, plan: &Plan, body: &Body, best: f32) -> f32 {
+        let tuning = self.foresight.tuning;
+        let start = body.position;
+        let mut body = *body;
+        let mut now = self.now;
+        let before = body.pak.charges(now, tuning).floor();
+        let rate = now.1.per_second() as f32;
+        let mut used = 0.0;
+        let drifts_after = plan.drifts_after();
+        let ticks = (HORIZON * rate) as u32;
+        let moment = ticks / MOMENTS;
+        // Added up over the moments of a fight.
+        let mut trouble = 0.0;
+        let mut moments = 0.0;
+        for tick in 0..ticks {
+            let seconds = tick as f32 / rate;
+            if let Some(fight) = &self.fight
+                && tick % moment == moment - 1
+            {
+                trouble += self.trouble(fight, &body, seconds);
+                moments += 1.0;
+            }
+            if tick == ticks * 2 / 5 {
+                let guess = match self.fight {
+                    Some(_) => trouble / moments * HORIZON + used * CHARGE,
+                    None => seconds + self.route.estimate(&self.foresight, self.arena, &body),
+                };
+                if guess > best + CLEARLY {
+                    return guess;
+                }
+            }
+            if self.fight.is_none()
+                && seconds > drifts_after
+                && body.pak.pushing(now, tuning).is_none()
+                && let Some(arrives) = self.drift(&mut body, HORIZON - seconds)
+            {
+                if let Some(arrives) = arrives {
+                    return seconds + arrives + used * CHARGE;
+                }
+                break;
+            }
+            let Some((attraction, _)) = self.foresight.ground(&mut body) else {
+                break;
+            };
+            let keys = plan.keys(
+                seconds,
+                &body,
+                attraction.up,
+                self.watched,
+                tuning.pak_push,
+                1.0 / rate,
+            );
+            body.look = keys.look;
+            let began = body.pak.burst.map(|it| it.began_at);
+            self.foresight.step(&mut body, &keys, now);
+            if body.pak.burst.map(|it| it.began_at) != began {
+                used += 1.0;
+            }
+            now.0 += 1;
+            if self.fight.is_none() && body.position.distance(self.route.goal) < THERE {
+                return seconds + 1.0 / rate + used * CHARGE;
+            }
+        }
+        // The last charge is worth the most.
+        let price = if used >= before { 2.0 } else { 1.0 };
+        let staying = (1.0 - body.position.distance(start) / (2.0 * SAME_PLACE)).max(0.0);
+        let rest = self.route.estimate(&self.foresight, self.arena, &body);
+        let common = self.restless * staying + used * CHARGE * price;
+        let Some(fight) = &self.fight else {
+            return HORIZON + common + rest;
+        };
+        // Being far away is fine, but not being on the way to somewhere else.
+        let far = body.position.distance(fight.place) > fight.far;
+        let rest = if far { rest } else { (rest - 6.0).max(0.0) };
+        trouble / moments.max(1.0) * HORIZON + common + rest * 0.4
+    }
+
+    /// How bad a moment in a fight is, from about -1 to 3.
+    fn trouble(&self, fight: &Fight, body: &Body, seconds: f32) -> f32 {
+        let them = fight.place + fight.velocity * seconds.min(1.0);
+        let (way, distance) = (them - body.position).normalize_and_length();
+        let too_close = (1.0 - distance / fight.near).max(0.0);
+        let too_far = ((distance - fight.far) / fight.far).clamp(0.0, 1.5);
+        let visible = self.foresight.terrain.sees(body.position, them);
+        let cover = match (visible, fight.hide > 0.0) {
+            (true, _) => fight.hide,
+            (false, true) => 0.0,
+            (false, false) => 1.0,
+        };
+        // Whoever crosses their view quickly is hard to hit.
+        let crossing = (body.velocity - fight.velocity).reject_from(way).length();
+        too_close + too_far + cover - crossing.min(20.0) * 0.04
+    }
+
+    /// With nothing to pull or push it, everything that happens for a while is a straight
+    /// line. None if there's something in the way, or else when it arrives, if it does.
+    fn drift(&self, body: &mut Body, seconds: f32) -> Option<Option<f32>> {
+        let (direction, speed) = body.velocity.normalize_and_length();
+        let way = speed * seconds;
+        if !(self.foresight.terrain).is_clear(body.position, direction, way) {
+            return None;
+        }
+        let arrives = meets(body.position, direction, self.route.goal, THERE);
+        let arrives = arrives.filter(|it| *it < way).map(|it| it / speed);
+        body.place(body.position + direction * way);
+        Some(arrives)
+    }
+
+    fn best(&self, body: &Body, old: Option<Plan>, random: &mut Random) -> Plan {
+        let old = old.map(|plan| (self.cost(&plan, body, f32::INFINITY), plan));
+        let mut tried: Vec<(f32, Plan)> = old.into_iter().collect();
+        let mut best = old.map_or(f32::INFINITY, |it| it.0);
+        let mut try_out = |plan: Plan, tried: &mut Vec<(f32, Plan)>| {
+            let cost = self.cost(&plan, body, best);
+            best = best.min(cost);
+            tried.push((cost, plan));
+        };
+        for plan in self.obvious(body) {
+            try_out(plan, &mut tried);
+        }
+        for _ in 0..16 {
+            try_out(self.anything(body, random), &mut tried);
+        }
+        for _ in 0..4 {
+            if let Some(plan) = self.swing(body, random) {
+                try_out(plan, &mut tried);
+            }
+        }
+        // Then a little different from what worked best.
+        for _ in 0..2 {
+            tried.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for i in 0..6 {
+                let plan = varied(tried[i / 3].1, random);
+                try_out(plan, &mut tried);
+            }
+        }
+        let best = (tried.iter()).min_by(|a, b| a.0.total_cmp(&b.0));
+        let (cost, plan) = *best.expect("there's always something obvious");
+        match old {
+            Some((before, old)) if before < cost + STUBBORN => old,
+            _ => plan,
+        }
+    }
+
+    fn next_stop(&self, body: &Body) -> (Vec3, Vec3) {
+        let terrain = self.foresight.terrain;
+        let attraction = terrain.attraction(body.position);
+        let nearest = attraction.and_then(|it| {
+            let mut asteroids = terrain.asteroids.iter();
+            asteroids.position(|asteroid| asteroid.0 == it.asteroid)
+        });
+        let up = attraction.map_or(Vec3::Y, |it| it.up);
+        (
+            self.route.next_stop(terrain, nearest.unwrap_or_default()),
+            up,
+        )
+    }
+
+    /// What anyone would think of first.
+    fn obvious(&self, body: &Body) -> Vec<Plan> {
+        let (stop, up) = self.next_stop(body);
+        let there = (stop - body.position).reject_from(up).normalize_or_zero();
+        let part = Part {
+            seconds: 0.0,
+            aim: Aim::At(stop),
+            run: true,
+            boots: true,
+            jump: false,
+            pak: false,
+            grapple: false,
+        };
+        let mut plans = vec![
+            Plan([part; 3]),
+            Plan(
+                [Part {
+                    boots: false,
+                    ..part
+                }; 3],
+            ),
+            Plan([Part { jump: true, ..part }; 3]),
+        ];
+        // Around whatever is in the way.
+        for degrees in [-100.0_f32, -60.0, -30.0, 30.0, 60.0, 100.0] {
+            let aside = Quat::from_axis_angle(up, degrees.to_radians()) * there;
+            let first = Part {
+                seconds: 0.7,
+                aim: Aim::Along(aside),
+                ..part
+            };
+            plans.push(Plan([first, part, part]));
+        }
+        // Off to another asteroid, or just correcting the course.
+        for wait in [0.0, 0.15, 0.4] {
+            let first = Part {
+                seconds: wait,
+                jump: true,
+                ..part
+            };
+            let push = Part {
+                seconds: 0.5,
+                aim: Aim::Course(stop),
+                boots: false,
+                pak: true,
+                ..part
+            };
+            let fly = Part { pak: false, ..push };
+            plans.push(Plan([first, push, fly]));
+            plans.push(Plan([first, fly, fly]));
+            plans.push(Plan([first, push, Part { boots: true, ..fly }]));
+        }
+        // With a run-up, for when the pak is empty. Coming down on the far side is sure,
+        // staying in the air in between isn't, so there are a few to choose from.
+        for (run_up, aim) in [(0.4, stop), (1.0, stop), (0.4, stop + up * 20.0)] {
+            let aim = Aim::At(aim);
+            let first = Part {
+                seconds: run_up,
+                aim,
+                ..part
+            };
+            let leap = Part {
+                seconds: 0.1,
+                jump: true,
+                ..first
+            };
+            let fly = Part {
+                boots: false,
+                ..first
+            };
+            plans.push(Plan([first, leap, fly]));
+        }
+        plans
+    }
+
+    fn anything(&self, body: &Body, random: &mut Random) -> Plan {
+        let (stop, _) = self.next_stop(body);
+        let towards = (stop - body.position).normalize_or(Vec3::Y);
+        Plan([(); 3].map(|()| Part {
+            seconds: random.between(0.05, 1.2),
+            aim: if random.chance(0.4) {
+                Aim::Course(stop)
+            } else {
+                Aim::Along(
+                    (towards + random.direction() * random.between(0.0, 2.0)).normalize_or(towards),
+                )
+            },
+            run: true,
+            boots: random.chance(0.5),
+            jump: random.chance(0.4),
+            pak: random.chance(0.35),
+            grapple: false,
+        }))
+    }
+}
+
+impl Thought<'_> {
+    /// On to the rope somewhere along the way, around, and off again.
+    fn swing(&self, body: &Body, random: &mut Random) -> Option<Plan> {
+        let range = self.foresight.tuning.grapple_range;
+        if range <= 0.0 || body.velocity.length() < 5.0 {
+            return None;
+        }
+        let wait = random.between(0.0, 0.8);
+        let from = body.position + body.velocity * wait;
+        let (stop, _) = self.next_stop(body);
+        let asteroids = &self.foresight.terrain.asteroids;
+        let (_, middle, radius) = asteroids[(random.part() * asteroids.len() as f32) as usize];
+        let side = (from - middle).normalize_or(Vec3::Y) + random.direction() * 0.5;
+        let hook = middle + side.normalize_or(Vec3::Y) * (radius - 0.5);
+        if hook.distance(from) > range {
+            return None;
+        }
+        let before = Part {
+            seconds: wait,
+            aim: Aim::At(hook),
+            run: false,
+            boots: false,
+            jump: false,
+            pak: false,
+            grapple: false,
+        };
+        let on = Part {
+            seconds: random.between(0.2, 1.5),
+            grapple: true,
+            ..before
+        };
+        let after = Part {
+            aim: Aim::Course(stop),
+            run: true,
+            boots: random.chance(0.5),
+            ..before
+        };
+        Some(Plan([before, on, after]))
+    }
+}
+
+fn varied(mut plan: Plan, random: &mut Random) -> Plan {
+    for part in &mut plan.0 {
+        part.seconds = (part.seconds + random.between(-0.2, 0.2)).max(0.0);
+        if let Aim::Along(direction) = &mut part.aim {
+            *direction = (*direction + random.direction() * 0.3).normalize_or(*direction);
+        }
+    }
+    let part = &mut plan.0[(random.part() * 3.0) as usize];
+    if random.chance(0.3) {
+        part.boots = !part.boots;
+    } else if random.chance(0.3) {
+        part.pak = !part.pak;
+    }
+    plan
+}

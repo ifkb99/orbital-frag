@@ -2,6 +2,7 @@
 //! what machines tell each other, and how to host. Nothing here draws or reads a keyboard.
 
 pub mod arena;
+pub mod bots;
 #[cfg(not(target_family = "wasm"))]
 pub mod browsers;
 pub mod combat;

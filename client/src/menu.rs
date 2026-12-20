@@ -11,13 +11,20 @@ use bevy_egui::{
 use lightyear::prelude::client::Connecting;
 #[cfg(not(target_family = "wasm"))]
 use orbifrag_core::net::DEFAULT_PORT;
-use orbifrag_core::{net::ConnectionStatus, rules::Phase};
+use orbifrag_core::{
+    bots::Bot,
+    host::{self, MOST_PLAYERS},
+    net::ConnectionStatus,
+    player::Player,
+    rules::Phase,
+};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::command_line::find;
 #[cfg(target_family = "wasm")]
 use crate::web_page::find_server;
 use crate::{
+    dummies,
     input::{is_captured, set_captured},
     panel,
     play::{Mode, Switch},
@@ -68,6 +75,8 @@ enum Wish {
     Open(Screen),
     /// Back to where you choose what to play.
     Leave,
+    AddBot,
+    RemoveBots,
     #[cfg(not(target_family = "wasm"))]
     Quit,
 }
@@ -119,9 +128,10 @@ fn show(
     mut switch: ResMut<Switch>,
     mut status: ResMut<ConnectionStatus>,
     mut screen: ResMut<Screen>,
+    players: Query<Has<Bot>, With<Player>>,
     mut exit: MessageWriter<AppExit>,
     #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
-    #[cfg(target_family = "wasm")] mut commands: Commands,
+    mut commands: Commands,
 ) -> Result {
     if is_captured(&cursor) {
         screen.set_if_neq(Screen::Main);
@@ -159,7 +169,7 @@ fn show(
                 wish = match *screen {
                     Screen::Settings => show_settings(ui, &mut edited, &monitors),
                     Screen::Main if in_menu => show_start(ui, &mut edited, &mut status),
-                    Screen::Main => show_pause(ui, &mode, &status, busy),
+                    Screen::Main => show_pause(ui, &mode, &status, busy, &players),
                 };
                 settings.set_if_neq(edited);
             });
@@ -183,6 +193,13 @@ fn show(
             }
         }
         Some(Wish::Leave) => switch.to(Mode::Menu),
+        Some(Wish::AddBot) => commands.run_system_cached(host::add_bot),
+        Some(Wish::RemoveBots) => {
+            commands.run_system_cached(host::remove_bots);
+            if *mode == Mode::Solo {
+                commands.run_system_cached(dummies::spawn);
+            }
+        }
         #[cfg(not(target_family = "wasm"))]
         Some(Wish::Quit) => {
             exit.write(AppExit::Success);
@@ -255,12 +272,24 @@ fn show_start(
     wish
 }
 
-fn show_pause(ui: &mut Ui, mode: &Mode, status: &ConnectionStatus, busy: bool) -> Option<Wish> {
+fn show_pause(
+    ui: &mut Ui,
+    mode: &Mode,
+    status: &ConnectionStatus,
+    busy: bool,
+    players: &Query<Has<Bot>, With<Player>>,
+) -> Option<Wish> {
     let mut wish = None;
     // Still joining, or it went wrong.
     let connected = mode.decides() || status.0.is_empty();
     if connected && button(ui, "Play") {
         wish = Some(Wish::Play);
+    }
+    if mode.decides() && players.iter().len() < MOST_PLAYERS && button(ui, "Add a bot") {
+        wish = Some(Wish::AddBot);
+    }
+    if mode.decides() && players.iter().any(|is_bot| is_bot) && button(ui, "Send the bots away") {
+        wish = Some(Wish::RemoveBots);
     }
     if !connected && !busy && button(ui, "Try again") {
         #[cfg(not(target_family = "wasm"))]

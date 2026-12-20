@@ -166,20 +166,37 @@ pub struct Attraction {
 impl AsteroidField<'_, '_> {
     /// The asteroid with the closest surface.
     pub fn attraction(&self, from: Vec3) -> Option<Attraction> {
-        self.asteroids
-            .iter()
-            .map(|(asteroid, position, &Asteroid { radius, .. })| {
-                let offset = from - position.0;
-                Attraction {
-                    asteroid,
-                    radius,
-                    up: offset.try_normalize().unwrap_or(Vec3::Y),
-                    height: offset.length() - radius,
-                }
-            })
-            .min_by(|a, b| a.height.total_cmp(&b.height))
+        let asteroids = self.asteroids.iter();
+        strongest(
+            asteroids.map(|(it, at, asteroid)| (it, at.0, asteroid.radius)),
+            from,
+        )
     }
 }
+
+/// Of asteroids with their middle and their radius. Bots ask it about places where they
+/// aren't yet.
+pub fn strongest(
+    asteroids: impl Iterator<Item = (Entity, Vec3, f32)>,
+    from: Vec3,
+) -> Option<Attraction> {
+    asteroids
+        .map(|(asteroid, position, radius)| {
+            let offset = from - position;
+            Attraction {
+                asteroid,
+                radius,
+                up: offset.try_normalize().unwrap_or(Vec3::Y),
+                height: offset.length() - radius,
+            }
+        })
+        .min_by(|a, b| a.height.total_cmp(&b.height))
+}
+
+/// Feet closer than this to the ground, in m, count as standing on it.
+pub const REACH: f32 = 0.1;
+/// Anything steeper is a wall. The cosine of 46 degrees.
+pub const FLAT_ENOUGH: f32 = 0.695;
 
 /// Finds out what everyone is standing on. It has to run in every tick before anything
 /// that reads [`Footing`], so that there's nothing to rewind.
@@ -189,10 +206,6 @@ pub fn find_footing(
     structures: Query<(), With<Built>>,
     space: SpatialQuery,
 ) {
-    /// Feet closer than this to the ground, in m, count as standing on it.
-    const REACH: f32 = 0.1;
-    /// Anything steeper is a wall. The cosine of 46 degrees.
-    const FLAT_ENOUGH: f32 = 0.695;
     /// A little smaller than the body, so that it doesn't start out touching the ground, or
     /// the wall next to it.
     const SMALLER: f32 = 0.05;
