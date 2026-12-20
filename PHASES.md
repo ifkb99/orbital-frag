@@ -297,7 +297,7 @@ What matters most, first:
 
 **Health**
 
-- Two new server settings, both 0 until a playtest says otherwise: `health_recovery` (how much comes back each second) and `health_for_kill`.
+- Two new server settings, both 0 until a playtest says otherwise: `health_recovery` (how much comes back each second) and `health_for_kill`. After the first playtests with bots, a kill gives 50.
 
 **The playtest**
 
@@ -537,7 +537,7 @@ What each of four players downloads and uploads while everyone runs, turns and s
 | 240 fps | 146 down, 45 up | 29 down, 6 up |
 | 60 fps, standing still | 33 down, 5 up | 9 down, 4 up |
 
-General compression (LZ4) saved only 1 or 2 more on top of packed inputs.
+General compression (LZ4) saved only 1 or 2 more on top of packed inputs. Tried again on 20 December, with packets bundled and lightyear's own LZ4 on every connection: at most 1% less, also with 36 bullets in flight. Most packets are under the 128 bytes where it starts, and the rest are numbers that don't repeat. Quantizing positions would do more, but nothing needs it at 30 to 50 kB/s.
 
 After that:
 
@@ -579,12 +579,14 @@ All of this was measured on one fast computer, with players who have no window. 
 3. **Done.** A fight: it sees and hears what a player could, its aim starts off target and settles, and it picks weapons by distance. One level only. "Add a bot" is in the menu when you practise alone or host, and the debug menu says what each bot is doing and why.
    - **After the playtest:** players are astronauts now, with the gun they hold and boots that glow while they're on. The glow grows with distance, so you can tell from the next asteroid. The trim and the glow are one paint per player, ready for team colours (the practice dummies wear them). Shots and blasts hit a box around the astronaut that turns with where they look, not the ball they roll on, so a shot just beside the shoulders misses now; the shotgun spread went from 6° to 5° so that it still wins up close. Health packs came too (Phase 10), and bots fetch them.
 4. Three levels, and a habit for each bot.
-5. **A first version.** Bots on the server: `bots` in `server.toml` (4 by default) fills any match others can join up to that many players while at least one person is there. A bot leaves when someone joins, one comes back when someone leaves, and they all go when nobody is left. Not measured on the VPS yet, and the debug menu's bot buttons give way to the setting when it isn't 0.
+5. **A first version.** Bots on the server: `bots` in `server.toml` (4 by default) fills any match others can join up to that many players while at least one person is there. A bot leaves when someone joins, one comes back when someone leaves, and they all go when nobody is left. Not measured on the VPS yet. `bot_mode` 1 keeps `bots` bots instead, who only make room when the server is full. Only `orbifrag-server` adds them by itself; whoever hosts from the menu adds them there.
 6. Bots against bots in fast-forward, as a report.
 
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
+
+Next for playing with strangers: chat, and server commands for admins (31 to 33 in `IDEAS.md`). Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), a kill feed in the top right, and settings from outside the image (`SERVER.md`).
 
 ## Decided
 

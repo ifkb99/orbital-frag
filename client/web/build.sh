@@ -19,6 +19,9 @@ fi
 # of calls per second. Exporting the function for it turns that off, which nearly doubles the
 # frame rate on slow computers.
 cargo rustc --profile web --target wasm32-unknown-unknown -p orbifrag -- -C link-arg=--export=__wasm_call_ctors
+# No wasm-opt: measured on 20 December 2026 with Binaryen 134, -Oz makes the file a quarter smaller
+# (55 to 42 MB) but the brotli download 6% bigger (7.9 to 8.4 MB), and -Os the same. It removes
+# the repetition that brotli would have found.
 wasm-bindgen --target web --no-typescript --remove-name-section --out-name orbifrag --out-dir client/web/pkg \
   target/wasm32-unknown-unknown/web/orbifrag.wasm
 echo "Built client/web/pkg: $(du -h client/web/pkg/*.wasm | cut -f1), $(gzip -c client/web/pkg/*.wasm | wc -c | numfmt --to=iec) to download with compression"

@@ -1,7 +1,8 @@
 ORBIFRAG
 
 Start orbifrag (orbifrag.exe on Windows). The menu lets you join, host or
-practise. The address that's already filled in is the public server.
+practise. The address that's already filled in is the public server. Type your
+name at the top, or the server picks one for you.
 
 Windows warns about programs it doesn't know. To start the game anyway, click
 "More info", then "Run anyway".
@@ -25,6 +26,11 @@ Playing on your own network
   type it in and click "Join". If that doesn't work, the host's firewall has to let
   in UDP port 5888. Windows asks about it the first time: allow private networks.
   Everyone needs the same version of the game.
+
+Updates
+  When a new version is out, the menu says so. "Update and restart" downloads it
+  and starts it. Settings you changed in server.toml stay, and so does a map you
+  changed. Everyone needs the same version to play together.
 
 Files
   server.toml       the rules for matches you host, with an explanation for each

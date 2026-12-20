@@ -32,6 +32,7 @@ use crate::{
         FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES, SHARPNESSES,
         VOLUMES,
     },
+    update::{self, Updates},
 };
 
 const WIDTH: f32 = 300.0;
@@ -131,6 +132,7 @@ fn show(
     players: Query<Has<Bot>, With<Player>>,
     mut exit: MessageWriter<AppExit>,
     #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
+    mut updates: ResMut<Updates>,
     mut commands: Commands,
 ) -> Result {
     if is_captured(&cursor) {
@@ -168,7 +170,10 @@ fn show(
                 let mut edited = settings.clone();
                 wish = match *screen {
                     Screen::Settings => show_settings(ui, &mut edited, &monitors),
-                    Screen::Main if in_menu => show_start(ui, &mut edited, &mut status),
+                    Screen::Main if in_menu => {
+                        show_updates(ui, &mut updates);
+                        show_start(ui, &mut edited, &mut status)
+                    }
                     Screen::Main => show_pause(ui, &mode, &status, busy, &players),
                 };
                 settings.set_if_neq(edited);
@@ -216,10 +221,94 @@ fn button(ui: &mut Ui, text: &str) -> bool {
         .clicked()
 }
 
+/// A newer version, if there is one, and which one this is.
+fn show_updates(ui: &mut Ui, updates: &mut Updates) {
+    if updates.newest.is_some() {
+        ui.vertical_centered(|ui| ui.label("A new version is out."));
+        let text = if cfg!(target_family = "wasm") {
+            "Load the new version"
+        } else if updates.installing() {
+            "Downloading the new version..."
+        } else {
+            "Update and restart"
+        };
+        let button = Button::new(RichText::new(text).size(17.0));
+        let enabled = !updates.installing();
+        if ui
+            .add_enabled_ui(enabled, |ui| {
+                ui.add_sized([ui.available_width(), 34.0], button)
+            })
+            .inner
+            .clicked()
+        {
+            updates.install();
+        }
+    }
+    if !updates.trouble.is_empty() {
+        ui.label(RichText::new(&updates.trouble).color(Color32::from_rgb(224, 176, 128)));
+    }
+    if let Some(commit) = update::COMMIT {
+        ui.vertical_centered(|ui| {
+            let version = format!("Version {}", &commit[..commit.len().min(7)]);
+            ui.label(RichText::new(version).small().weak());
+        });
+    }
+    if updates.newest.is_some() || !updates.trouble.is_empty() {
+        ui.add_space(6.0);
+    }
+}
+
+/// Others see it on the scoreboard, in the kill feed and in announcements.
+fn ask_for_name(ui: &mut Ui, settings: &mut LocalSettings) {
+    ui.label("Your name:");
+    ui.add(
+        egui::TextEdit::singleline(&mut settings.name)
+            .char_limit(host::LONGEST_NAME)
+            .hint_text("Chosen for you if empty")
+            .desired_width(f32::INFINITY),
+    );
+    if let Some((verdict, accepted)) = name_verdict(&settings.name) {
+        let color = if accepted {
+            Color32::from_rgb(150, 200, 140)
+        } else {
+            Color32::from_rgb(224, 176, 128)
+        };
+        ui.label(RichText::new(verdict).size(13.0).color(color));
+    }
+    ui.add_space(6.0);
+}
+
+/// What the server will make of a name, by the same rules. Whether it's taken only the
+/// server knows. None while nothing is typed.
+fn name_verdict(typed: &str) -> Option<(String, bool)> {
+    if typed.trim().is_empty() {
+        return None;
+    }
+    let as_typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(match host::clean_name(typed) {
+        Some(name) if name == as_typed => (
+            "Fine. If someone has it already, a number is added.".into(),
+            true,
+        ),
+        Some(name) => (
+            format!("Others will see \"{name}\": only A to Z, digits and {ALLOWED} work."),
+            false,
+        ),
+        None => (
+            format!("None of this works, so you get a name. Only A to Z, digits and {ALLOWED}."),
+            false,
+        ),
+    })
+}
+
+/// The punctuation that names can have, as [`host::clean_name`] decides.
+const ALLOWED: &str = "- _ . ' ! ? # & + * ( ) [ ]";
+
 /// The first time, the page around the game has these buttons instead.
 #[cfg(target_family = "wasm")]
-fn show_start(ui: &mut Ui, _: &mut LocalSettings, _: &mut ConnectionStatus) -> Option<Wish> {
+fn show_start(ui: &mut Ui, settings: &mut LocalSettings, _: &mut ConnectionStatus) -> Option<Wish> {
     let mut wish = None;
+    ask_for_name(ui, settings);
     if button(ui, "Play online") {
         wish = Some(Wish::PlayOnline);
     }
@@ -239,6 +328,7 @@ fn show_start(
     status: &mut ConnectionStatus,
 ) -> Option<Wish> {
     let mut wish = None;
+    ask_for_name(ui, settings);
     ui.label("Address of the server, or of whoever hosts:");
     let typed =
         ui.add(egui::TextEdit::singleline(&mut settings.address).desired_width(f32::INFINITY));
@@ -433,4 +523,24 @@ fn resolutions(monitors: &Query<&Monitor>, fullscreen: bool) -> Vec<Option<(u32,
     std::iter::once(None)
         .chain(sizes.into_iter().map(Some))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_says_what_will_become_of_a_name() {
+        assert_eq!(name_verdict("  "), None);
+        assert!(name_verdict(" Ana  the  rocket ").unwrap().1);
+        let (verdict, accepted) = name_verdict("Zoë").unwrap();
+        assert!(!accepted && verdict.contains("\"Zo\""), "{verdict}");
+        assert!(!name_verdict("東京").unwrap().1);
+        // Every character it names works.
+        let allowed: String = ALLOWED.split(' ').collect();
+        assert_eq!(
+            host::clean_name(&allowed).as_deref(),
+            Some(allowed.as_str())
+        );
+    }
 }

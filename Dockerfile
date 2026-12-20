@@ -38,8 +38,11 @@ USER player
 WORKDIR /home/player
 COPY server.toml map.toml ./
 # The server writes here how browsers can join, and the website shows it to them.
-RUN mkdir browsers
+RUN mkdir browsers settings
 VOLUME /home/player/browsers
+# Settings and a map from outside, over the ones above (SERVER.md). Usually mounted
+# read-only from the machine.
+VOLUME /home/player/settings
 # The second one is for browsers.
 EXPOSE 5888/udp 5889/udp
 # lightyear reports every input that reaches the server late as an error, in ten long
@@ -60,9 +63,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends brotli && rm -r
 COPY map.toml .
 COPY core core
 COPY client client
+# Which commit this is, so the game can tell when there's a newer one (client/src/update.rs).
+# Only here, just before the game itself is built, so that the engine stays cached.
+ARG ORBIFRAG_COMMIT
 # nginx sends the .gz and .br files as they are, so they can be compressed as far as possible.
 # Brotli makes the game a third smaller than gzip does, and takes a minute.
 RUN touch core/src/lib.rs client/src/main.rs && client/web/build.sh && rm client/web/build.sh \
+  && echo "$ORBIFRAG_COMMIT" > client/web/version.txt \
   && find client/web -type f -exec gzip -9 -k {} + && brotli -q 11 --lgwin=24 client/web/pkg/*.wasm
 
 FROM nginx:alpine AS web
@@ -97,6 +104,9 @@ RUN cargo build --profile download --locked -p orbifrag
 COPY map.toml .
 COPY core core
 COPY client client
+# Which commit this is, so the game can tell when there's a newer one (client/src/update.rs).
+# Only here, just before the game itself is built, so that the engine stays cached.
+ARG ORBIFRAG_COMMIT
 RUN touch core/src/lib.rs client/src/main.rs \
   && cargo build --profile download --locked -p orbifrag
 COPY server.toml map.toml downloads/HOW_TO_PLAY.txt orbifrag/
@@ -114,6 +124,9 @@ RUN cargo build --profile download --locked -p orbifrag --target x86_64-pc-windo
 COPY map.toml .
 COPY core core
 COPY client client
+# Which commit this is, so the game can tell when there's a newer one (client/src/update.rs).
+# Only here, just before the game itself is built, so that the engine stays cached.
+ARG ORBIFRAG_COMMIT
 RUN touch core/src/lib.rs client/src/main.rs \
   && cargo build --profile download --locked -p orbifrag --target x86_64-pc-windows-gnu
 COPY server.toml map.toml downloads/HOW_TO_PLAY.txt orbifrag/

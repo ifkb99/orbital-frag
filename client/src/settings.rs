@@ -25,6 +25,8 @@ pub struct LocalSettings {
     pub volume: f32,
     /// Where to join, as last typed.
     pub address: String,
+    /// What others see. Without one, the host picks one.
+    pub name: String,
 }
 
 pub const SENSITIVITIES: RangeInclusive<f32> = 0.5..=40.0;
@@ -48,6 +50,7 @@ impl Default for LocalSettings {
             volume: 0.7,
             // The public server.
             address: "72.62.114.183".into(),
+            name: String::new(),
         }
     }
 }
@@ -106,6 +109,8 @@ impl LocalSettings {
     }
 
     fn save(&self) {
+        #[cfg(target_family = "wasm")]
+        storage::write_name(&self.name);
         let result = toml::to_string(self)
             .map_err(|error| error.to_string())
             .and_then(|text| storage::write(&text));
@@ -182,6 +187,13 @@ mod storage {
             .set_item(KEY, text)
             .map_err(|_| "this browser has no room for them".into())
     }
+
+    /// For the page around the game, which asks for it before the game starts.
+    pub fn write_name(name: &str) {
+        if let Some(storage) = storage() {
+            let _ = storage.set_item("orbifrag-name", name);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +207,7 @@ mod tests {
             fullscreen: true,
             resolution: Some((2560, 1440)),
             address: "192.168.1.20:7000".into(),
+            name: "Ana \"the rocket\"".into(),
             ..default()
         };
         for settings in [settings, LocalSettings::default()] {

@@ -88,10 +88,15 @@ jobs:
           platforms: linux/amd64
           push: ${{ matrix.target != 'tests' }}
           tags: ${{ env.IMAGE }}:${{ matrix.target }}-${{ github.sha }}
+          # The browser version compares it with the site's version.txt.
+          build-args: ${{ matrix.target == 'web' && format('ORBIFRAG_COMMIT={0}', github.sha) || '' }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          # Pull requests can't share theirs with main, so it would only take up space.
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,scope={0},mode=max', matrix.target) || '' }}
+          # In the registry, next to the images: GitHub's own cache holds 10 GB, less than the
+          # engine in all its builds, and pull requests can't share theirs with anyone. Here
+          # they can, so the next pull request starts from the last one's tests. A pull request
+          # from a fork can't write, and builds without saving.
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.target }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.target }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
 
   downloads:
     if: github.event_name != 'pull_request'
@@ -101,16 +106,25 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
-      # Without a cache, because GitHub has no room for two more copies of the engine.
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v7
         with:
           context: .
           target: ${{ matrix.target }}
           platforms: linux/amd64
           outputs: type=local,dest=out
+          # The game compares it with the release's version.toml.
+          build-args: ORBIFRAG_COMMIT=${{ github.sha }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.target }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:cache-${{ matrix.target }},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
@@ -189,3 +203,18 @@ jobs:
           fi
           # Only these. Docker also leaves records of the builds there.
           gh release upload newest files/orbifrag-* --clobber
+          # Last, so that the games only hear of the new version once all of it is there. They
+          # check each download against it, so one replaced while they download is refused.
+          sum() { sha256sum "files/$1" | cut -d ' ' -f 1; }
+          cat > version.toml <<END
+          commit = "$GITHUB_SHA"
+
+          [downloads.linux]
+          file = "orbifrag-linux.tar.gz"
+          sha256 = "$(sum orbifrag-linux.tar.gz)"
+
+          [downloads.windows]
+          file = "orbifrag-windows.zip"
+          sha256 = "$(sum orbifrag-windows.zip)"
+          END
+          gh release upload newest version.toml --clobber

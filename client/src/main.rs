@@ -31,6 +31,7 @@ mod sound;
 mod sound_scenes;
 mod structures;
 mod synth;
+mod update;
 mod view;
 mod voice;
 #[cfg(target_family = "wasm")]
@@ -57,7 +58,12 @@ fn main() -> AppExit {
         trouble: default(),
     };
 
-    let settings = LocalSettings::load();
+    #[cfg_attr(not(target_family = "wasm"), expect(unused_mut))]
+    let mut settings = LocalSettings::load();
+    #[cfg(target_family = "wasm")]
+    if let Some(name) = web_page::name() {
+        settings.name = name;
+    }
     let mut app = App::new();
     app.add_plugins((
         window(&settings),
@@ -103,6 +109,7 @@ fn presentation(app: &mut App) {
         sound::plugin,
         hud::plugin,
         panel::plugin,
+        update::plugin,
         menu::plugin,
         settings::plugin,
         #[cfg(not(target_family = "wasm"))]
