@@ -161,7 +161,7 @@ machine_gun_recoil = 0.85
 machine_gun_magazine = 20.0
 
 # Seconds that reloading takes.
-machine_gun_reload = 2.0
+machine_gun_reload = 1.33
 
 # ---- Health ----
 
