@@ -413,7 +413,7 @@ fn drifting_out_of_the_arena_kills_you() {
     game.input(|input| input.boots = false);
     game.run(1.0);
     assert!(game.app.world().get::<Dead>(game.player).is_some());
-    game.run(2.0);
+    game.run(f64::from(Tuning::default().respawn_delay) + 0.5);
     assert!(game.height(0) < 1.0, "{} m up", game.height(0));
 }
 
@@ -713,7 +713,7 @@ fn holding_the_key_through_a_respawn_saves_the_charge() {
     let mut game = floating();
     game.input(|input| input.pak = true);
     game.set(Position(Vec3::X * 400.0));
-    game.run(3.0);
+    game.run(f64::from(Tuning::default().respawn_delay) + 1.5);
     let tick = *game.app.world().resource::<CurrentTick>();
     let charges = game.get::<Pak>().charges(tick, &Tuning::default());
     assert_eq!((charges, game.get::<Pak>().burst), (2.0, None));
@@ -1359,7 +1359,7 @@ fn dying_respawns_you_at_home_with_full_health() {
     game.run(0.5);
     let world = game.app.world();
     assert!(world.get::<Dead>(dummy).is_some(), "should be dead");
-    game.run(1.5);
+    game.run(f64::from(Tuning::default().respawn_delay));
     let world = game.app.world();
     assert!(world.get::<Dead>(dummy).is_none(), "should be back");
     assert_eq!(game.health(dummy), FULL_HEALTH);

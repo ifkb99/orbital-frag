@@ -128,7 +128,7 @@ impl Default for Tuning {
             match_minutes: 10.0,
             countdown: 5.0,
             results_delay: 12.0,
-            respawn_delay: 1.5,
+            respawn_delay: 5.0,
             arena_radius: 300.0,
             cover: 2.0,
             tick_rate: 64.0,

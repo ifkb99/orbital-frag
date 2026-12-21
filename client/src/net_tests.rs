@@ -1289,7 +1289,7 @@ fn shoot_the_host(trouble: Trouble) {
         assert!(game.get::<Dead>(machine, host).is_some(), "on {machine}");
         assert!(game.shown(machine).hurt.last().unwrap().2);
     }
-    game.run(1.8);
+    game.run(Tuning::default().respawn_delay + 0.3);
     for machine in 0..2 {
         assert!(game.get::<Dead>(machine, host).is_none(), "on {machine}");
         assert_eq!(game.get::<Health>(machine, host), Some(Health(FULL_HEALTH)));

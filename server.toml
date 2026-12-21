@@ -216,7 +216,7 @@ countdown = 5.0
 results_delay = 12.0
 
 # Seconds between dying and coming back.
-respawn_delay = 1.5
+respawn_delay = 5.0
 
 # Drift further than this from the middle of the arena, in m, and you die.
 arena_radius = 300.0
