@@ -45,7 +45,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0012;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0013;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -154,6 +154,12 @@ pub struct Chat {
 
 pub struct ChatChannel;
 
+/// From the host to someone it removes from the match, with why. Their game leaves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Farewell {
+    pub reason: String,
+}
+
 impl MapEntities for News {
     fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
         match self {
@@ -237,6 +243,9 @@ fn protocol(app: &mut App) {
     })
     .add_direction(NetworkDirection::ServerToClient);
     app.register_message::<Chat>()
+        .add_direction(NetworkDirection::ServerToClient);
+    // On the same channel, so it comes after what was said before.
+    app.register_message::<Farewell>()
         .add_direction(NetworkDirection::ServerToClient);
     app.add_message::<Chat>();
 }

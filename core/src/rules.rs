@@ -66,6 +66,11 @@ impl Phase {
 #[derive(Component)]
 pub struct Practice;
 
+/// On the [`Phase`]'s entity when an admin wants a new match: it ends the current one as if
+/// it was over, without results.
+#[derive(Component)]
+pub struct Restart;
+
 /// On players who just joined, or whom the host hasn't heard from lately. Nobody starts a
 /// match with them. Only exists on the host.
 #[derive(Component)]
@@ -95,13 +100,17 @@ pub fn lives_for_latecomer(scores: impl Iterator<Item = Score>) -> u32 {
 
 /// Moves on to the next phase when it's time. Only on the host.
 pub fn advance(
-    phase: Single<(&mut Phase, Has<Practice>)>,
+    mut commands: Commands,
+    phase: Single<(Entity, &mut Phase, Has<Practice>, Has<Restart>)>,
     mut players: Query<(&Name, &mut Score, Option<&mut Dead>), With<Player>>,
     present: Query<(), (With<Player>, Without<Absent>)>,
     tick: Res<CurrentTick>,
     tuning: Res<Tuning>,
 ) {
-    let (mut phase, practice) = phase.into_inner();
+    let (shared, mut phase, practice, restart) = phase.into_inner();
+    if restart {
+        commands.entity(shared).remove::<Restart>();
+    }
     let now = tick.0;
     let count = players.iter().len();
     let enough = present.iter().len() >= FEWEST_PLAYERS;
@@ -109,6 +118,7 @@ pub fn advance(
     let next = match *phase {
         _ if practice || lives == 0 => Phase::Endless,
         Phase::Endless => Phase::Waiting,
+        _ if restart => Phase::Waiting,
         Phase::Waiting | Phase::Countdown { .. } if !enough => Phase::Waiting,
         Phase::Waiting => Phase::Countdown {
             ends_at: tick.after(tuning.countdown).max(now + 1),
@@ -154,6 +164,7 @@ pub fn advance(
         }
     }
     match next {
+        _ if restart => info!("The match starts again"),
         Phase::Playing { .. } => info!("The match begins, with {count} players"),
         Phase::Results { .. } => {
             let mut standings: Vec<_> = (players.iter())

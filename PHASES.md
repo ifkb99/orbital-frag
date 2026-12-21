@@ -622,11 +622,19 @@ The question it answers: does the music make a fight feel bigger without coverin
 - `/mute NAME` hides someone's lines on your machine, `/unmute NAME` shows them again. Other lines starting with `/` stay on your machine, for the admin commands to come.
 - Bots don't talk.
 
+## Phase 16: Server commands (built, needs a try on the VPS)
+
+- `docker compose exec server orbifrag-server command status`, or `console` for several. The commands go through a socket file in the server's folder that only its user can use, so whoever can log in to the VPS is the admin and nothing needs a password. A server started in a terminal also reads commands typed there.
+- `status`, `kick NAME`, `restart`, `map`, `say TEXT`, `settings`, and any setting by name: `bots` shows it, `bots 2` changes it until the server restarts. `tick_rate` only counts at the start. `SERVER.md` has the list.
+- A kicked player's game leaves and says why, and the others see it in the chat. The server removes their player at once, so a changed game that doesn't leave can only watch. They can join again: no ban yet.
+- `restart` ends the match like time running out, but without results: scores reset, whoever was out plays again, and the countdown starts once there are enough players.
+- Every command and answer goes to the log. The same commands can come from the chat later (33), once there's a safe way to tell who's an admin.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
 
-Next for playing with strangers: server commands for admins (32 and 33 in `IDEAS.md`). Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), chat, a kill feed in the top right, and settings from outside the image (`SERVER.md`).
+Next for playing with strangers: commands in the game for admins (33 in `IDEAS.md`), or a vote among the players. Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), chat, commands from the server's machine, a kill feed in the top right, and settings from outside the image (`SERVER.md`).
 
 ## Decided
 

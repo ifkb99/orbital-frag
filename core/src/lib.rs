@@ -1,6 +1,8 @@
 //! Everything the client and the server share: the match as it's simulated, its settings,
 //! what machines tell each other, and how to host. Nothing here draws or reads a keyboard.
 
+#[cfg(not(target_family = "wasm"))]
+pub mod admin;
 pub mod arena;
 pub mod bots;
 #[cfg(not(target_family = "wasm"))]

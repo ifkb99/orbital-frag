@@ -113,6 +113,8 @@ Optional: a name instead of the number. In Cloudflare's DNS settings, add an A r
   `~/orbifrag-deploy/settings/server.toml` on the VPS, then `docker compose restart server`. A `settings/map.toml`
   there replaces the map as soon as you save it. `compose.yml` mounts that folder read-only, and a deploy leaves it
   alone. [SERVER.md](../SERVER.md) explains every setting.
+- **Run the match** (who's there, kick someone, more bots for now, a new match): `cd ~/orbifrag-deploy && docker
+  compose exec server orbifrag-server console`, then `help`. [SERVER.md](../SERVER.md#commands) lists the commands.
 - **Look at the logs**: `cd ~/orbifrag-deploy && docker compose logs -f server`
 - **Roll back**: Actions → the Deploy run of the commit you want → re-run the **deploy** job. Or on the VPS:
   `~/orbifrag-deploy/deploy.sh <commit sha>`, with all 64 characters (`git rev-parse HEAD`).
