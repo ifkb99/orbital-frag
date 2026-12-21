@@ -90,7 +90,8 @@ RUN cargo test --release --locked --workspace
 COPY . .
 # The network tests need a machine to themselves, so they only run while developing.
 RUN touch core/src/lib.rs server/src/main.rs client/src/main.rs \
-  && cargo test --release --locked --workspace -- --skip net_tests
+  && cargo test --release --locked --workspace -- --skip net_tests \
+  && cargo test --release --locked -p lightyear_transport --lib
 
 # ---- The desktop version, to download ----
 

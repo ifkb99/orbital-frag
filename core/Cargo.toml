@@ -26,3 +26,7 @@ toml = "1.2"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 lightyear = { workspace = true, features = ["udp", "webtransport_self_signed"] }
 time = "0.3"
+
+[dev-dependencies]
+# How lightyear packs messages, to measure them.
+postcard = { version = "1.2", default-features = false }

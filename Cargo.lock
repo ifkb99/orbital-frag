@@ -6290,6 +6290,7 @@ dependencies = [
  "bevy",
  "bevy_replicon",
  "lightyear",
+ "postcard",
  "serde",
  "time",
  "toml",

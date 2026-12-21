@@ -19,6 +19,8 @@ pub enum ChannelReceiveError {
     MissingMessageId,
     #[error("fragmented message declared an invalid fragment count: {num_fragments}")]
     InvalidFragmentCount { num_fragments: u64 },
+    #[error("too many fragmented messages are already being reassembled")]
+    TooManyFragmentedMessages,
     #[error("fragment index {fragment_index} is outside fragment count {num_fragments}")]
     InvalidFragmentIndex {
         fragment_index: u64,

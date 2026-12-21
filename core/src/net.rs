@@ -337,3 +337,23 @@ fn apply_inputs(mut players: Query<(&ActionState<PlayerInput>, &mut PlayerInput)
         input.set_if_neq(state.0.clone());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SharedMap;
+    use crate::map::{BUILT_IN, Map};
+
+    /// The map reaches each player in one message, in pieces of about 1100 bytes, and the
+    /// patched lightyear in vendor/ turns away a message of more than 128 pieces. Our map stays
+    /// far below that, so that maps people make can be much bigger and still arrive.
+    #[test]
+    fn the_map_arrives_in_a_few_pieces() {
+        let map = SharedMap(Map::read(BUILT_IN).unwrap());
+        let bytes = postcard::experimental::serialized_size(&map).unwrap();
+        let pieces = bytes.div_ceil(1100);
+        assert!(
+            pieces <= 128 / 8,
+            "the map is {bytes} bytes, in {pieces} pieces"
+        );
+    }
+}

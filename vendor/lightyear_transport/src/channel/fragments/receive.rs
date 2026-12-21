@@ -13,10 +13,16 @@ use crate::packet::error::PacketError;
 use crate::packet::message::{FragmentCompression, FragmentData, MessageId};
 use crate::packet::packet::FRAGMENT_SIZE;
 
-/// Orbifrag: the most fragments a message may claim, about 5 MB. The count comes from whoever
+/// Orbifrag: the most fragments a message may claim, about 150 KB. The count comes from whoever
 /// sent the packet, and room for the whole message is reserved when its first fragment arrives.
-/// Without this, one small packet claiming 2^40 fragments ended the program.
-pub(crate) const MAX_FRAGMENTS: usize = 4096;
+/// Without this, one small packet claiming 2^40 fragments ended the program. Orbifrag's largest
+/// message, the map, had 4 fragments; orbifrag-core's tests check maps stay well under this.
+pub(crate) const MAX_FRAGMENTS: usize = 128;
+/// Orbifrag: the most messages that may be half received at once, in one channel of one
+/// connection. Otherwise many small packets could each reserve room for a message of their own.
+/// Generous, because a fragment turned away here has still been acknowledged, so on a reliable
+/// channel its message would never arrive.
+pub(crate) const MAX_PENDING: usize = 16;
 use bytes::Bytes;
 use core::time::Duration;
 use lightyear_core::tick::Tick;
@@ -84,6 +90,9 @@ impl FragmentReceiver {
         let message_id = fragment.message_id;
         let fragment_compression = fragment.compression;
         if !self.fragment_messages.contains_key(&message_id) {
+            if self.fragment_messages.len() >= MAX_PENDING {
+                return Err(ChannelReceiveError::TooManyFragmentedMessages);
+            }
             let constructor =
                 FragmentConstructor::new(remote_sent_tick, num_fragments, self.fragment_size)?;
             self.fragment_messages.insert(message_id, constructor);
@@ -284,9 +293,9 @@ fn map_fragment_decompression_error(error: PacketError) -> ChannelReceiveError {
 #[cfg(test)]
 mod tests {
     use crate::channel::fragments::FragmentSender;
-    use crate::packet::message::FragmentIndex;
     #[cfg(feature = "compression_lz4")]
     use crate::packet::compression::CompressionScratch;
+    use crate::packet::message::FragmentIndex;
 
     use super::*;
 
@@ -335,6 +344,34 @@ mod tests {
                 Err(ChannelReceiveError::InvalidFragmentCount { .. })
             ));
         }
+    }
+
+    /// Nor may many small packets, each starting a message of its own, reserve room for all.
+    #[test]
+    fn only_a_few_messages_may_be_half_received() {
+        let mut receiver = FragmentReceiver::new();
+        let message_bytes = Bytes::from(vec![1u8; FRAGMENT_SIZE * 2]);
+        for id in 0..10_000u16 {
+            let fragments =
+                FragmentSender::new().build_fragments(MessageId(id), message_bytes.clone());
+            let mut forged = fragments[0].clone();
+            forged.num_fragments = FragmentIndex(MAX_FRAGMENTS as u64);
+            let at = Some(Duration::ZERO);
+            let result =
+                receiver.receive_fragment(forged, Tick(0), at, CompressionConfig::DISABLED);
+            if usize::from(id) < MAX_PENDING {
+                assert!(matches!(result, Ok(None)));
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(ChannelReceiveError::TooManyFragmentedMessages)
+                ));
+            }
+        }
+        assert_eq!(receiver.fragment_messages.len(), MAX_PENDING);
+        // Until they're given up on.
+        receiver.cleanup(Duration::from_secs(1));
+        assert!(receiver.fragment_messages.is_empty());
     }
 
     #[test]
