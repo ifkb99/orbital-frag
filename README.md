@@ -23,6 +23,7 @@ itself and starts again, and the browser loads the page again.
 | R | reload |
 | Q, E | roll, with the boots off |
 | Tab | scores |
+| Enter, T | chat: Enter sends, Esc closes (in the browser, Esc also opens the menu). `/mute NAME` hides what someone says, `/unmute NAME` shows it again |
 | Esc | menu |
 
 ## Playing with friends

@@ -45,7 +45,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0011;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0012;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -135,6 +135,25 @@ pub struct Introduction {
 
 pub struct IntroductionChannel;
 
+/// A line that someone typed, from their machine to the host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Say {
+    pub text: String,
+}
+
+pub struct SayChannel;
+
+/// A line of chat, with the name that the host knows the sender by, never one taken from
+/// what they sent. From the host to everyone, and a message on every machine for showing it.
+/// Without a sender, it's from the game.
+#[derive(Message, Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Chat {
+    pub from: Option<String>,
+    pub text: String,
+}
+
+pub struct ChatChannel;
+
 impl MapEntities for News {
     fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
         match self {
@@ -204,6 +223,22 @@ fn protocol(app: &mut App) {
     .add_direction(NetworkDirection::ClientToServer);
     app.register_message::<Introduction>()
         .add_direction(NetworkDirection::ClientToServer);
+
+    app.add_channel::<SayChannel>(ChannelSettings {
+        mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
+        ..default()
+    })
+    .add_direction(NetworkDirection::ClientToServer);
+    app.register_message::<Say>()
+        .add_direction(NetworkDirection::ClientToServer);
+    app.add_channel::<ChatChannel>(ChannelSettings {
+        mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
+        ..default()
+    })
+    .add_direction(NetworkDirection::ServerToClient);
+    app.register_message::<Chat>()
+        .add_direction(NetworkDirection::ServerToClient);
+    app.add_message::<Chat>();
 }
 
 /// Players' places are allowed to differ a little, so where they shoot from is too. The

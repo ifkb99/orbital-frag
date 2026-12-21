@@ -614,11 +614,19 @@ The question it answers: does the music make a fight feel bigger without coverin
 - F3 shows the asteroid you're over and how high.
 - **Later:** a screen when you die, with who did it and how.
 
+## Phase 15: Chat (built, needs a try with friends)
+
+- Enter or T opens a line at the bottom, Enter sends it, Esc closes it without leaving the game; in a browser, which always lets go of the mouse on Esc, it brings up the menu too. While it's open, the keys type instead of play.
+- Lines show in the top right, above the kill feed, for 10 seconds, at most 5. While you type, the last 10 stay.
+- The host passes each line on with the name it knows the sender by, never one from the message, and writes it to its log. Up to 120 characters, on one line, with only what the font has (plain ASCII). Four lines at once, then one every 2 seconds; whoever says more is told, once, and nobody else sees it.
+- `/mute NAME` hides someone's lines on your machine, `/unmute NAME` shows them again. Other lines starting with `/` stay on your machine, for the admin commands to come.
+- Bots don't talk.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
 
-Next for playing with strangers: chat, and server commands for admins (31 to 33 in `IDEAS.md`). Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), a kill feed in the top right, and settings from outside the image (`SERVER.md`).
+Next for playing with strangers: server commands for admins (32 and 33 in `IDEAS.md`). Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), chat, a kill feed in the top right, and settings from outside the image (`SERVER.md`).
 
 ## Decided
 
