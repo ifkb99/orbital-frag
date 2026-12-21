@@ -1472,8 +1472,11 @@ fn four_people_shooting_do_not_flood_the_network() {
             .sum();
         if weapon == Some(Weapon::MachineGun) {
             let names = [1, 2, 3, 4].map(|guest| game.own_name(guest));
+            // Each flies 160 m. Most of what four can have in flight at once.
+            let tuning = Tuning::default();
+            let each = 160.0 / tuning.machine_gun_speed / tuning.machine_gun_delay;
             assert!(
-                in_flight > 30,
+                in_flight as f32 > 4.0 * each * 0.75,
                 "only {in_flight} bullets in flight from {names:?}"
             );
         }

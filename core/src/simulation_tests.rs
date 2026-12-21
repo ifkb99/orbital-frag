@@ -1263,9 +1263,11 @@ fn bullets_fly_far_but_not_forever() {
     game.run(1.5);
     assert_eq!(game.health(dummy), 90.0);
 
+    // Until they've flown 160 m.
+    let flies = f64::from(160.0 / Tuning::default().machine_gun_speed);
     game.aim(Vec3::NEG_X);
     game.shoot(Weapon::MachineGun);
-    game.run(1.2);
+    game.run(flies - 0.15);
     assert_eq!(game.in_flight(), 1);
     game.run(0.3);
     assert_eq!(game.in_flight(), 0);

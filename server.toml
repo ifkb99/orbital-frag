@@ -116,7 +116,7 @@ rocket_reload = 1.0
 
 # How fast the pellets fly, in m/s. The slower, the further ahead of someone you have
 # to aim. 0 is instant.
-shotgun_speed = 120.0
+shotgun_speed = 180.0
 
 # Seconds between shots.
 shotgun_delay = 0.9
@@ -143,7 +143,7 @@ shotgun_reload = 1.0
 
 # How fast bullets fly, in m/s. The slower, the further ahead of someone you have
 # to aim. 0 is instant.
-machine_gun_speed = 120.0
+machine_gun_speed = 180.0
 
 # Seconds between bullets.
 machine_gun_delay = 0.14
