@@ -102,6 +102,30 @@ pub async fn find_server() -> Result<Mode, String> {
     server().ok_or("The server's address makes no sense.".into())
 }
 
+fn document() -> Option<web_sys::Document> {
+    web_sys::window()?.document()
+}
+
+pub fn is_fullscreen() -> bool {
+    document().is_some_and(|document| document.fullscreen_element().is_some())
+}
+
+/// The whole page, so that the canvas fills the screen. Browsers only allow it soon after a
+/// click or a key, which a menu button is. The page keeps Esc for the game while it's
+/// fullscreen, where the browser can.
+pub fn set_fullscreen(full: bool) {
+    let Some(document) = document() else {
+        return;
+    };
+    if !full {
+        document.exit_fullscreen();
+    } else if let Some(page) = document.document_element()
+        && page.request_fullscreen().is_err()
+    {
+        bevy::log::warn!("The browser won't go fullscreen");
+    }
+}
+
 /// Pixels of the screen for each one of the page.
 pub fn pixel_ratio() -> f32 {
     web_sys::window().map_or(1.0, |window| window.device_pixel_ratio() as f32)

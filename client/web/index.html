@@ -210,6 +210,19 @@
         return (await answer.text()).trim();
       };
 
+      // The game keeps every key from the browser, F11 too. F11 is the browser's own fullscreen,
+      // the best kind, where Esc only frees the mouse. So the game doesn't get to see it.
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "F11") event.stopImmediatePropagation();
+      }, true);
+      // The game's menu asks for fullscreen for the page instead (src/web_page.rs), because a
+      // page can't ask for the browser's. Esc would leave it, so Esc stays the game's menu where
+      // the browser allows, as Chrome does: holding Esc leaves.
+      document.addEventListener("fullscreenchange", () => {
+        if (document.fullscreenElement) navigator.keyboard?.lock?.(["Escape"]).catch(() => {});
+        else navigator.keyboard?.unlock?.();
+      });
+
       // Phones and Macs keep the link to the release, which lists what there is.
       const desktop = document.getElementById("desktop");
       const system = navigator.userAgentData?.platform ?? navigator.userAgent;

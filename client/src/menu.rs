@@ -42,7 +42,7 @@ const TITLE: f32 = 640.0;
 /// Between the title and the menu.
 const UNDER_TITLE: f32 = 12.0;
 
-const KEYS: [(&str, &str); 12] = [
+const KEYS: [(&str, &str); 13] = [
     ("WASD", "move"),
     ("Space", "jump (hold to keep hopping)"),
     ("Shift", "jump pak, where the keys point"),
@@ -55,6 +55,7 @@ const KEYS: [(&str, &str); 12] = [
     ("Tab", "scores"),
     ("Enter, T", "chat; /mute NAME hides someone"),
     ("Esc", "this menu"),
+    ("F11", "fullscreen"),
 ];
 
 pub fn plugin(app: &mut App) {
@@ -482,10 +483,21 @@ fn show_settings(
             ui.label("Sharpness");
             ui.add(Slider::new(&mut settings.sharpness, SHARPNESSES).custom_formatter(percent));
             ui.end_row();
+            // Not a setting: the browser decides, and asks again on the next visit.
+            #[cfg(target_family = "wasm")]
+            {
+                use crate::web_page::{is_fullscreen, set_fullscreen};
+                ui.label("Fullscreen");
+                let mut full = is_fullscreen();
+                if ui.checkbox(&mut full, "F11").changed() {
+                    set_fullscreen(full);
+                }
+                ui.end_row();
+            }
             return;
         }
         ui.label("Fullscreen");
-        ui.checkbox(&mut settings.fullscreen, "");
+        ui.checkbox(&mut settings.fullscreen, "F11");
         ui.end_row();
         ui.label("Resolution");
         egui::ComboBox::from_id_salt("resolution")
