@@ -20,6 +20,7 @@ Controls
   Q, E              roll, with the boots off
   Tab               scores
   Esc               menu
+  F11               fullscreen
 
 Playing on your own network
   One of you clicks "Host a match". The menu then shows an address, and the others

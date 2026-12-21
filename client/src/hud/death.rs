@@ -141,21 +141,28 @@ fn describe(
 
 fn remember(
     mut hurt: MessageReader<Hurt>,
-    me: Option<Single<Entity, With<LocalPlayer>>>,
+    me: Option<Single<(Entity, Has<Dead>), With<LocalPlayer>>>,
     names: Query<&Name>,
     alive: Query<&Health, Without<Dead>>,
     mut last: ResMut<LastDeath>,
     time: Res<Time<Real>>,
+    mut was_dead: Local<bool>,
 ) {
-    let Some(me) = me else {
+    let Some((me, dead)) = me.map(|it| *it) else {
         hurt.clear();
         return;
     };
+    // Back again. A player who joined can learn that they're dead before they learn how,
+    // and shouldn't see how they died the time before.
+    if *was_dead && !dead {
+        *last = LastDeath::default();
+    }
+    *was_dead = dead;
     let name = |who| names.get(who).map_or("Someone".into(), Name::to_string);
     let health = |who| alive.get(who).ok().map(|health| health.0);
     for event in hurt.read() {
-        if event.killed && event.victim == *me {
-            let (headline, cause, detail) = describe(event, *me, name, health);
+        if event.killed && event.victim == me {
+            let (headline, cause, detail) = describe(event, me, name, health);
             *last = LastDeath {
                 headline,
                 cause,
@@ -172,6 +179,7 @@ fn show(
     me: Option<Single<(&Dead, &Score), With<LocalPlayer>>>,
     phase: Option<Single<&Phase>>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    keys: Res<ButtonInput<KeyCode>>,
     last: Res<LastDeath>,
     now: Res<CurrentTick>,
     time: Res<Time<Real>>,
@@ -179,8 +187,8 @@ fn show(
     let mut card = card.into_inner();
     let playing = !matches!(phase.as_deref(), Some(Phase::Results { .. }));
     let countdown = match me.as_deref() {
-        // The menu is in the way, or the match is over.
-        _ if !is_captured(&cursor) || !playing => None,
+        // The menu is in the way, the scores are, or the match is over.
+        _ if !is_captured(&cursor) || keys.pressed(KeyCode::Tab) || !playing => None,
         Some((
             Dead {
                 until_tick: Some(back),
@@ -189,8 +197,8 @@ fn show(
         )) => {
             let back = format!("Back in {}", seconds_until(*back, *now));
             let lives = match phase.as_deref() {
-                Some(Phase::Playing { .. }) if score.lives == 1 => " · last life".into(),
-                Some(Phase::Playing { .. }) => format!(" · {} lives left", score.lives),
+                Some(Phase::Playing { .. }) if score.lives == 1 => ", last life".into(),
+                Some(Phase::Playing { .. }) => format!(", {} lives left", score.lives),
                 _ => String::new(),
             };
             Some(back + &lives)
@@ -207,6 +215,8 @@ fn show(
     card.set_if_neq(Visibility::Inherited);
     for (line, mut text) in &mut lines {
         let wanted = match line {
+            // Until the game hears how.
+            Line::Headline if last.headline.is_empty() => "DESTROYED",
             Line::Headline => last.headline,
             Line::Cause => &last.cause,
             Line::Detail => &last.detail,

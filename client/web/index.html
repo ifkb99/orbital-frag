@@ -103,27 +103,19 @@
       let received = 0, total = 0, downloaded = false;
       fetch("./pkg/size.txt").then((answer) => answer.ok ? answer.text() : "")
         .then((text) => { total = Number(text) || 0; }).catch(() => {});
-      const download = fetch("./pkg/orbifrag_bg.wasm").then((answer) => {
-        if (!answer.ok || !answer.body) return answer;
-        const reader = answer.body.getReader();
-        // Reads all of it straight away, and keeps it until init asks.
-        const body = new ReadableStream({
-          start(controller) {
-            (async () => {
-              for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                received += value.length;
-                controller.enqueue(value);
-              }
-              downloaded = true;
-              controller.close();
-            })().catch((error) => controller.error(error));
-          },
-        });
-        return new Response(body, { headers: { "Content-Type": "application/wasm" } });
-      });
-      download.catch(() => {}); // Noticed below.
+      // A copy is counted, which also keeps the download going. init gets the answer itself,
+      // because browsers only keep the compiled game for next time from a real download.
+      const download = fetch("./pkg/orbifrag_bg.wasm");
+      download.then(async (answer) => {
+        if (!answer.ok || !answer.body) return;
+        const reader = answer.clone().body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          received += value.length;
+        }
+        downloaded = true;
+      }).catch(() => {}); // Noticed below.
 
       function showProgress() {
         if (downloaded) {
@@ -143,6 +135,13 @@
         try { localStorage.setItem(NAME, name.value); } catch {}
         start.remove();
         status.hidden = false;
+        // The game takes the loading screen away once it has drawn. If it dies before that,
+        // say so, instead of "Starting…" forever.
+        const failed = () => {
+          if (status.isConnected) loading.textContent = "The game failed to start. The browser console has details.";
+        };
+        window.addEventListener("error", failed);
+        window.addEventListener("unhandledrejection", failed);
         showProgress();
         const timer = setInterval(showProgress, 100);
         try {
@@ -225,7 +224,7 @@
 
       // Phones and Macs keep the link to the release, which lists what there is.
       const desktop = document.getElementById("desktop");
-      const system = navigator.userAgentData?.platform ?? navigator.userAgent;
+      const system = navigator.userAgentData?.platform || navigator.userAgent;
       const NEWEST = "https://github.com/ifkb99/orbital-frag/releases/download/newest/";
       if (/Windows/i.test(system)) {
         desktop.href = NEWEST + "orbifrag-windows.zip";
