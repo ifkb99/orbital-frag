@@ -18,14 +18,15 @@ pub fn look_up(address: &str, port: u16) -> Result<(SocketAddr, Option<Login>), 
     if address.parse::<IpAddr>().is_ok() || address.contains(':') {
         return Ok((find(address, port)?, None));
     }
-    match ask(address) {
+    match ask(&format!("https://{address}/browsers/token?udp")) {
         Answer::Login(login) => Ok((login.address, Some(login))),
         Answer::NoWebsite => Ok((find(address, port)?, None)),
         Answer::Trouble(problem) => Err(problem),
     }
 }
 
-enum Answer {
+#[derive(Debug)]
+pub enum Answer {
     Login(Login),
     /// Nothing there hands out logins.
     NoWebsite,
@@ -33,9 +34,9 @@ enum Answer {
     Trouble(String),
 }
 
-fn ask(name: &str) -> Answer {
-    let url = format!("https://{name}/browsers/token?udp");
-    let answer = agent(Duration::from_secs(5)).get(&url).call();
+/// What a website says when asked for a login at this URL.
+pub fn ask(url: &str) -> Answer {
+    let answer = agent(Duration::from_secs(5)).get(url).call();
     let text = match answer {
         Ok(mut answer) => answer
             .body_mut()
@@ -55,7 +56,7 @@ fn ask(name: &str) -> Answer {
     };
     match text.ok().as_deref().and_then(Login::from_text) {
         Some(login) => Answer::Login(login),
-        None => Answer::Trouble(format!("{name} answered something that isn't a login.")),
+        None => Answer::Trouble(format!("{url} answered something that isn't a login.")),
     }
 }
 
@@ -78,5 +79,16 @@ mod tests {
                 "{typed}"
             );
         }
+    }
+
+    /// The real website, through Cloudflare, lets the game's own HTTPS ask it something.
+    /// Needs the internet: cargo test -p orbifrag -- --ignored the_public_website_answers
+    #[test]
+    #[ignore = "needs the internet"]
+    fn the_public_website_answers() {
+        let url = format!("https://{}/browsers/server.json", crate::settings::PUBLIC);
+        let mut answer = agent(Duration::from_secs(10)).get(&url).call().unwrap();
+        let text = answer.body_mut().read_to_string().unwrap();
+        assert!(text.contains("\"fingerprint\""), "{text}");
     }
 }

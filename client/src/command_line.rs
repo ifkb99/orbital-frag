@@ -65,6 +65,7 @@ fn joining(address: &str, port: u16) -> Result<Mode, String> {
     Ok(Mode::Join {
         host,
         way: Way::Udp,
+        from: login.is_some().then(|| address.to_owned()),
         login,
     })
 }
@@ -107,6 +108,7 @@ mod tests {
                     host,
                     way: Way::Udp,
                     login: None,
+                    from: None,
                 })
             );
         }

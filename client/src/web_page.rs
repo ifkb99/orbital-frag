@@ -76,6 +76,8 @@ fn server() -> Option<Mode> {
             fingerprint: on_canvas("data-fingerprint")?,
         },
         login: Some(Login::from_text(&on_canvas("data-login")?)?),
+        // The page asks again (`find_server`).
+        from: None,
     })
 }
 

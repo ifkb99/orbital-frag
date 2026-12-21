@@ -166,6 +166,7 @@ fn join(host: SocketAddr) -> Mode {
         host,
         way: Way::Udp,
         login: None,
+        from: None,
     }
 }
 
@@ -1846,6 +1847,7 @@ fn join_like_a_browser(file: &Path) -> (App, String) {
             fingerprint: fingerprint.into(),
         },
         login: None,
+        from: None,
     };
     (player(mode, Trouble::default()), fingerprint.into())
 }
@@ -1939,11 +1941,23 @@ fn only_those_with_a_login_get_in() {
         host,
         way: Way::Udp,
         login: Some(login),
+        from: None,
     };
+    // Asked for the way the desktop game does, without HTTPS.
+    let website = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let url = format!(
+        "http://{}/browsers/token?udp",
+        website.local_addr().unwrap()
+    );
+    tokens.clone().serve(website);
+    let crate::website::Answer::Login(asked) = crate::website::ask(&url) else {
+        panic!("no login from {url}");
+    };
+    assert_eq!(asked.address, host);
     let mut game = Match {
         machines: vec![
             keyed,
-            player(with(tokens.login(false).unwrap()), default()),
+            player(with(asked), default()),
             player(join(host), default()),
             player(with(elsewhere.login(false).unwrap()), default()),
             player(with(tokens.login(false).unwrap()), default()),

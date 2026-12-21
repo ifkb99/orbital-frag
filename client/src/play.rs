@@ -42,8 +42,11 @@ pub enum Mode {
     Join {
         host: SocketAddr,
         way: Way,
-        /// From the website, for a server that only lets in who has one.
+        /// From the website, for a server that only lets in who has one. Good for one
+        /// connection only.
         login: Option<Login>,
+        /// Where the desktop game got the login, to ask again for the next connection.
+        from: Option<String>,
     },
 }
 
@@ -202,7 +205,9 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
         Mode::Solo => None,
         #[cfg(not(target_family = "wasm"))]
         Mode::Host { port } => Some(*port),
-        Mode::Join { host, way, login } => {
+        Mode::Join {
+            host, way, login, ..
+        } => {
             let tuning = world.resource::<Tuning>().clone();
             let map = world.resource::<Map>().clone();
             world.insert_resource(Own(tuning, map));

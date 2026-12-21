@@ -231,10 +231,7 @@ fn show(
                         show_updates(ui, &mut updates);
                         show_start(ui, &mut edited, &mut status)
                     }
-                    Screen::Main => {
-                        let keys = &edited.keys;
-                        show_pause(ui, &mode, &status, busy, &players, keys, &edited.address)
-                    }
+                    Screen::Main => show_pause(ui, &mode, &status, busy, &players, &edited.keys),
                 };
                 settings.set_if_neq(edited);
             });
@@ -272,8 +269,12 @@ fn show(
                 status.0 = format!("Looking for {address}...");
                 let search = bevy::tasks::IoTaskPool::get().spawn(async move {
                     let (host, login) = look_up(&address, DEFAULT_PORT)?;
-                    let way = crate::join::Way::Udp;
-                    Ok(Mode::Join { host, way, login })
+                    Ok(Mode::Join {
+                        host,
+                        way: crate::join::Way::Udp,
+                        from: login.is_some().then_some(address),
+                        login,
+                    })
                 });
                 commands.insert_resource(Search(search));
             }
@@ -451,7 +452,6 @@ fn show_pause(
     busy: bool,
     players: &Query<Has<Bot>, With<Player>>,
     bindings: &Bindings,
-    #[cfg_attr(target_family = "wasm", expect(unused))] address: &str,
 ) -> Option<Wish> {
     let mut wish = None;
     // Still joining, or it went wrong.
@@ -469,7 +469,9 @@ fn show_pause(
         // A login is good for one connection only.
         #[cfg(not(target_family = "wasm"))]
         let again = match mode {
-            Mode::Join { login: Some(_), .. } => Wish::Find(address.trim().to_owned()),
+            Mode::Join {
+                from: Some(from), ..
+            } => Wish::Find(from.clone()),
             _ => Wish::Switch(mode.clone()),
         };
         #[cfg(target_family = "wasm")]
