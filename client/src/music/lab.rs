@@ -5,6 +5,9 @@
 
 use super::*;
 
+/// How loud the new strings are, to give the amp what today's strings give it.
+const HANDS_LEVEL: f32 = 0.79;
+
 /// One way to make a guitar sound: it gets the same strums the band's guitars get.
 trait Rig {
     fn strum(&mut self, strum: Strum);
@@ -258,20 +261,20 @@ impl Eks {
         }
     }
 
-    /// Rings for `ring` seconds to 60 dB down; lower `bright` loses the top faster.
-    fn damp(&mut self, ring: f32, bright: f32) {
-        let g0 = (-6.91 * self.period / SR / ring).exp();
-        self.gains = [g0 * (1.0 + bright) / 2.0, g0 * (1.0 - bright) / 4.0];
+    /// Keeps `keep` of its lowest note each time round, as today's strings do; lower
+    /// `bright` loses the top faster.
+    fn damp(&mut self, keep: f32, bright: f32) {
+        self.gains = [keep * (1.0 + bright) / 2.0, keep * (1.0 - bright) / 4.0];
     }
 
-    fn pluck(&mut self, pitch: f32, ring: f32, bright: f32, pick: Pick, rng: &mut Rng) {
+    fn pluck(&mut self, pitch: f32, keep: f32, bright: f32, pick: Pick, rng: &mut Rng) {
         self.period = SR / pitch;
         let rest = self.period - 1.0;
         let whole = (rest - 0.3).floor().max(1.0);
         let fraction = rest - whole;
         self.whole = whole as usize;
         self.allpass = (1.0 - fraction) / (1.0 + fraction);
-        self.damp(ring, bright);
+        self.damp(keep, bright);
         // The pick stops what was ringing, mostly.
         for it in &mut self.line {
             *it *= 0.3;
@@ -454,8 +457,8 @@ impl Chain {
             let (pitch, muted) = (*pitch, *muted);
             self.waiting[i] = None;
             if pitch == 0.0 {
-                // Choked: the hand comes down on the strings.
-                string.damp(0.04, 0.0);
+                // Choked: the hand comes down on the strings, as quickly as today's.
+                string.damp(0.6, 0.0);
                 continue;
             }
             let rng = &mut self.rng;
@@ -467,11 +470,48 @@ impl Chain {
                 along: 0.1 + 0.1 * rng.unit(),
                 force: stroke * (0.85 + 0.15 * rng.unit()),
             };
-            // A palm-muted string loses its top at once and is gone in a fifth of a second.
-            let (ring, bright) = if muted { (0.2, 0.1) } else { (3.0, 0.7) };
-            string.pluck(pitch, ring, bright, pick, rng);
+            // As long as today's strings ring, but a palm-muted one loses its top first.
+            let (keep, bright) = if muted {
+                (self.guitar.muted_keep, 0.0)
+            } else {
+                (0.997, 0.6)
+            };
+            string.pluck(pitch, keep, bright, pick, rng);
         }
         self.strings.iter_mut().map(Eks::next).sum()
+    }
+}
+
+impl Chain {
+    /// What the strings give the pickups, before the amp.
+    fn strings(&mut self) -> f32 {
+        if self.setup.hands {
+            self.hands() * HANDS_LEVEL
+        } else {
+            let g = &mut self.guitar;
+            if let Some((left, strum)) = &mut g.pending {
+                if *left > 0 {
+                    *left -= 1;
+                } else {
+                    match *strum {
+                        Strum::Chord(pitch, muted) => {
+                            let (brightness, keep) = if muted {
+                                (0.25, g.muted_keep)
+                            } else {
+                                (0.6, 0.997)
+                            };
+                            for (string, interval) in g.strings.iter_mut().zip([0.0, 7.0, 12.0]) {
+                                let pitch = pitch * g.detune * semitones(interval);
+                                string.pluck(pitch, brightness, keep, &mut g.rng);
+                            }
+                        }
+                        Strum::Choke => g.choke(),
+                    }
+                    g.pending = None;
+                }
+            }
+            g.strings.iter_mut().map(Pluck::next).sum()
+        }
     }
 }
 
@@ -498,33 +538,7 @@ impl Rig for Chain {
     }
 
     fn next(&mut self) -> f32 {
-        let raw = if self.setup.hands {
-            self.hands() * 0.6
-        } else {
-            let g = &mut self.guitar;
-            if let Some((left, strum)) = &mut g.pending {
-                if *left > 0 {
-                    *left -= 1;
-                } else {
-                    match *strum {
-                        Strum::Chord(pitch, muted) => {
-                            let (brightness, keep) = if muted {
-                                (0.25, g.muted_keep)
-                            } else {
-                                (0.6, 0.997)
-                            };
-                            for (string, interval) in g.strings.iter_mut().zip([0.0, 7.0, 12.0]) {
-                                let pitch = pitch * g.detune * semitones(interval);
-                                string.pluck(pitch, brightness, keep, &mut g.rng);
-                            }
-                        }
-                        Strum::Choke => g.choke(),
-                    }
-                    g.pending = None;
-                }
-            }
-            g.strings.iter_mut().map(Pluck::next).sum()
-        };
+        let raw = self.strings();
         let g = &mut self.guitar;
         let bias = 0.15_f32;
         let drive = self.drive;
@@ -682,8 +696,41 @@ fn strings_in_tune() {
             along: 0.13,
             force: 1.0,
         };
-        string.pluck(pitch, 3.0, 0.7, pick, &mut rng);
+        string.pluck(pitch, 0.997, 0.6, pick, &mut rng);
         out.extend((0..RATE * 2).map(|_| string.next()));
     }
     write("strings.wav", &out, 1);
+}
+
+/// Today's strings and the new ones, before the amp, on the same riff: the amp and the gate
+/// must get the same level from both, or what changes is how hard they're driven.
+#[test]
+#[ignore = "measures"]
+fn strings_as_loud_as_today() {
+    let score = &FORGE_IN_A;
+    let riff = strums(score, 1, 8);
+    for hands in [false, true] {
+        let setup = Setup {
+            hands,
+            ..Setup::default()
+        };
+        let mut rig = Chain::new(score, 0, setup);
+        let mut next = 0;
+        let (mut power, mut peak, mut count) = (0.0_f64, 0.0_f32, 0);
+        for clock in 0..(riff.last().unwrap().0 + RATE as u64) {
+            while let Some(&(at, strum)) = riff.get(next) {
+                if at > clock {
+                    break;
+                }
+                rig.strum(strum);
+                next += 1;
+            }
+            let raw = rig.strings();
+            power += f64::from(raw * raw);
+            peak = peak.max(raw.abs());
+            count += 1;
+        }
+        let rms = (power / f64::from(count)).sqrt();
+        println!("hands {hands}: rms {rms:.4}, peak {peak:.3}");
+    }
 }
