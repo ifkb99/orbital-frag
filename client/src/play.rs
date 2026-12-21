@@ -16,7 +16,7 @@ use orbifrag_core::{
     host::{self, Host, MOST_PLAYERS},
     map::Map,
     net::{
-        self, ConnectionStatus, Introduction, IntroductionChannel, Login, SharedTuning, Trouble,
+        self, ConnectionStatus, Introduction, IntroductionChannel, SharedTuning, Ticket, Trouble,
     },
     player::{LocalPlayer, Player},
     simulation::TickRate,
@@ -44,8 +44,8 @@ pub enum Mode {
         way: Way,
         /// From the website, for a server that only lets in who has one. Good for one
         /// connection only.
-        login: Option<Login>,
-        /// Where the desktop game got the login, to ask again for the next connection.
+        ticket: Option<Ticket>,
+        /// Where the desktop game got the ticket, to ask again for the next connection.
         from: Option<String>,
     },
 }
@@ -206,12 +206,12 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
         #[cfg(not(target_family = "wasm"))]
         Mode::Host { port } => Some(*port),
         Mode::Join {
-            host, way, login, ..
+            host, way, ticket, ..
         } => {
             let tuning = world.resource::<Tuning>().clone();
             let map = world.resource::<Map>().clone();
             world.insert_resource(Own(tuning, map));
-            return join::start(world, *host, way, login.as_ref());
+            return join::start(world, *host, way, ticket.as_ref());
         }
     };
     let trouble = *world.resource::<Trouble>();

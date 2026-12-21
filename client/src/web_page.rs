@@ -1,7 +1,7 @@
 //! What the page around the game (web/index.html) has to say to it.
 
 use bevy::prelude::*;
-use orbifrag_core::net::{Login, PROTOCOL};
+use orbifrag_core::net::{PROTOCOL, Ticket};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::{join::Way, play::Mode};
@@ -67,7 +67,7 @@ fn on_canvas(name: &str) -> Option<String> {
     element("game")?.get_attribute(name)
 }
 
-/// How to get to the server, if the page already looked for it. With a login for one
+/// How to get to the server, if the page already looked for it. With a ticket for one
 /// connection, which is why the page looks again before every try.
 fn server() -> Option<Mode> {
     Some(Mode::Join {
@@ -75,7 +75,7 @@ fn server() -> Option<Mode> {
         way: Way::WebTransport {
             fingerprint: on_canvas("data-fingerprint")?,
         },
-        login: Some(Login::from_text(&on_canvas("data-login")?)?),
+        ticket: Some(Ticket::from_text(&on_canvas("data-ticket")?)?),
         // The page asks again (`find_server`).
         from: None,
     })

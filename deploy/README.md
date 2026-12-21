@@ -5,20 +5,20 @@ Runs on the same VPS as duke.nyaaa.fun, in two containers:
 ```
 desktop game ── UDP 5888 ──────────────────────→ server (orbifrag-server)
 browser ─┬ WebTransport, UDP 5889 ─────────────→ the same server, the same match
-         └ Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): the page, and logins
-                                                          └ server, TCP 5890: makes the logins
+         └ Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): the page, and tickets
+                                                          └ server, TCP 5890: makes the tickets
 ```
 
 To join, open https://orbifrag.nyaaa.fun, or run `orbifrag join orbifrag.nyaaa.fun`.
 
 The game's messages go straight to the VPS. Neither nginx's web proxy nor the Cloudflare Tunnel passes on UDP. So
-the name only gets the desktop game a login (below), which says where the server really is.
+the name only gets the desktop game a ticket (below), which says where the server really is.
 
-Only players with a login get in. The server makes a secret key every time it starts, and hands out a login for each
+Only players with a ticket get in. The server makes a secret key every time it starts, and hands out a ticket for each
 connection, with keys for that connection alone, so that nobody on the way can read or change what's sent. Without
-logins, everyone used the key of all zeros. nginx passes `/browsers/token` on to the server's TCP port 5890, which
-`compose.yml` doesn't publish, so only nginx can reach it; the logins reach players over HTTPS. Cloudflare can see
-them, as it sees everything on the website. Logins are free: they don't say who someone is, and anyone can still
+tickets, everyone used the key of all zeros. nginx passes `/browsers/token` on to the server's TCP port 5890, which
+`compose.yml` doesn't publish, so only nginx can reach it; the tickets reach players over HTTPS. Cloudflare can see
+them, as it sees everything on the website. Tickets are free: they don't say who someone is, and anyone can still
 take all 8 places. `core/src/tokens.rs` has the details.
 
 WebTransport is encrypted, so the server needs a certificate. It makes its own, and a new one every day if no

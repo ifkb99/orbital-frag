@@ -100,7 +100,7 @@ enum Wish {
     #[cfg(target_family = "wasm")]
     PlayOnline,
     /// Like [`Wish::Switch`], to the server at this address or website. A website's server
-    /// needs a new login for every connection.
+    /// needs a new ticket for every connection.
     #[cfg(not(target_family = "wasm"))]
     Find(String),
     Open(Screen),
@@ -268,12 +268,12 @@ fn show(
             if !busy {
                 status.0 = format!("Looking for {address}...");
                 let search = bevy::tasks::IoTaskPool::get().spawn(async move {
-                    let (host, login) = look_up(&address, DEFAULT_PORT)?;
+                    let (host, ticket) = look_up(&address, DEFAULT_PORT)?;
                     Ok(Mode::Join {
                         host,
                         way: crate::join::Way::Udp,
-                        from: login.is_some().then_some(address),
-                        login,
+                        from: ticket.is_some().then_some(address),
+                        ticket,
                     })
                 });
                 commands.insert_resource(Search(search));
@@ -466,7 +466,7 @@ fn show_pause(
         wish = Some(Wish::RemoveBots);
     }
     if !connected && !busy && button(ui, "Try again") {
-        // A login is good for one connection only.
+        // A ticket is good for one connection only.
         #[cfg(not(target_family = "wasm"))]
         let again = match mode {
             Mode::Join {

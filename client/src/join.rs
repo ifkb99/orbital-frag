@@ -21,7 +21,7 @@ use orbifrag_core::{
     combat::Hurt,
     map::Map,
     net::{
-        Chat, ConnectionStatus, Farewell, Login, News, PROTOCOL, SharedMap, SharedTuning, Trouble,
+        Chat, ConnectionStatus, Farewell, News, PROTOCOL, SharedMap, SharedTuning, Ticket, Trouble,
     },
     player::{self, Player},
     simulation::{CurrentTick, STEPS, TickRate},
@@ -46,6 +46,8 @@ pub enum Way {
 #[derive(Resource, Debug, Clone)]
 struct Joined {
     host: SocketAddr,
+    /// With a ticket from a website. Without one, some servers never answer.
+    ticket: bool,
 }
 
 /// Being able to join. Nothing happens until [`start`]. Has to be added after lightyear's
@@ -89,14 +91,17 @@ pub fn forget(world: &mut World) {
     world.insert_resource(InputTimelineConfig::default());
 }
 
-pub fn start(world: &mut World, host: SocketAddr, way: &Way, login: Option<&Login>) -> Result {
-    world.insert_resource(Joined { host });
+pub fn start(world: &mut World, host: SocketAddr, way: &Way, ticket: Option<&Ticket>) -> Result {
+    world.insert_resource(Joined {
+        host,
+        ticket: ticket.is_some(),
+    });
     world.insert_resource(PredictionManager::default());
     predict(world, TickRate::default());
     let trouble = *world.resource::<Trouble>();
-    let login = match login {
+    let authentication = match ticket {
         // Made by the server, with keys for this connection alone.
-        Some(login) => Authentication::Token(ConnectToken::try_from_bytes(&login.token)?),
+        Some(ticket) => Authentication::Token(ConnectToken::try_from_bytes(&ticket.token)?),
         // Made here, with the key everyone knows.
         None => Authentication::Manual {
             server_addr: host,
@@ -120,7 +125,7 @@ pub fn start(world: &mut World, host: SocketAddr, way: &Way, login: Option<&Logi
             Link::default().with_conditioner(trouble.conditioner()),
             LocalAddr(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0)),
             PeerAddr(host),
-            NetcodeClient::new(login, config)?,
+            NetcodeClient::new(authentication, config)?,
         ))
         .id();
     let mut connection = world.entity_mut(client);
@@ -212,8 +217,14 @@ fn notice_disconnection(
         format!("Lost the connection to {host}.")
     } else if lost.reason == DisconnectedReason::TransportError("ConnectionDenied".into()) {
         format!("The match at {host} is full.")
-    } else {
+    } else if target.ticket {
         format!("Can't join {host}.\nIs someone hosting there,\nwith the same version of the game?")
+    } else {
+        // A server that wants tickets can't say so: it ignores whoever has none.
+        format!(
+            "Can't join {host}.\nIs someone hosting there,\nwith the same version of the game?\n\
+             If the server has a website, join\nby the website's name instead."
+        )
     };
     warn!("{} ({})", status.0, lost.reason);
 }

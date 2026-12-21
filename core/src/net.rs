@@ -54,13 +54,13 @@ pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0014;
 /// join: where to go, and a connect token with keys for this one connection. Without one, the
 /// key is all zeros, and anyone on the way could read and change what's sent.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Login {
+pub struct Ticket {
     pub address: SocketAddr,
     /// The connect token, as lightyear writes it.
     pub token: Vec<u8>,
 }
 
-impl Login {
+impl Ticket {
     /// The address on one line, the token in hexadecimal on the next.
     pub fn to_text(&self) -> String {
         let token: String = self
@@ -88,9 +88,9 @@ impl Login {
 }
 
 /// Never shows the token, which holds the keys.
-impl std::fmt::Debug for Login {
+impl std::fmt::Debug for Ticket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Login {{ address: {}, .. }}", self.address)
+        write!(f, "Ticket {{ address: {}, .. }}", self.address)
     }
 }
 
@@ -384,7 +384,7 @@ fn apply_inputs(mut players: Query<(&ActionState<PlayerInput>, &mut PlayerInput)
 
 #[cfg(test)]
 mod tests {
-    use super::{Login, SharedMap};
+    use super::{SharedMap, Ticket};
     use crate::map::{BUILT_IN, Map};
 
     /// The map reaches each player in one message, in pieces of about 1100 bytes, and the
@@ -402,13 +402,13 @@ mod tests {
     }
 
     #[test]
-    fn a_login_survives_being_written_down() {
-        let login = Login {
+    fn a_ticket_survives_being_written_down() {
+        let ticket = Ticket {
             address: "203.0.113.7:5888".parse().unwrap(),
             token: (0..=255).cycle().take(2048).collect(),
         };
-        assert_eq!(Login::from_text(&login.to_text()), Some(login.clone()));
-        assert!(!format!("{login:?}").contains("ff"));
+        assert_eq!(Ticket::from_text(&ticket.to_text()), Some(ticket.clone()));
+        assert!(!format!("{ticket:?}").contains("ff"));
         for nonsense in [
             "",
             "5888",
@@ -416,9 +416,9 @@ mod tests {
             "203.0.113.7:5888\nabc",
             "x\n00",
         ] {
-            assert_eq!(Login::from_text(nonsense), None, "{nonsense:?}");
+            assert_eq!(Ticket::from_text(nonsense), None, "{nonsense:?}");
         }
-        assert!(Login::from_text("203.0.113.7:5888\n\u{e9}").is_none());
+        assert!(Ticket::from_text("203.0.113.7:5888\n\u{e9}").is_none());
     }
 
     /// What a changed game can send as its messages: whatever the bytes, decoding them the

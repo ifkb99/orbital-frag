@@ -165,7 +165,7 @@ fn join(host: SocketAddr) -> Mode {
     Mode::Join {
         host,
         way: Way::Udp,
-        login: None,
+        ticket: None,
         from: None,
     }
 }
@@ -1846,7 +1846,7 @@ fn join_like_a_browser(file: &Path) -> (App, String) {
         way: Way::WebTransport {
             fingerprint: fingerprint.into(),
         },
-        login: None,
+        ticket: None,
         from: None,
     };
     (player(mode, Trouble::default()), fingerprint.into())
@@ -1922,10 +1922,10 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-/// A server with a key of its own lets in only those with a login it made: not those with the
+/// A server with a key of its own lets in only those with a ticket it made: not those with the
 /// key everyone knows, nor those with another server's. As on the public server.
 #[test]
-fn only_those_with_a_login_get_in() {
+fn only_those_with_a_ticket_get_in() {
     let port = free_port();
     let host = (Ipv4Addr::LOCALHOST, port).into();
     let browsers = (Ipv4Addr::LOCALHOST, port + 1).into();
@@ -1937,10 +1937,10 @@ fn only_those_with_a_login_get_in() {
         trouble: default(),
         key: tokens.key(),
     });
-    let with = |login| Mode::Join {
+    let with = |ticket| Mode::Join {
         host,
         way: Way::Udp,
-        login: Some(login),
+        ticket: Some(ticket),
         from: None,
     };
     // Asked for the way the desktop game does, without HTTPS.
@@ -1950,8 +1950,8 @@ fn only_those_with_a_login_get_in() {
         website.local_addr().unwrap()
     );
     tokens.clone().serve(website);
-    let crate::website::Answer::Login(asked) = crate::website::ask(&url) else {
-        panic!("no login from {url}");
+    let crate::website::Answer::Ticket(asked) = crate::website::ask(&url) else {
+        panic!("no ticket from {url}");
     };
     assert_eq!(asked.address, host);
     let mut game = Match {
@@ -1959,11 +1959,11 @@ fn only_those_with_a_login_get_in() {
             keyed,
             player(with(asked), default()),
             player(join(host), default()),
-            player(with(elsewhere.login(false).unwrap()), default()),
-            player(with(tokens.login(false).unwrap()), default()),
+            player(with(elsewhere.ticket(false).unwrap()), default()),
+            player(with(tokens.ticket(false).unwrap()), default()),
         ],
     };
-    game.run_until("those with logins to join", |game| {
+    game.run_until("those with tickets to join", |game| {
         game.count::<With<Player>>(0) == 2
             && [1, 4]
                 .iter()
@@ -1971,6 +1971,20 @@ fn only_those_with_a_login_get_in() {
     });
     game.run(3.0);
     assert_eq!(game.count::<With<Player>>(0), 2);
+    // Neither is told why, but whoever came without a ticket hears where to get one.
+    let status = |game: &Match, machine: usize| {
+        let status = game.machines[machine]
+            .world()
+            .resource::<ConnectionStatus>();
+        status.0.clone()
+    };
+    game.run_until("the outsiders to give up", |game| {
+        [2, 3]
+            .iter()
+            .all(|&i| status(game, i).starts_with("Can't join"))
+    });
+    assert!(status(&game, 2).contains("website"));
+    assert!(!status(&game, 3).contains("website"));
     for outsider in [2, 3] {
         assert_eq!(
             game.count::<With<LocalPlayer>>(outsider),

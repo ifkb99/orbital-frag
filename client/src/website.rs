@@ -1,4 +1,4 @@
-//! The public server only lets in who has a login from its website (the core's `tokens.rs`).
+//! The public server only lets in who has a ticket from its website (the core's `tokens.rs`).
 //! Joining by a name, the desktop game asks that website for one over HTTPS. A name without
 //! such a website, and an address, are joined as before, with the key everyone knows.
 
@@ -7,19 +7,19 @@ use std::{
     time::Duration,
 };
 
-use orbifrag_core::net::Login;
+use orbifrag_core::net::Ticket;
 
 use crate::{command_line::find, update::desktop::agent};
 
-/// Where to join, and with what login. Waits for the website, up to a few seconds.
-pub fn look_up(address: &str, port: u16) -> Result<(SocketAddr, Option<Login>), String> {
+/// Where to join, and with what ticket. Waits for the website, up to a few seconds.
+pub fn look_up(address: &str, port: u16) -> Result<(SocketAddr, Option<Ticket>), String> {
     let address = address.trim();
     // An IP address, or anything with a port: a machine to join directly.
     if address.parse::<IpAddr>().is_ok() || address.contains(':') {
         return Ok((find(address, port)?, None));
     }
     match ask(&format!("https://{address}/browsers/token?udp")) {
-        Answer::Login(login) => Ok((login.address, Some(login))),
+        Answer::Ticket(ticket) => Ok((ticket.address, Some(ticket))),
         Answer::NoWebsite => Ok((find(address, port)?, None)),
         Answer::Trouble(problem) => Err(problem),
     }
@@ -27,14 +27,14 @@ pub fn look_up(address: &str, port: u16) -> Result<(SocketAddr, Option<Login>), 
 
 #[derive(Debug)]
 pub enum Answer {
-    Login(Login),
-    /// Nothing there hands out logins.
+    Ticket(Ticket),
+    /// Nothing there hands out tickets.
     NoWebsite,
     /// Something is, but it can't right now.
     Trouble(String),
 }
 
-/// What a website says when asked for a login at this URL.
+/// What a website says when asked for a ticket at this URL.
 pub fn ask(url: &str) -> Answer {
     let answer = agent(Duration::from_secs(5)).get(url).call();
     let text = match answer {
@@ -54,9 +54,9 @@ pub fn ask(url: &str) -> Answer {
         // No website at all, as for a machine at home.
         Err(_) => return Answer::NoWebsite,
     };
-    match text.ok().as_deref().and_then(Login::from_text) {
-        Some(login) => Answer::Login(login),
-        None => Answer::Trouble(format!("{url} answered something that isn't a login.")),
+    match text.ok().as_deref().and_then(Ticket::from_text) {
+        Some(ticket) => Answer::Ticket(ticket),
+        None => Answer::Trouble(format!("{url} answered something that isn't a ticket.")),
     }
 }
 

@@ -59,14 +59,14 @@ fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
     }
 }
 
-/// Through the website, if it's the name of one that hands out logins.
+/// Through the website, if it's the name of one that hands out tickets.
 fn joining(address: &str, port: u16) -> Result<Mode, String> {
-    let (host, login) = look_up(address, port)?;
+    let (host, ticket) = look_up(address, port)?;
     Ok(Mode::Join {
         host,
         way: Way::Udp,
-        from: login.is_some().then(|| address.to_owned()),
-        login,
+        from: ticket.is_some().then(|| address.to_owned()),
+        ticket,
     })
 }
 
@@ -107,7 +107,7 @@ mod tests {
                 Ok(Mode::Join {
                     host,
                     way: Way::Udp,
-                    login: None,
+                    ticket: None,
                     from: None,
                 })
             );

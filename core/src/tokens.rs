@@ -1,4 +1,4 @@
-//! Logins for the public server, so that nobody between a player and the server can read or
+//! Tickets for the public server, so that nobody between a player and the server can read or
 //! change what they send each other.
 //!
 //! Every packet is encrypted with keys from a connect token, which only the server can make, as
@@ -21,7 +21,7 @@ use bevy::prelude::*;
 pub use lightyear::netcode::Key;
 use lightyear::netcode::{ConnectToken, try_generate_key};
 
-use crate::net::{Login, PROTOCOL};
+use crate::net::{PROTOCOL, Ticket};
 
 /// Where tokens are handed out: this many ports after the game's.
 pub const PORT_AFTER_GAME: u16 = 2;
@@ -57,8 +57,8 @@ impl Tokens {
         self.key
     }
 
-    /// A login for one player, through the browser's way in or the desktop game's.
-    pub fn login(&self, browser: bool) -> Result<Login, String> {
+    /// A ticket for one player, through the browser's way in or the desktop game's.
+    pub fn ticket(&self, browser: bool) -> Result<Ticket, String> {
         let address = if browser { self.browsers } else { self.udp };
         // Each connection needs a number of its own. Lightyear gets this from the system.
         let client_id = try_generate_key().map_err(|error| error.to_string())?;
@@ -69,7 +69,7 @@ impl Tokens {
             .generate()
             .and_then(|token| Ok(token.try_into_bytes()?))
             .map_err(|error| error.to_string())?;
-        Ok(Login {
+        Ok(Ticket {
             address,
             token: token.to_vec(),
         })
@@ -108,8 +108,8 @@ impl Tokens {
             .unwrap_or_default();
         let first_line = String::from_utf8_lossy(first_line);
         let (status, body) = match first_line.split_whitespace().collect::<Vec<_>>()[..] {
-            ["GET", path, _] => match self.login(!path.contains("udp")) {
-                Ok(login) => ("200 OK", login.to_text()),
+            ["GET", path, _] => match self.ticket(!path.contains("udp")) {
+                Ok(ticket) => ("200 OK", ticket.to_text()),
                 Err(error) => {
                     error!("Can't make a token: {error}");
                     ("500 Internal Server Error", String::new())
@@ -162,11 +162,11 @@ mod tests {
             let (head, body) = answer.split_once("\r\n\r\n").unwrap();
             assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
             assert!(head.contains("Cache-Control: no-store"));
-            let login = Login::from_text(body).unwrap();
-            assert_eq!(login.address, expected);
-            assert!(ConnectToken::try_from_bytes(&login.token).is_ok());
-            assert!(!seen.contains(&login.token));
-            seen.push(login.token);
+            let ticket = Ticket::from_text(body).unwrap();
+            assert_eq!(ticket.address, expected);
+            assert!(ConnectToken::try_from_bytes(&ticket.token).is_ok());
+            assert!(!seen.contains(&ticket.token));
+            seen.push(ticket.token);
         }
         for nonsense in [
             &b"POST / HTTP/1.1\r\n\r\n"[..],

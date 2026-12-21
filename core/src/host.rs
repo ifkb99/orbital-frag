@@ -46,7 +46,7 @@ pub struct DedicatedServer {
     /// Lets browsers join too.
     pub browsers: Option<Browsers>,
     pub trouble: Trouble,
-    /// For the logins that `tokens.rs` hands out. All zeros lets anyone in.
+    /// For the tickets that `tokens.rs` hands out. All zeros lets anyone in.
     pub key: Key,
 }
 
@@ -78,7 +78,7 @@ pub struct Host {
     /// How many can join, besides whoever plays at this machine.
     pub guests: usize,
     pub trouble: Trouble,
-    /// What players' logins have to be made with. All zeros, the default, lets anyone make
+    /// What players' tickets have to be made with. All zeros, the default, lets anyone make
     /// their own, and anyone on the way read and change the messages.
     pub key: Key,
 }
@@ -132,7 +132,7 @@ pub fn open(world: &mut World, host: Host) -> Entity {
                 protocol_id: PROTOCOL,
                 // Otherwise only this machine itself can join: we listen on all of our addresses,
                 // and lightyear expects to be reached at the one we listen on. It's a protection
-                // for logins handed out by a central server, which we don't have.
+                // for many servers that share a key. Ours is this server's alone (`tokens.rs`).
                 server_addr_check: false,
                 max_clients: host.guests,
                 private_key: host.key,

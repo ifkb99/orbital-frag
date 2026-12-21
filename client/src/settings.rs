@@ -5,11 +5,11 @@ use std::ops::RangeInclusive;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// The public server's website, and the address to join it by: the desktop game gets a login
+/// The public server's website, and the address to join it by: the desktop game gets a ticket
 /// there (`website.rs`).
 pub const PUBLIC: &str = "orbifrag.nyaaa.fun";
 
-/// The public server's address from before it wanted logins. Saved settings with it mean
+/// The public server's address from before it wanted tickets. Saved settings with it mean
 /// [`PUBLIC`].
 const OLD_PUBLIC: &str = "72.62.114.183";
 
@@ -255,7 +255,7 @@ mod tests {
         };
         assert_eq!(read, expected);
 
-        // Saved before the public server wanted logins from its website.
+        // Saved before the public server wanted tickets from its website.
         let read = toml::from_str::<LocalSettings>("address = \"72.62.114.183\"").unwrap();
         assert_eq!(read.sane().address, PUBLIC);
     }
