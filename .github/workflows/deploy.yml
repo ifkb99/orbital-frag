@@ -132,6 +132,30 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # Macs with Apple silicon, on GitHub's own Macs, which are free for public repositories.
+  # downloads/macos.sh does the work. Pull requests build it too, to show it still builds. If
+  # this fails, the release goes out without a new Mac version, and Macs aren't told about an
+  # update.
+  macos:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: The same Rust as the other downloads
+        run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - run: downloads/macos.sh
+        env:
+          # The game compares it with the release's version.toml.
+          ORBIFRAG_COMMIT: ${{ github.sha }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: target/orbifrag-macos.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
   deploy:
     needs: image
     if: github.event_name != 'pull_request'
@@ -177,7 +201,9 @@ jobs:
 
   # One release that always has the newest files, so links to them stay the same.
   release:
-    needs: [deploy, downloads]
+    needs: [deploy, downloads, macos]
+    # Without the Mac version if only that failed.
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.downloads.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -195,6 +221,8 @@ jobs:
           The newest version of Orbifrag, the same as on the public server. Replaced with every deploy; this one was made from $GITHUB_SHA.
 
           Unpack it and start \`orbifrag\`. HOW_TO_PLAY.txt explains the rest. Or play in a browser: $SITE
+
+          The Mac version is for Macs with Apple silicon (M1 or newer). Apple hasn't checked it, so the first time, macOS refuses to start it: then open System Settings, Privacy & Security, and click "Open Anyway".
           END
           if gh release view newest > /dev/null 2>&1; then
             gh release edit newest --notes-file notes.md
@@ -217,4 +245,12 @@ jobs:
           file = "orbifrag-windows.zip"
           sha256 = "$(sum orbifrag-windows.zip)"
           END
+          if [ -f files/orbifrag-macos.tar.gz ]; then
+            cat >> version.toml <<END
+
+          [downloads.macos]
+          file = "orbifrag-macos.tar.gz"
+          sha256 = "$(sum orbifrag-macos.tar.gz)"
+          END
+          fi
           gh release upload newest version.toml --clobber

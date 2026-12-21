@@ -7,6 +7,9 @@ name at the top, or the server picks one for you.
 Windows warns about programs it doesn't know. To start the game anyway, click
 "More info", then "Run anyway".
 
+Macs refuse it the first time, because Apple hasn't checked it. Open System
+Settings, Privacy & Security, and click "Open Anyway" next to orbifrag.
+
 Controls (Settings, then Keys, changes them)
   WASD              move
   Space             jump (hold it to keep hopping)

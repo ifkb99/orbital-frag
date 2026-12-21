@@ -63,8 +63,9 @@
       <!-- The deploy workflow puts these there. The button gets the one for this computer, below. -->
       <a id="desktop" class="button download" href="https://github.com/ifkb99/orbital-frag/releases/tag/newest">Download the game</a>
       <small>Runs smoother as a program, for
-        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-windows.zip">Windows</a> and
-        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a>
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-windows.zip">Windows</a>,
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a> and
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-macos.tar.gz">Macs with Apple silicon</a>
       </small>
     </div>
     <!-- The black hole keeps turning while the game loads. src/web_page.rs takes this away
@@ -230,7 +231,9 @@
         else navigator.keyboard?.unlock?.();
       });
 
-      // Phones and Macs keep the link to the release, which lists what there is.
+      // Phones keep the link to the release, which lists what there is. iPads say they're Macs,
+      // but have touch screens. Macs with Intel chips can't tell themselves apart, so the
+      // button says which Macs it's for.
       const desktop = document.getElementById("desktop");
       const system = navigator.userAgentData?.platform || navigator.userAgent;
       const NEWEST = "https://github.com/ifkb99/orbital-frag/releases/download/newest/";
@@ -240,6 +243,9 @@
       } else if (/Linux/i.test(system) && !/Android/i.test(system)) {
         desktop.href = NEWEST + "orbifrag-linux.tar.gz";
         desktop.textContent = "Download for Linux";
+      } else if (/Mac/i.test(system) && navigator.maxTouchPoints < 2) {
+        desktop.href = NEWEST + "orbifrag-macos.tar.gz";
+        desktop.textContent = "Download for Mac (Apple silicon)";
       }
 
       alone.onclick = play;
