@@ -417,3 +417,87 @@ fn how_much_folds_back() {
         write(&format!("folds-{name}.wav"), &out, 1);
     }
 }
+
+/// Forge's guitars with more and more of the helmet's darker sound under the cabinet, as
+/// loud as each other.
+#[test]
+#[ignore = "writes files to listen to"]
+fn helmet_lab() {
+    let score = &FORGE_IN_A;
+    let seconds = 8.0 * 4.0 * 60.0 / score.tempo + 1.0;
+    let riff = strums(score, 1, 8);
+    let mut level = None;
+    for muffled in [0.0, 0.2, 0.35, 0.5] {
+        let mut sides = [0x1234_5678, 0x8765_4321].map(|seed| {
+            let mut guitar = Guitar::new(score, seed);
+            for take in &mut guitar.takes {
+                take.muffled = muffled;
+            }
+            Box::new(Driven {
+                guitar,
+                drive: score.drive,
+            }) as Box<dyn Rig>
+        });
+        let (out, power) = play(score, &riff, seconds, &mut sides);
+        let gain = level.get_or_insert(power).to_owned() / power;
+        let out: Vec<f32> = out.iter().map(|it| it * gain).collect();
+        write(
+            &format!("helmet-{:02}.wav", (muffled * 100.0) as u32),
+            &out,
+            2,
+        );
+    }
+}
+
+/// Plays a match back into the music: what the game wrote down with `ORBIFRAG_MUSIC_LOG`
+/// set, from that file or `target/sounds/match.log`. Writes `replay.wav`, and `replay.txt`
+/// with when each take came in.
+#[test]
+#[ignore = "needs a match written down"]
+fn replay_a_match() {
+    let path = std::env::var_os("ORBIFRAG_MUSIC_LOG").map_or_else(
+        || "../target/sounds/match.log".into(),
+        std::path::PathBuf::from,
+    );
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|it| panic!("can't read {}: {it}", path.display()));
+    // When, what's wanted, how muffled, and the stage of the match.
+    let heard: Vec<(f32, f32, f32, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut it = line.split_whitespace();
+            let when = it.next()?.parse().ok()?;
+            let wanted = it.next()?.parse().ok()?;
+            let muffled = it.next()?.parse().ok()?;
+            Some((when, wanted, muffled, it.next()?.to_owned()))
+        })
+        .collect();
+    let Some(&(start, ..)) = heard.first() else {
+        panic!("nothing in {}", path.display());
+    };
+    let end = heard.last().unwrap().0;
+    let mut conductor = Conductor::new(Style::Drift);
+    let mut out = Vec::new();
+    let mut list = format!("{}\n", path.display());
+    let (mut next, mut state, mut stage) = (0, None, String::new());
+    for i in 0..((end - start) * SR) as usize {
+        let now = start + i as f32 / SR;
+        while heard.get(next + 1).is_some_and(|it| it.0 <= now) {
+            next += 1;
+        }
+        let (_, wanted, muffled, what) = &heard[next];
+        if *what != stage {
+            stage.clone_from(what);
+            list += &format!("{:6.1} s  {what}\n", i as f32 / SR);
+        }
+        out.extend(conductor.next(*wanted, *muffled));
+        if state != Some(conductor.state()) {
+            state = Some(conductor.state());
+            list += &format!("{:6.1} s    {:?}\n", i as f32 / SR, conductor.state());
+        }
+    }
+    let folder = std::path::Path::new("../target/sounds");
+    std::fs::write(folder.join("replay.wav"), crate::synth::wave_file(&out, 2)).unwrap();
+    std::fs::write(folder.join("replay.txt"), &list).unwrap();
+    print!("{list}");
+}

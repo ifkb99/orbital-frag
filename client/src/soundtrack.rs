@@ -34,12 +34,75 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, start)
         // The bots only look at the terrain on the host.
         .add_systems(Update, foresight::survey);
+    #[cfg(not(target_family = "wasm"))]
+    app.add_systems(PostUpdate, record.after(listen));
+}
+
+/// What the music was last told, to write down.
+#[derive(Resource, Default)]
+#[cfg_attr(
+    target_family = "wasm",
+    expect(dead_code, reason = "only desktops write it down")
+)]
+pub struct Heard {
+    wanted: f32,
+    muffled: f32,
+    stage: &'static str,
+    heat: f32,
+    streak: usize,
+    in_sight: usize,
+}
+
+/// With `ORBIFRAG_MUSIC_LOG` set to a file, writes down what the music hears every frame,
+/// so a match can be played back into the music as often as needed: `cargo test -p
+/// orbifrag replay_a_match -- --ignored` does, from the same file.
+#[cfg(not(target_family = "wasm"))]
+fn record(
+    heard: Res<Heard>,
+    time: Res<Time<Real>>,
+    mut file: Local<Option<std::io::BufWriter<std::fs::File>>>,
+    mut tried: Local<bool>,
+) {
+    use std::io::Write;
+    if !*tried {
+        *tried = true;
+        if let Some(path) = std::env::var_os("ORBIFRAG_MUSIC_LOG") {
+            match std::fs::File::create(&path) {
+                Ok(it) => {
+                    info!("Writing what the music hears to {}", path.display());
+                    *file = Some(std::io::BufWriter::new(it));
+                }
+                Err(it) => warn!(
+                    "Can't write what the music hears to {}: {it}",
+                    path.display()
+                ),
+            }
+        }
+    }
+    let Some(out) = file.as_mut() else {
+        return;
+    };
+    let line = writeln!(
+        out,
+        "{:.3} {:.3} {:.0} {} {:.3} {} {}",
+        time.elapsed_secs(),
+        heard.wanted,
+        heard.muffled,
+        heard.stage,
+        heard.heat,
+        heard.streak,
+        heard.in_sight,
+    );
+    if line.and_then(|()| out.flush()).is_err() {
+        *file = None;
+    }
 }
 
 /// Everything but making the music, which tests do themselves.
 pub fn listening(app: &mut App) {
     app.init_resource::<Terrain>()
         .init_resource::<Heat>()
+        .init_resource::<Heard>()
         .add_systems(
             PostUpdate,
             (heat_up, listen).chain().after(crate::view::follow_player),
@@ -148,6 +211,7 @@ fn listen(
     terrain: Res<Terrain>,
     heat: Res<Heat>,
     desk: Res<Desk>,
+    mut heard: ResMut<Heard>,
 ) {
     /// In degrees from where you look.
     const IN_VIEW: f32 = 55.0;
@@ -187,7 +251,22 @@ fn listen(
         streak: heat.kills.len(),
     };
     let dead = me.is_some() && alive.is_none();
-    desk.set_mood(intensity(&situation), if dead { 1.0 } else { 0.0 });
+    let wanted = intensity(&situation);
+    let muffled = if dead { 1.0 } else { 0.0 };
+    desk.set_mood(wanted, muffled);
+    *heard = Heard {
+        wanted,
+        muffled,
+        stage: match situation.stage {
+            Stage::Menu => "menu",
+            Stage::Countdown { .. } => "countdown",
+            Stage::Results => "results",
+            Stage::Playing { .. } => "playing",
+        },
+        heat: situation.heat,
+        streak: situation.streak,
+        in_sight: situation.others.iter().filter(|it| it.1).count(),
+    };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

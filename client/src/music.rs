@@ -1907,6 +1907,27 @@ impl Cab {
 /// it makes above hearing are filtered away instead of folding back down as wrong notes.
 const OVERSAMPLE: usize = 2;
 
+/// How much of the guitars is heard as if through a helmet: the darker sound they had
+/// before the cabinet, under it.
+const MUFFLED: f32 = 0.0;
+
+/// The guitars' old speaker, two soft low-passes and a body, kept for its muffled sound.
+#[derive(Default)]
+struct Helmet {
+    cab: [Svf; 2],
+    body: OnePole,
+    dc: OnePole,
+}
+
+impl Helmet {
+    fn run(&mut self, x: f32) -> f32 {
+        let cab = self.cab[0].low(x, 2600.0, 0.9);
+        let cab = self.cab[1].low(cab, 1800.0, 0.6);
+        let body = self.body.low(x, 300.0);
+        self.dc.high(cab + body * 1.5, 70.0)
+    }
+}
+
 /// How loud the strings are into the amp: as loud as the strings before them were.
 const PICKUP: f32 = 0.79;
 
@@ -1977,6 +1998,9 @@ struct Take {
     detune: f32,
     amp: Amp,
     cab: Cab,
+    helmet: Helmet,
+    /// How much of the sound goes through the helmet instead of the cabinet, from 0 to 1.
+    muffled: f32,
     /// How loud the strings have been just now.
     follow: f32,
     /// How far the gate is open, from 0 to 1.
@@ -1994,6 +2018,8 @@ impl Take {
             detune: semitones((rng.unit() - 0.5) * 0.08),
             amp: Amp::new(OVERSAMPLE, false),
             cab: Cab::new(),
+            helmet: Helmet::default(),
+            muffled: MUFFLED,
             follow: 0.0,
             open: 1.0,
             rng,
@@ -2056,7 +2082,9 @@ impl Take {
 
     fn next(&mut self, drive: f32, muted_keep: f32, gate: f32) -> f32 {
         let raw = self.strings(muted_keep);
-        let out = self.cab.run(self.amp.run(raw, drive));
+        let driven = self.amp.run(raw, drive);
+        let out =
+            self.cab.run(driven) * (1.0 - self.muffled) + self.helmet.run(driven) * self.muffled;
         if gate <= 0.0 {
             return out;
         }
