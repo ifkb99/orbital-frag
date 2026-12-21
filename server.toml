@@ -92,7 +92,7 @@ grapple_delay = 1.0
 
 # Seconds before you can shoot after switching weapons. The first one in a new life
 # is ready at once.
-weapon_switch = 0.75
+weapon_switch = 0.5
 
 # ---- Rocket launcher ----
 
