@@ -1,5 +1,6 @@
 //! On-screen text and marks.
 
+mod death;
 mod marks;
 mod panels;
 
@@ -29,6 +30,7 @@ use crate::{input::is_captured, play::Mode, view::Watched};
 pub fn plugin(app: &mut App) {
     app.add_plugins((
         FrameTimeDiagnosticsPlugin::default(),
+        death::plugin,
         marks::plugin,
         panels::plugin,
     ))
@@ -612,6 +614,8 @@ fn react_to_hurt(
         }
         let news = match event.attacker {
             _ if !event.killed => continue,
+            // The death card says it.
+            _ if to_me => continue,
             Some(_) if mine && to_me => "You blew yourself up".to_string(),
             Some(_) if mine && event.lost => {
                 format!("You knocked {} into space", name(event.victim))
@@ -700,7 +704,7 @@ fn fade_reactions(
         (true, true) => (10.0, Color::srgb(1.0, 0.2, 0.15)),
     };
     (node.width, node.height) = (px(size), px(size));
-    let aiming = watched.0.is_none() && !player.is_empty();
+    let aiming = watched.0.is_none() && !player.is_empty() && dead.is_empty();
     color.0 = if aiming { shade } else { Color::NONE };
 
     let (mut tint, mut color) = tint.into_inner();
