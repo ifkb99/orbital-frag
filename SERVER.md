@@ -124,6 +124,11 @@ And some of their own:
 - `bot_mode`: 0 is **seeding**: bots until there are `bots` players, so one leaves for each person who joins, which
   suits a server where people want to play each other. 1 is **active**: `bots` bots stay, and only leave to make room
   once the server's 8 places are full.
+- `bot_level`: how good bots are. 1 is **easy**: slow and unsteady, and keeps fighting when hurt. 2 is **middle**:
+  shoots rockets at your feet, and backs off when hurt. 3 is **hard**: quicker and steadier, and hides to reload when hurt. Bots already
+  playing change at once. Each bot also has a habit, which is in its name: the **Grudge Bot** goes for whoever killed
+  it last, the **Brawler** likes the shotgun and being close, the **Marksman** the machine gun and keeping its
+  distance, the **Careful** one heals early, and the **Rocket Bot** likes rockets.
 - `match_minutes`: the longest a match lasts (next match). Then most lives wins, then most kills. 0 is no limit.
 - `countdown`: seconds to warm up once there are two players.
 - `results_delay`: seconds the results stay up before the next match.
