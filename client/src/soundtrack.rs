@@ -8,7 +8,7 @@
 use bevy::{platform::time::Instant, prelude::*};
 use orbifrag_core::{
     bots::foresight::{self, Terrain},
-    combat::{Dead, Health, Hurt},
+    combat::{Dead, Health, Hurt, LOW_HEALTH},
     controls::PlayerInput,
     player::{LocalPlayer, Player},
     rules::{NO_END, Phase},
@@ -324,7 +324,6 @@ enum Stage {
 }
 
 fn hurt(situation: &Situation) -> bool {
-    const LOW_HEALTH: f32 = 35.0;
     situation.health.is_some_and(|it| it < LOW_HEALTH)
 }
 
