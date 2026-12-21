@@ -468,7 +468,7 @@ fn killing_yourself_or_each_other_gives_no_health() {
 
 #[test]
 fn the_host_counts_what_everyone_did_in_a_match() {
-    let mut game = Match::new(2, |tuning| tuning.lives = 3.0);
+    let mut game = Match::new(2, |tuning| (tuning.lives, tuning.pak_charges) = (3.0, 2.0));
     game.run(0.5);
     // The warm-up doesn't count.
     game.hit(0, 1, 10.0, Vec3::ZERO);
