@@ -392,6 +392,8 @@ Every phase changes what machines tell each other, so each deploy means a new do
 - The direction is fixed when you press, so you can look elsewhere during the burst.
 - On the ground, a burst goes along it even if you look down a little, and friction waits until it's over.
 
+**One charge, from 21 December:** with two charges back every 4 s, the pak was the fastest way everywhere, and rocket jumps and recoil an afterthought. Now there's one, and it takes 8 s. The question is whether people spend more time on structures, and move with their weapons.
+
 **Verdict:** it stays. Steering in open space is the best part. Two ideas for later are in `IDEAS.md`: the second charge as a pickup, and bursts straight up and down.
 
 ## Phase 8: Grapple to asteroids (done)

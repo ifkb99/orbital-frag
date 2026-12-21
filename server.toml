@@ -54,10 +54,10 @@ air_acceleration = 10.0
 # ---- Jump pak ----
 
 # How many bursts you can have saved up. 0 turns the jump pak off.
-pak_charges = 2.0
+pak_charges = 1.0
 
 # Seconds until one of them is back. They come back one after the other.
-pak_refill = 4.0
+pak_refill = 8.0
 
 # Speed that one burst gives you, in m/s. For comparison: a jump gives 8, the
 # shotgun 9 and a rocket at your feet about 18.

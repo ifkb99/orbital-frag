@@ -693,8 +693,18 @@ fn charges_run_out_and_come_back() {
         }
         (game.velocity().distance(before) / push).round()
     };
+    assert_eq!(bursts(&mut game, 4), 1.0);
+    let refill = f64::from(Tuning::default().pak_refill);
+    game.run(refill * 0.7);
+    assert_eq!(bursts(&mut game, 2), 0.0);
+    game.run(refill * 0.4);
+    assert_eq!(bursts(&mut game, 2), 1.0);
+
+    // With room for two, they come back one after the other.
+    game.tune(|tuning| tuning.pak_charges = 2.0);
+    game.run(30.0);
     assert_eq!(bursts(&mut game, 4), 2.0);
-    game.run(f64::from(Tuning::default().pak_refill));
+    game.run(refill);
     assert_eq!(bursts(&mut game, 2), 1.0);
     // Never more than there's room for.
     game.run(30.0);
@@ -717,6 +727,7 @@ fn charges_run_out_and_come_back() {
 #[test]
 fn pressing_again_during_a_burst_gives_two_whole_ones() {
     let mut game = floating();
+    game.tune(|tuning| tuning.pak_charges = 2.0);
     let before = game.velocity();
     for pressed in [true, false, true] {
         game.input(|input| input.pak = pressed);
@@ -735,8 +746,12 @@ fn holding_the_key_through_a_respawn_saves_the_charge() {
     game.set(Position(Vec3::X * 400.0));
     game.run(f64::from(Tuning::default().respawn_delay) + 1.5);
     let tick = *game.app.world().resource::<CurrentTick>();
-    let charges = game.get::<Pak>().charges(tick, &Tuning::default());
-    assert_eq!((charges, game.get::<Pak>().burst), (2.0, None));
+    let tuning = Tuning::default();
+    let charges = game.get::<Pak>().charges(tick, &tuning);
+    assert_eq!(
+        (charges, game.get::<Pak>().burst),
+        (tuning.pak_charges, None)
+    );
 }
 
 #[test]
@@ -775,7 +790,9 @@ fn rocket_jumps_go_higher_than_the_jump_pak() {
         game.input(|input| input.pak = true);
         game.run(0.1);
     });
+    // More than anyone starts with, but a server can allow it.
     let both = highest(|game| {
+        game.tune(|tuning| tuning.pak_charges = 2.0);
         for pressed in [true, false, true] {
             game.input(|input| input.pak = pressed);
             game.run(0.05);
