@@ -27,6 +27,7 @@ pub fn plugin(app: &mut App) {
         (
             #[cfg(target_family = "wasm")]
             notice_browser_release,
+            crate::chat::type_line,
             release_mouse,
             capture_mouse
                 .run_if(not(egui_wants_any_pointer_input))
@@ -116,9 +117,11 @@ pub fn read_keys(
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    typing: Option<Res<crate::chat::Typing>>,
     mut may_fire: Local<bool>,
 ) {
-    if !is_captured(&cursor) {
+    // While typing, the keys are for the line.
+    if !is_captured(&cursor) || typing.is_some_and(|it| it.is_open()) {
         input.movement = Vec2::ZERO;
         input.jump = false;
         input.pak = false;
@@ -174,6 +177,7 @@ fn look_around(
     tick: Res<CurrentTick>,
     mut last_up: Local<Option<(Entity, Vec3)>>,
     mut last_appeared: Local<Option<(Entity, Appeared)>>,
+    typing: Option<Res<crate::chat::Typing>>,
 ) {
     /// Ticks it takes until the body is no longer smoothed between its old and new place.
     const SETTLED: u32 = 2;
@@ -205,7 +209,7 @@ fn look_around(
     let attraction = field.attraction(body.translation).filter(|_| boots);
     let Some(attraction) = attraction else {
         *last_up = None;
-        let roll = if captured {
+        let roll = if captured && !typing.is_some_and(|it| it.is_open()) {
             axis(&keys, KeyCode::KeyE, KeyCode::KeyQ)
                 * settings.roll_speed.to_radians()
                 * time.delta_secs()
@@ -263,6 +267,44 @@ mod tests {
             // The next one does.
             assert!(frame(&mut app, true, quick));
         }
+    }
+
+    #[test]
+    fn keys_type_instead_of_play_while_chat_is_open() {
+        let mut app = App::new();
+        app.init_resource::<Controls>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .insert_resource(crate::chat::Typing(Some(String::new())))
+            .add_systems(Update, read_keys);
+        let mut cursor = CursorOptions::default();
+        set_captured(&mut cursor, true);
+        app.world_mut().spawn((PrimaryWindow, cursor));
+        let keys = [
+            KeyCode::KeyW,
+            KeyCode::KeyR,
+            KeyCode::KeyF,
+            KeyCode::KeyC,
+            KeyCode::Space,
+            KeyCode::Digit1,
+        ];
+        let mut pressed = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        for key in keys {
+            pressed.press(key);
+        }
+        app.update();
+        let controls = app.world().resource::<Controls>();
+        assert_eq!(controls.movement, Vec2::ZERO);
+        assert!(!controls.reload && !controls.grapple && !controls.jump);
+        assert_eq!(controls.weapon, Controls::default().weapon);
+        assert_eq!(controls.boots, Controls::default().boots);
+
+        // Closed, the same keys play.
+        app.insert_resource(crate::chat::Typing(None));
+        app.update();
+        let controls = app.world().resource::<Controls>();
+        assert_eq!(controls.movement, Vec2::Y);
+        assert!(controls.reload && controls.grapple && controls.jump);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use lightyear::{
 use orbifrag_core::{
     combat::Hurt,
     map::Map,
-    net::{ConnectionStatus, News, PROTOCOL, SharedMap, SharedTuning, Trouble},
+    net::{Chat, ConnectionStatus, News, PROTOCOL, SharedMap, SharedTuning, Trouble},
     player::{self, Player},
     simulation::{CurrentTick, STEPS, TickRate},
     tuning::Tuning,
@@ -64,7 +64,7 @@ pub fn plugin(app: &mut App) {
     )
     .add_systems(
         Update,
-        (use_shared_tuning, use_shared_map, hear_news).run_if(joined),
+        (use_shared_tuning, use_shared_map, hear_news, hear_chat).run_if(joined),
     )
     .add_observer(adopt_tick_rate)
     .add_observer(notice_connection)
@@ -235,6 +235,13 @@ fn use_shared_map(shared: Query<&SharedMap, Changed<SharedMap>>, mut map: ResMut
             }
             problems => error!("Can't use the host's map: {}", problems.join("\n")),
         }
+    }
+}
+
+/// What the host passes on, as if it was said here.
+fn hear_chat(mut receivers: Query<&mut MessageReceiver<Chat>>, mut chat: MessageWriter<Chat>) {
+    for mut receiver in &mut receivers {
+        chat.write_batch(receiver.receive());
     }
 }
 

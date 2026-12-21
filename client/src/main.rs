@@ -7,6 +7,7 @@
 mod astronaut;
 #[cfg(test)]
 mod bot_match;
+mod chat;
 #[cfg(not(target_family = "wasm"))]
 mod command_line;
 mod dummies;
@@ -102,7 +103,7 @@ fn window(settings: &LocalSettings) -> impl PluginGroup {
 /// Everything you see and touch.
 fn presentation(app: &mut App) {
     app.add_plugins((
-        input::plugin,
+        (input::plugin, chat::plugin),
         view::plugin,
         scenery::plugin,
         structures::plugin,

@@ -23,8 +23,8 @@ use crate::{
     health_packs::HealthPacks,
     map::Map,
     net::{
-        Introduction, Known, News, NewsChannel, PROTOCOL, SharedMap, SharedTuning, Trouble,
-        skip_what_stayed_the_same,
+        Chat, ChatChannel, Introduction, Known, News, NewsChannel, PROTOCOL, Say, SharedMap,
+        SharedTuning, Trouble, skip_what_stayed_the_same,
     },
     player::{self, Number, Player},
     rules::{self, Absent, Phase, Practice, Score},
@@ -93,6 +93,7 @@ pub fn plugin(app: &mut App) {
             fill_with_bots.run_if(resource_exists::<Dedicated>),
             hear_introductions,
             name_players,
+            pass_on_chat,
         )
             .run_if(resource_exists::<Referee>),
     )
@@ -313,6 +314,125 @@ fn name_players(
             *old = Name::new(name);
         }
     }
+}
+
+/// The most characters in a line of chat.
+pub const LONGEST_LINE: usize = 120;
+
+/// How much someone may say: this many lines at once, and then one every so many seconds.
+const LINES_AT_ONCE: f32 = 4.0;
+const SECONDS_A_LINE: f32 = 2.0;
+
+/// On a connection that has said something: how many lines it may say right now, and whether
+/// it was told to slow down since its last line that went through.
+#[derive(Component, Clone, Copy)]
+struct Allowance {
+    lines: f32,
+    since: f32,
+    warned: bool,
+}
+
+/// Passes on what people say, under the name that this host knows them by. Every line is
+/// written to the host's log.
+fn pass_on_chat(
+    mut machines: Query<(
+        Entity,
+        &mut MessageReceiver<Say>,
+        Option<&mut Allowance>,
+        Option<&RemoteId>,
+        Has<HostClient>,
+    )>,
+    players: Query<(&ControlledBy, &Name), With<Player>>,
+    server: Single<&Endpoint, With<NetcodeServer>>,
+    mut sender: ServerMultiMessageSender,
+    mut shown: MessageWriter<Chat>,
+    time: Res<Time<Real>>,
+    mut commands: Commands,
+) {
+    let now = time.elapsed_secs();
+    for (machine, mut receiver, stored, remote, here) in &mut machines {
+        let said: Vec<Say> = receiver.receive().collect();
+        if said.is_empty() {
+            continue;
+        }
+        let Some(name) = (players.iter())
+            .find(|(controlled, _)| controlled.owner == machine)
+            .map(|(_, name)| name.to_string())
+        else {
+            continue;
+        };
+        let mut allowance = stored.as_deref().copied().unwrap_or(Allowance {
+            lines: LINES_AT_ONCE,
+            since: now,
+            warned: false,
+        });
+        allowance.lines =
+            (allowance.lines + (now - allowance.since) / SECONDS_A_LINE).min(LINES_AT_ONCE);
+        allowance.since = now;
+        for Say { text } in said {
+            let Some(text) = clean_line(&text) else {
+                continue;
+            };
+            let chat = if allowance.lines >= 1.0 {
+                allowance.lines -= 1.0;
+                allowance.warned = false;
+                info!("{name}: {text}");
+                Chat {
+                    from: Some(name.clone()),
+                    text,
+                }
+            } else if !allowance.warned {
+                allowance.warned = true;
+                info!("{name} is saying too much");
+                let warning = Chat {
+                    from: None,
+                    text: "Too fast. Wait a moment before you say more.".into(),
+                };
+                // Only to them.
+                if here {
+                    shown.write(warning);
+                } else if let Some(remote) = remote {
+                    let them = NetworkTarget::Single(remote.0);
+                    if let Err(error) = sender.send::<_, ChatChannel>(&warning, *server, &them) {
+                        error!("Can't warn {name}: {error}");
+                    }
+                }
+                continue;
+            } else {
+                continue;
+            };
+            if let Err(error) = sender.send::<_, ChatChannel>(&chat, *server, &NetworkTarget::All) {
+                error!("Can't pass on what {name} said: {error}");
+            }
+            shown.write(chat);
+        }
+        match stored {
+            Some(mut stored) => *stored = allowance,
+            None => {
+                commands.entity(machine).try_insert(allowance);
+            }
+        }
+    }
+}
+
+/// A line of chat from a stranger, made safe to show: on one line, with only the characters
+/// that the game's font has, and not too long. None if nothing is left.
+pub fn clean_line(raw: &str) -> Option<String> {
+    let mut line = String::new();
+    for c in raw.chars().take(LONGEST_LINE * 4) {
+        let c = if c.is_whitespace() || c.is_control() {
+            ' '
+        } else {
+            c
+        };
+        if !(c.is_ascii_graphic() || c == ' ') || (c == ' ' && line.ends_with(' ')) {
+            continue;
+        }
+        line.push(c);
+    }
+    let line: String = line.trim().chars().take(LONGEST_LINE).collect();
+    let line = line.trim_end().to_owned();
+    (!line.is_empty()).then_some(line)
 }
 
 /// A name from a stranger, made safe to show everywhere: in the game, in logs and later on
@@ -577,6 +697,25 @@ mod udp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_is_cleaned_up() {
+        let clean = |raw: &str| clean_line(raw);
+        assert_eq!(
+            clean("gg, nice shot: 3/4 \"close\" ;)").as_deref(),
+            Some("gg, nice shot: 3/4 \"close\" ;)")
+        );
+        // One line, without anything that hides or turns text around.
+        assert_eq!(
+            clean("  one\ntwo\t\tthree\u{202e}four\u{200b}  ").as_deref(),
+            Some("one two threefour")
+        );
+        // Only what the font has.
+        assert_eq!(clean("héllo wörld 🚀").as_deref(), Some("hllo wrld"));
+        assert_eq!(clean(" \n\u{202e} 🚀 "), None);
+        let long = "a".repeat(1000);
+        assert_eq!(clean(&long).map(|it| it.len()), Some(LONGEST_LINE));
+    }
 
     #[test]
     fn names_are_cleaned_up() {
