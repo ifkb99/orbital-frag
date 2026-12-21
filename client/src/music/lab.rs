@@ -627,6 +627,9 @@ fn guitar_lab() {
         ("e-amp-and-cab", both, false),
         ("f-hands", hands, false),
         ("g-doubled", hands, true),
+        ("h-doubled-2x", Setup { oversample: 2, ..hands }, true),
+        ("i-doubled-1x", Setup { oversample: 1, ..hands }, true),
+        ("j-doubled-no-amp", Setup { amp: false, ..hands }, true),
     ];
     let mut list = String::new();
     for (name, setup, doubled) in rigs {
