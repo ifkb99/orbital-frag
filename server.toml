@@ -198,6 +198,13 @@ bots = 4.0
 # 1  active: that many bots, who only leave to make room when the server is full
 bot_mode = 0.0
 
+# How good bots are, from the next one that joins on, and at once for those
+# already playing when it changes:
+# 1  easy: slow and unsteady, and keeps fighting when hurt
+# 2  middle: shoots rockets at your feet, and backs off when hurt
+# 3  hard: quicker and steadier, and hides to reload when hurt
+bot_level = 2.0
+
 # How long a match lasts at most, from the next one on. Then whoever has the most
 # lives wins, and after that the most kills. 0 means no limit.
 match_minutes = 10.0

@@ -14,7 +14,10 @@ use lightyear::{
 };
 
 use crate::{
-    bots::{self, Bot},
+    bots::{
+        self, Bot,
+        fighter::{Habit, Skill},
+    },
     combat::{Hurt, Referee},
     controls::PlayerInput,
     health_packs::HealthPacks,
@@ -25,7 +28,7 @@ use crate::{
     },
     player::{self, Number, Player},
     rules::{self, Absent, Phase, Practice, Score},
-    simulation::TickRate,
+    simulation::{CurrentTick, TickRate},
     tuning::Tuning,
     weapons::{Exploded, Shot},
 };
@@ -222,11 +225,33 @@ fn spawn_player(
     ));
 }
 
-/// For `run_system_cached`, on the host.
-pub fn add_bot(mut newcomers: Newcomers) {
-    let mut spawned = newcomers.spawn("Bot");
+/// For `run_system_cached`, on the host. Of the level that `bot_level` says.
+pub fn add_bot(
+    mut newcomers: Newcomers,
+    habits: Query<&Habit, With<Bot>>,
+    tuning: Res<Tuning>,
+    tick: Res<CurrentTick>,
+) {
+    let taken = habits.iter().copied().collect();
+    spawn_bot(&mut newcomers, taken, &tuning, *tick);
+}
+
+/// With a habit that none of the others has, while there are any, picked by chance.
+fn spawn_bot(newcomers: &mut Newcomers, taken: Vec<Habit>, tuning: &Tuning, tick: CurrentTick) {
+    let free: Vec<Habit> = (Habit::ALL.into_iter())
+        .filter(|it| !taken.contains(it))
+        .collect();
+    let choices = if free.is_empty() {
+        Habit::ALL.to_vec()
+    } else {
+        free
+    };
+    let chance = (u64::from(tick.0).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 33) as usize;
+    let habit = choices[chance % choices.len()];
+    let mut spawned = newcomers.spawn_as(habit.name());
     let seed = spawned.id().index_u32();
-    spawned.insert(bots::mind(seed.into()));
+    let skill = Skill::level(tuning.bot_level);
+    spawned.insert(bots::mind_of(seed.into(), skill, habit));
 }
 
 /// The longest name, in characters.
@@ -373,9 +398,10 @@ pub fn bots_wanted(people: usize, tuning: &Tuning) -> usize {
 /// doesn't swap bots in and out.
 fn fill_with_bots(
     mut newcomers: Newcomers,
-    bots: Query<(Entity, &Score), With<Bot>>,
+    bots: Query<(Entity, &Score, &Habit), With<Bot>>,
     people: Query<(), (With<Player>, Without<Bot>)>,
     tuning: Res<Tuning>,
+    tick: Res<CurrentTick>,
 ) {
     // Then they're up to whoever adds them.
     if tuning.bots.round() < 1.0 {
@@ -384,12 +410,13 @@ fn fill_with_bots(
     let wanted = bots_wanted(people.iter().len(), &tuning);
     let present = bots.iter().len();
     if present < wanted {
-        add_bot(newcomers);
+        let taken = bots.iter().map(|(.., habit)| *habit).collect();
+        spawn_bot(&mut newcomers, taken, &tuning, *tick);
     } else if present > wanted {
         // Whoever is furthest behind, so that the match changes as little as possible.
         let leaving = (bots.iter())
-            .min_by_key(|(bot, score)| (score.lives, score.kills, std::cmp::Reverse(*bot)))
-            .map(|(bot, _)| bot);
+            .min_by_key(|(bot, score, _)| (score.lives, score.kills, std::cmp::Reverse(*bot)))
+            .map(|(bot, ..)| bot);
         if let Some(bot) = leaving {
             info!("A bot leaves, to make room");
             newcomers.commands.entity(bot).despawn();
@@ -422,7 +449,17 @@ pub struct Newcomers<'w, 's> {
 }
 
 impl Newcomers<'_, '_> {
+    /// Called "Player 3", for example, if it's the third.
     fn spawn(&mut self, kind: &str) -> EntityCommands<'_> {
+        self.spawn_named(|number| format!("{kind} {}", number + 1))
+    }
+
+    /// Called that, or "that 2" if someone else is.
+    fn spawn_as(&mut self, name: &str) -> EntityCommands<'_> {
+        self.spawn_named(|_| name.to_owned())
+    }
+
+    fn spawn_named(&mut self, name: impl FnOnce(usize) -> String) -> EntityCommands<'_> {
         let players = &self.players;
         let number = (0..MOST_PLAYERS)
             .find(|number| !players.iter().any(|(taken, ..)| taken.0 == *number))
@@ -442,7 +479,7 @@ impl Newcomers<'_, '_> {
             .iter()
             .map(|(.., name)| name.as_str().to_owned())
             .collect();
-        let name = unique_name(&format!("{kind} {}", number + 1), &taken);
+        let name = unique_name(&name(number), &taken);
         info!("{name} joined");
         let mut spawned = self.commands.spawn((
             Name::new(name),

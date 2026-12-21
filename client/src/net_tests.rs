@@ -503,6 +503,15 @@ fn move_about_in(mut game: Match, dedicated: bool, trouble: Trouble) {
     }
 }
 
+/// What the bots on this machine are called, which depends on their habits.
+fn bot_names(machine: &mut App) -> Vec<String> {
+    let world = machine.world_mut();
+    let mut bots = world.query_filtered::<&Name, With<Bot>>();
+    let mut names: Vec<String> = bots.iter(world).map(Name::to_string).collect();
+    names.sort();
+    names
+}
+
 /// Someone watches a person and a bot who press the same keys.
 fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
     let mut game = Match::at(tick_rate, dedicated, 2, trouble);
@@ -516,7 +525,8 @@ fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
     game.run_until("the bot", |game| {
         (0..3).all(|machine| game.count::<With<Player>>(machine) == players)
     });
-    let bot = format!("Bot {players}");
+    let names = bot_names(&mut game.machines[0]);
+    let bot = names[0].as_str();
     game.run(1.0);
     // On a busy computer, clocks can begin further ahead of the host than bots decide. Then
     // their keys come too late, like those of people, until the clock has settled.
@@ -543,12 +553,12 @@ fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
         };
         game.control(1, |controls| controls.0 = keys.clone());
         keys.look *= Quat::from_rotation_y(0.1);
-        press(&mut game, &bot, &keys);
+        press(&mut game, bot, &keys);
         game.run(0.25);
         always_early &= early(&game);
     }
     game.control(1, |controls| controls.0 = default());
-    press(&mut game, &bot, &default());
+    press(&mut game, bot, &default());
     game.run(2.0);
 
     let person = game.own_name(1);
@@ -565,7 +575,7 @@ fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
         off
     };
     let at = |sorted: &[f32], part: f32| sorted[((sorted.len() - 1) as f32 * part) as usize];
-    let (about_bot, about_person) = (seen(2, &bot), seen(2, &person));
+    let (about_bot, about_person) = (seen(2, bot), seen(2, &person));
     for (who, off) in [("bot", &about_bot), ("person", &about_person)] {
         println!(
             "{tick_rate} ticks, {trouble:?}: m off about the {who}: {:.3} typically, {:.3} in \
@@ -743,6 +753,7 @@ fn whoever_joins_later_sees_the_bots_too() {
     let world = game.machines[0].world_mut();
     world.run_system_cached(host::add_bot).unwrap();
     game.run(1.0);
+    let bot = bot_names(&mut game.machines[0]).remove(0);
     game.machines.push(player(join(address), BAD_WIFI));
     game.run_until("the friend", |game| {
         (0..2).all(|machine| game.count::<With<Player>>(machine) == 3)
@@ -759,8 +770,8 @@ fn whoever_joins_later_sees_the_bots_too() {
             Some(
                 truth
                     .get(&tick)?
-                    .get("Bot 2")?
-                    .distance(*guesses.get(&tick)?.get("Bot 2")?),
+                    .get(bot.as_str())?
+                    .distance(*guesses.get(&tick)?.get(bot.as_str())?),
             )
         })
         .collect();
@@ -804,7 +815,15 @@ fn bots_play_against_someone_who_practises_alone() {
             hurt = hurt.max(100.0 - health.0);
         }
     }
-    assert_eq!(players(&mut machine), ["Bot 2", "Bot 3", "Player 1"]);
+    let mut everyone = bot_names(&mut machine);
+    assert_eq!(everyone.len(), 2);
+    assert!(
+        everyone.iter().all(|it| it.ends_with(" Bot")),
+        "{everyone:?}"
+    );
+    everyone.push("Player 1".into());
+    everyone.sort();
+    assert_eq!(players(&mut machine), everyone);
     println!("someone lost {hurt} health after {:?}", start.elapsed());
     assert!(hurt >= 50.0, "nobody fought");
     machine
@@ -833,9 +852,11 @@ fn bots_that_think_are_easy_to_follow_too() {
     game.run(12.0);
     let after = game.replays(1);
     println!("replays: {:?}", (after.0 - before.0, after.1 - before.1));
+    let bots = bot_names(&mut game.machines[0]);
     let truth = &game.machines[0].world().resource::<Trace>().0;
     let guesses = &game.machines[1].world().resource::<FirstGuess>().0;
-    for bot in ["Bot 2", "Bot 3", "Bot 4"] {
+    for bot in bots {
+        let bot = bot.as_str();
         let place = |trace: &HashMap<u32, HashMap<String, Vec3>>, tick| {
             trace.get(&tick).and_then(|it| it.get(bot)).copied()
         };

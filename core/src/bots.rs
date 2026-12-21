@@ -7,6 +7,8 @@
 pub mod fighter;
 pub mod foresight;
 pub mod planner;
+#[cfg(test)]
+mod report;
 pub mod senses;
 #[cfg(test)]
 mod tests;
@@ -31,7 +33,7 @@ use lightyear::{
 };
 
 use self::{
-    fighter::{Fighter, Skill},
+    fighter::{Fighter, Habit, KilledBy, Skill},
     foresight::Terrain,
     planner::Planner,
     senses::Senses,
@@ -53,15 +55,22 @@ pub struct Bot {
     decided: VecDeque<PlayerInput>,
 }
 
-/// Everything that makes a player a bot. The seed only makes it different from the others.
+/// Everything that makes a player a bot, of the middle level and with no habit. The seed only
+/// makes it different from the others.
 pub fn mind(seed: u64) -> impl Bundle {
+    mind_of(seed, Skill::MIDDLE, Habit::None)
+}
+
+pub fn mind_of(seed: u64, skill: Skill, habit: Habit) -> impl Bundle {
     (
         Bot::default(),
         NativeBuffer::<PlayerInput>::default(),
         Planner::new(seed),
         Senses::new(seed),
         Fighter::new(seed),
-        Skill::MIDDLE,
+        skill,
+        habit,
+        KilledBy::default(),
     )
 }
 
@@ -69,6 +78,7 @@ pub fn mind(seed: u64) -> impl Bundle {
 fn think() -> ScheduleConfigs<ScheduleSystem> {
     (
         fighter::forget_when_dead,
+        fighter::remember_killers,
         senses::notice,
         fighter::choose,
         planner::think,
@@ -98,12 +108,29 @@ pub fn plugin(app: &mut App) {
                 .before(InputSystems::UpdateActionState)
                 .run_if(resource_exists::<Referee>),
         )
+        .add_systems(Update, follow_level.run_if(resource_exists::<Referee>))
         .add_systems(
             Update,
             tell_everyone
                 .run_if(resource_exists::<Referee>)
                 .run_if(net::step_began),
         );
+}
+
+/// When `bot_level` changes, everyone who plays already changes too.
+fn follow_level(
+    tuning: Res<crate::tuning::Tuning>,
+    mut bots: Query<&mut Skill>,
+    mut was: Local<Option<f32>>,
+) {
+    let level = tuning.bot_level.round();
+    if was.replace(level).is_some_and(|it| it != level) {
+        let skill = Skill::level(level);
+        info!("Bots are {} now", skill.name());
+        for mut it in &mut bots {
+            *it = skill;
+        }
+    }
 }
 
 /// Into the same place where the keys of people who joined end up.
