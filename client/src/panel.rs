@@ -50,8 +50,10 @@ pub fn show(
     player: Option<Single<&Transform, With<LocalPlayer>>>,
     bots: Query<(&Name, &Fighter)>,
     mut message: Local<String>,
+    screen: Res<crate::menu::Screen>,
 ) -> Result {
-    if is_captured(&cursor) || playing.is_none() {
+    // The keys screen needs the room.
+    if is_captured(&cursor) || playing.is_none() || *screen == crate::menu::Screen::Keys {
         message.clear();
         return Ok(());
     }

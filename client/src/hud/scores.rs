@@ -66,7 +66,7 @@ fn spawn(mut commands: Commands) {
                 border: UiRect::all(px(1)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.03, 0.82)),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.03, 0.9)),
             BorderColor::all(CYAN.with_alpha(0.5)),
             Visibility::Hidden,
         )],
@@ -94,13 +94,15 @@ fn show(
     players: Query<(&Name, &Score, Has<LocalPlayer>, Has<Dead>), With<Player>>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     actions: Actions,
+    typing: Option<Res<crate::chat::Typing>>,
     now: Res<CurrentTick>,
     mut commands: Commands,
 ) {
     let (board, mut shown, mut visibility) = board.into_inner();
     let over = matches!(phase.as_deref(), Some(Phase::Results { .. }));
-    let wanted =
-        phase.is_some() && is_captured(&cursor) && (over || actions.pressed(Action::Scores));
+    // Its key may be a letter that's being typed.
+    let held = actions.pressed(Action::Scores) && !typing.is_some_and(|it| it.is_open());
+    let wanted = phase.is_some() && is_captured(&cursor) && (over || held);
     visibility.set_if_neq(if wanted {
         Visibility::Inherited
     } else {
@@ -156,6 +158,8 @@ fn show(
                 };
                 let mark = match () {
                     _ if out => "  out",
+                    // Over, everyone waits for the next one.
+                    _ if over => "",
                     _ if row.dead => "  dead",
                     _ => "",
                 };

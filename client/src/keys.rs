@@ -2,7 +2,8 @@
 //! with the other settings, by name, as in `pak = ["Left Shift", "Right Shift"]`.
 //!
 //! Esc (the menu), F11 (fullscreen) and F3 (where you are) aren't for changing. Enter also
-//! means the one on the number pad.
+//! means the one on the number pad. In a browser, Ctrl and Alt can't be chosen: a page can't
+//! keep Ctrl+W or Alt+Left from the browser, so moving would close the tab or go back.
 
 use std::collections::BTreeMap;
 
@@ -421,7 +422,17 @@ pub fn just_pressed_button(
 ) -> Option<Button> {
     let keys = keys.get_just_pressed().map(|it| Button::Key(*it));
     let mouse = mouse.get_just_pressed().map(|it| Button::Mouse(*it));
-    keys.chain(mouse).find(|it| it.name().is_some())
+    keys.chain(mouse)
+        .filter(|it| !(cfg!(target_family = "wasm") && browser_keeps(*it)))
+        .find(|it| it.name().is_some())
+}
+
+fn browser_keeps(button: Button) -> bool {
+    use KeyCode::{AltLeft, AltRight, ControlLeft, ControlRight};
+    matches!(
+        button,
+        Button::Key(ControlLeft | ControlRight | AltLeft | AltRight)
+    )
 }
 
 #[cfg(test)]
@@ -462,6 +473,29 @@ mod tests {
         bindings.clear(Action::Jump, 0);
         assert!(bindings.buttons(Action::Jump).is_empty());
         assert_eq!(bindings.names(Action::Grapple), "Middle click");
+    }
+
+    #[test]
+    fn changed_keys_are_kept_with_the_settings() {
+        let mut settings = LocalSettings::default();
+        settings
+            .keys
+            .set(Action::Fire, 1, Button::Key(KeyCode::KeyV));
+        settings.keys.clear(Action::Grapple, 0);
+        let text = toml::to_string(&settings).unwrap();
+        assert!(text.contains("shoot = [\"Left click\", \"V\"]"), "{text}");
+        let read: LocalSettings = toml::from_str(&text).unwrap();
+        assert_eq!(read, settings);
+
+        // Files from before there were keys get the usual ones.
+        let old: LocalSettings = toml::from_str("volume = 0.5\n").unwrap();
+        assert_eq!(old.keys, Bindings::default());
+    }
+
+    #[test]
+    fn the_browser_keeps_ctrl_and_alt() {
+        assert!(browser_keeps(Button::Key(KeyCode::ControlLeft)));
+        assert!(!browser_keeps(Button::Key(KeyCode::ShiftLeft)));
     }
 
     #[test]

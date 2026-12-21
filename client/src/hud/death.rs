@@ -180,6 +180,7 @@ fn show(
     phase: Option<Single<&Phase>>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     actions: crate::keys::Actions,
+    typing: Option<Res<crate::chat::Typing>>,
     last: Res<LastDeath>,
     now: Res<CurrentTick>,
     time: Res<Time<Real>>,
@@ -188,7 +189,11 @@ fn show(
     let playing = !matches!(phase.as_deref(), Some(Phase::Results { .. }));
     let countdown = match me.as_deref() {
         // The menu is in the way, the scores are, or the match is over.
-        _ if !is_captured(&cursor) || actions.pressed(crate::keys::Action::Scores) || !playing => {
+        _ if !is_captured(&cursor)
+            || (actions.pressed(crate::keys::Action::Scores)
+                && !typing.is_some_and(|it| it.is_open()))
+            || !playing =>
+        {
             None
         }
         Some((

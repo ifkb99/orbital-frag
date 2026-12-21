@@ -79,7 +79,7 @@ pub fn plugin(app: &mut App) {
 }
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Screen {
+pub enum Screen {
     #[default]
     Main,
     Settings,
@@ -178,7 +178,12 @@ fn show(
     let mut wish = None;
     // Next to the tuning panel, which is only there during a match.
     let playing = playing.is_some();
-    let aside = if playing { -panel::WIDTH / 2.0 } else { 0.0 };
+    // The keys screen is too wide for both, and the panel makes way.
+    let aside = if playing && *screen != Screen::Keys {
+        -panel::WIDTH / 2.0
+    } else {
+        0.0
+    };
     let context = contexts.ctx_mut()?;
     // During a match the tuning panel is beside the menu, so the title is only as wide as
     // the menu.
@@ -514,6 +519,22 @@ fn show_keys(
     pressed: Pressed,
 ) -> Option<Wish> {
     let mut wish = None;
+    // Tab and the arrows would move egui's focus, and Space or Enter would then press the
+    // box that has it: keys here are for choosing.
+    if let Some(focused) = ui.memory(|memory| memory.focused()) {
+        ui.memory_mut(|memory| memory.surrender_focus(focused));
+    }
+    // Above the list, which may need scrolling.
+    ui.columns(2, |columns| {
+        if button(&mut columns[0], "The usual keys") {
+            *bindings = Bindings::default();
+            waiting.0 = None;
+        }
+        if button(&mut columns[1], "Done") {
+            wish = Some(Wish::Open(Screen::Settings));
+            waiting.0 = None;
+        }
+    });
     let slot_size = [130.0, 24.0];
     let hint = match waiting.0 {
         Some(_) => "Press a key, or click the box for a mouse button. Esc to stop.",
@@ -564,17 +585,6 @@ fn show_keys(
                 ui.end_row();
             }
         });
-    ui.add_space(4.0);
-    ui.columns(2, |columns| {
-        if button(&mut columns[0], "The usual keys") {
-            *bindings = Bindings::default();
-            waiting.0 = None;
-        }
-        if button(&mut columns[1], "Done") {
-            wish = Some(Wish::Open(Screen::Settings));
-            waiting.0 = None;
-        }
-    });
     wish
 }
 
