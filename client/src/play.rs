@@ -15,7 +15,9 @@ use orbifrag_core::{
     controls::{Controls, PlayerInput},
     host::{self, Host, MOST_PLAYERS},
     map::Map,
-    net::{self, ConnectionStatus, Introduction, IntroductionChannel, SharedTuning, Trouble},
+    net::{
+        self, ConnectionStatus, Introduction, IntroductionChannel, Login, SharedTuning, Trouble,
+    },
     player::{LocalPlayer, Player},
     simulation::TickRate,
     tuning::Tuning,
@@ -36,12 +38,12 @@ pub enum Mode {
     Solo,
     /// Plays, and lets others join. Browsers can't.
     #[cfg(not(target_family = "wasm"))]
-    Host {
-        port: u16,
-    },
+    Host { port: u16 },
     Join {
         host: SocketAddr,
         way: Way,
+        /// From the website, for a server that only lets in who has one.
+        login: Option<Login>,
     },
 }
 
@@ -200,11 +202,11 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
         Mode::Solo => None,
         #[cfg(not(target_family = "wasm"))]
         Mode::Host { port } => Some(*port),
-        Mode::Join { host, way } => {
+        Mode::Join { host, way, login } => {
             let tuning = world.resource::<Tuning>().clone();
             let map = world.resource::<Map>().clone();
             world.insert_resource(Own(tuning, map));
-            return join::start(world, *host, way);
+            return join::start(world, *host, way, login.as_ref());
         }
     };
     let trouble = *world.resource::<Trouble>();
@@ -214,6 +216,8 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
             port,
             guests: MOST_PLAYERS - 1,
             trouble,
+            // Hosting from the game is for friends nearby, who join without a website.
+            key: default(),
         },
     );
     // The host plays too, without going through the network.

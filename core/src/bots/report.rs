@@ -322,6 +322,7 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
             port: None,
             guests: MOST_PLAYERS,
             trouble: default(),
+            key: default(),
         },
     );
     // A real match, not practice.

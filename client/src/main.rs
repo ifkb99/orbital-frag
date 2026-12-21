@@ -44,6 +44,8 @@ mod view;
 mod voice;
 #[cfg(target_family = "wasm")]
 mod web_page;
+#[cfg(not(target_family = "wasm"))]
+mod website;
 
 use bevy::{
     app::{PluginGroup, TaskPoolOptions, TaskPoolPlugin},

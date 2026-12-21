@@ -8,7 +8,7 @@
 //! That only works if everything the simulation remembers about a player is registered in
 //! [`protocol`]. Playing alone is the same as hosting, without opening a port.
 
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use bevy::{
     ecs::{change_detection::Tick, component::Mutable, entity::MapEntities},
@@ -48,7 +48,51 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0013;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0014;
+
+/// A way into a server that has a secret key, handed out by `tokens.rs` over HTTPS for each
+/// join: where to go, and a connect token with keys for this one connection. Without one, the
+/// key is all zeros, and anyone on the way could read and change what's sent.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Login {
+    pub address: SocketAddr,
+    /// The connect token, as lightyear writes it.
+    pub token: Vec<u8>,
+}
+
+impl Login {
+    /// The address on one line, the token in hexadecimal on the next.
+    pub fn to_text(&self) -> String {
+        let token: String = self
+            .token
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("{}\n{token}\n", self.address)
+    }
+
+    /// The opposite of [`Self::to_text`]. None if it isn't one.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        let address = lines.next()?.trim().parse().ok()?;
+        let hex = lines.next()?.trim();
+        if hex.len() % 2 != 0 || !hex.is_ascii() {
+            return None;
+        }
+        let token = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).ok())
+            .collect::<Option<Vec<u8>>>()?;
+        Some(Self { address, token })
+    }
+}
+
+/// Never shows the token, which holds the keys.
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Login {{ address: {}, .. }}", self.address)
+    }
+}
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -340,7 +384,7 @@ fn apply_inputs(mut players: Query<(&ActionState<PlayerInput>, &mut PlayerInput)
 
 #[cfg(test)]
 mod tests {
-    use super::SharedMap;
+    use super::{Login, SharedMap};
     use crate::map::{BUILT_IN, Map};
 
     /// The map reaches each player in one message, in pieces of about 1100 bytes, and the
@@ -355,5 +399,25 @@ mod tests {
             pieces <= 128 / 8,
             "the map is {bytes} bytes, in {pieces} pieces"
         );
+    }
+
+    #[test]
+    fn a_login_survives_being_written_down() {
+        let login = Login {
+            address: "203.0.113.7:5888".parse().unwrap(),
+            token: (0..=255).cycle().take(2048).collect(),
+        };
+        assert_eq!(Login::from_text(&login.to_text()), Some(login.clone()));
+        assert!(!format!("{login:?}").contains("ff"));
+        for nonsense in [
+            "",
+            "5888",
+            "203.0.113.7:5888",
+            "203.0.113.7:5888\nabc",
+            "x\n00",
+        ] {
+            assert_eq!(Login::from_text(nonsense), None, "{nonsense:?}");
+        }
+        assert!(Login::from_text("203.0.113.7:5888\n\u{e9}").is_none());
     }
 }

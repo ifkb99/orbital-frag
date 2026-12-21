@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use lightyear::prelude::client::WebTransportClientIo;
 use lightyear::{
     connection::client::DisconnectedReason,
+    netcode::ConnectToken,
     prediction::plugin::PredictionSystems,
     prelude::{
         client::{
@@ -19,7 +20,9 @@ use lightyear::{
 use orbifrag_core::{
     combat::Hurt,
     map::Map,
-    net::{Chat, ConnectionStatus, Farewell, News, PROTOCOL, SharedMap, SharedTuning, Trouble},
+    net::{
+        Chat, ConnectionStatus, Farewell, Login, News, PROTOCOL, SharedMap, SharedTuning, Trouble,
+    },
     player::{self, Player},
     simulation::{CurrentTick, STEPS, TickRate},
     tuning::Tuning,
@@ -86,18 +89,23 @@ pub fn forget(world: &mut World) {
     world.insert_resource(InputTimelineConfig::default());
 }
 
-pub fn start(world: &mut World, host: SocketAddr, way: &Way) -> Result {
+pub fn start(world: &mut World, host: SocketAddr, way: &Way, login: Option<&Login>) -> Result {
     world.insert_resource(Joined { host });
     world.insert_resource(PredictionManager::default());
     predict(world, TickRate::default());
     let trouble = *world.resource::<Trouble>();
-    let login = Authentication::Manual {
-        server_addr: host,
-        // Only has to differ from everyone else's. The standard library's randomness is the
-        // same every time in browsers, so it can't come from there.
-        client_id: getrandom::u64()?,
-        private_key: default(),
-        protocol_id: PROTOCOL,
+    let login = match login {
+        // Made by the server, with keys for this connection alone.
+        Some(login) => Authentication::Token(ConnectToken::try_from_bytes(&login.token)?),
+        // Made here, with the key everyone knows.
+        None => Authentication::Manual {
+            server_addr: host,
+            // Only has to differ from everyone else's. The standard library's randomness is
+            // the same every time in browsers, so it can't come from there.
+            client_id: getrandom::u64()?,
+            private_key: default(),
+            protocol_id: PROTOCOL,
+        },
     };
     let config = lightyear::prelude::client::NetcodeConfig {
         client_timeout_secs: 5,

@@ -178,7 +178,7 @@ const PROGRAM: &str = if cfg!(windows) {
 };
 
 #[cfg(not(target_family = "wasm"))]
-mod desktop {
+pub(crate) mod desktop {
     use std::{
         collections::HashMap,
         env, fs,
@@ -203,7 +203,7 @@ mod desktop {
     // Without post-quantum key exchange, which public downloads don't need. Its
     // replacement is a second cryptography library in C, for this alone.
     #[expect(deprecated)]
-    fn agent(timeout: Duration) -> ureq::Agent {
+    pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
         let ring = std::sync::Arc::new(rustls::crypto::ring::default_provider());
         let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(ring);
         ureq::Agent::config_builder()

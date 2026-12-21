@@ -16,7 +16,15 @@ orbifrag-server --help
 
 `203.0.113.7` stands for the machine's public IP address. Open UDP 5888 (and 5889 for browsers) in the firewall.
 With `browsers`, the server writes `browsers/server.json`, which the website needs so that browsers trust it.
-`deploy/README.md` explains how the public server does that.
+
+With `browsers`, the server also only lets in players with a login, which it makes for each connection, so that
+nobody on the way can read or change what's sent. It hands them out on TCP port 5890 (two after the game's), and the
+website has to pass them on over HTTPS at `/browsers/token`, as `deploy/nginx.conf` does. Keep that port closed to
+everyone else: a login holds the keys for its connection. The desktop game asks a website for one when it joins by
+the website's name; joined by address, it can't get into such a server. Without `browsers`, anyone gets in, with
+the key everyone knows: fine on your own network.
+
+`deploy/README.md` explains how the public server does all that.
 
 While developing, `cargo serve` does the same as `orbifrag-server`.
 

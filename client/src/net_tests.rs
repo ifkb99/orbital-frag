@@ -39,6 +39,7 @@ use orbifrag_core::{
     rules::{Phase, Score},
     shapes::Kind,
     simulation::{CurrentTick, STEPS, Simulation},
+    tokens::Tokens,
     tuning::Tuning,
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
@@ -164,15 +165,17 @@ fn join(host: SocketAddr) -> Mode {
     Mode::Join {
         host,
         way: Way::Udp,
+        login: None,
     }
 }
 
-/// The same server as `orbifrag-server`.
+/// The same server as `orbifrag-server`, letting in anyone.
 fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
     machine(DedicatedServer {
         port,
         browsers,
         trouble,
+        key: default(),
     })
 }
 
@@ -1842,6 +1845,7 @@ fn join_like_a_browser(file: &Path) -> (App, String) {
         way: Way::WebTransport {
             fingerprint: fingerprint.into(),
         },
+        login: None,
     };
     (player(mode, Trouble::default()), fingerprint.into())
 }
@@ -1914,6 +1918,57 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     let status = &game.machines[1].world().resource::<ConnectionStatus>().0;
     assert_eq!(status, "", "the one who never left");
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A server with a key of its own lets in only those with a login it made: not those with the
+/// key everyone knows, nor those with another server's. As on the public server.
+#[test]
+fn only_those_with_a_login_get_in() {
+    let port = free_port();
+    let host = (Ipv4Addr::LOCALHOST, port).into();
+    let browsers = (Ipv4Addr::LOCALHOST, port + 1).into();
+    let tokens = Tokens::new(host, browsers).unwrap();
+    let elsewhere = Tokens::new(host, browsers).unwrap();
+    let keyed = machine(DedicatedServer {
+        port,
+        browsers: None,
+        trouble: default(),
+        key: tokens.key(),
+    });
+    let with = |login| Mode::Join {
+        host,
+        way: Way::Udp,
+        login: Some(login),
+    };
+    let mut game = Match {
+        machines: vec![
+            keyed,
+            player(with(tokens.login(false).unwrap()), default()),
+            player(join(host), default()),
+            player(with(elsewhere.login(false).unwrap()), default()),
+            player(with(tokens.login(false).unwrap()), default()),
+        ],
+    };
+    game.run_until("those with logins to join", |game| {
+        game.count::<With<Player>>(0) == 2
+            && [1, 4]
+                .iter()
+                .all(|&i| game.count::<With<LocalPlayer>>(i) == 1)
+    });
+    game.run(3.0);
+    assert_eq!(game.count::<With<Player>>(0), 2);
+    for outsider in [2, 3] {
+        assert_eq!(
+            game.count::<With<LocalPlayer>>(outsider),
+            0,
+            "machine {outsider}"
+        );
+        assert_eq!(
+            game.count::<With<Player>>(outsider),
+            0,
+            "machine {outsider}"
+        );
+    }
 }
 
 /// Someone who closes the game and comes back is there twice for a few seconds.

@@ -4,6 +4,7 @@ use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::{ecs::system::SystemParam, prelude::*};
 use lightyear::{
     connection::{client_of::ClientOf, host::HostClient},
+    netcode::Key,
     prelude::{
         client::Connected,
         input::native::ActionState,
@@ -45,6 +46,8 @@ pub struct DedicatedServer {
     /// Lets browsers join too.
     pub browsers: Option<Browsers>,
     pub trouble: Trouble,
+    /// For the logins that `tokens.rs` hands out. All zeros lets anyone in.
+    pub key: Key,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -54,6 +57,7 @@ impl Plugin for DedicatedServer {
             port: Some(self.port),
             guests: MOST_PLAYERS,
             trouble: self.trouble,
+            key: self.key,
         };
         app.insert_resource(Dedicated)
             .add_plugins((crate::windowless::plugin, plugin, crate::game))
@@ -74,6 +78,9 @@ pub struct Host {
     /// How many can join, besides whoever plays at this machine.
     pub guests: usize,
     pub trouble: Trouble,
+    /// What players' logins have to be made with. All zeros, the default, lets anyone make
+    /// their own, and anyone on the way read and change the messages.
+    pub key: Key,
 }
 
 /// Being able to host. Nothing happens until [`open`]. Has to be added before
@@ -128,6 +135,7 @@ pub fn open(world: &mut World, host: Host) -> Entity {
                 // for logins handed out by a central server, which we don't have.
                 server_addr_check: false,
                 max_clients: host.guests,
+                private_key: host.key,
                 ..default()
             }),
         ))

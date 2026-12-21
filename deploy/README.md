@@ -5,13 +5,21 @@ Runs on the same VPS as duke.nyaaa.fun, in two containers:
 ```
 desktop game ── UDP 5888 ──────────────────────→ server (orbifrag-server)
 browser ─┬ WebTransport, UDP 5889 ─────────────→ the same server, the same match
-         └ Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): only the page
+         └ Cloudflare → tunnel → 127.0.0.1:3003 → web (nginx): the page, and logins
+                                                          └ server, TCP 5890: makes the logins
 ```
 
-To join, open https://orbifrag.nyaaa.fun, or run `orbifrag join 72.62.114.183`.
+To join, open https://orbifrag.nyaaa.fun, or run `orbifrag join orbifrag.nyaaa.fun`.
 
-The game's messages go straight to the VPS. Neither nginx's web proxy nor the Cloudflare Tunnel passes on UDP,
-so `orbifrag join orbifrag.nyaaa.fun` can't work: that name leads to Cloudflare.
+The game's messages go straight to the VPS. Neither nginx's web proxy nor the Cloudflare Tunnel passes on UDP. So
+the name only gets the desktop game a login (below), which says where the server really is.
+
+Only players with a login get in. The server makes a secret key every time it starts, and hands out a login for each
+connection, with keys for that connection alone, so that nobody on the way can read or change what's sent. Without
+logins, everyone used the key of all zeros. nginx passes `/browsers/token` on to the server's TCP port 5890, which
+`compose.yml` doesn't publish, so only nginx can reach it; the logins reach players over HTTPS. Cloudflare can see
+them, as it sees everything on the website. Logins are free: they don't say who someone is, and anyone can still
+take all 8 places. `core/src/tokens.rs` has the details.
 
 WebTransport is encrypted, so the server needs a certificate. It makes its own, and a new one every day if no
 browser is connected. Browsers accept it because the page tells them its fingerprint: the server writes that to
@@ -94,8 +102,6 @@ sudo systemctl restart cloudflared    # the other sites on the tunnel blink for 
 UDP 5888 and 5889 have to be open to everyone. The second one is for browsers. Docker opens them on the
 VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in its control panel, allow both there.
 
-Optional: a name instead of the number. In Cloudflare's DNS settings, add an A record, such as `play`, for
-`72.62.114.183`, with the proxy **off** (grey cloud). Then `orbifrag join play.nyaaa.fun` works.
 
 ### 5. First deploy
 
@@ -103,8 +109,8 @@ Optional: a name instead of the number. In Cloudflare's DNS settings, add an A r
 2. Make the images public, so that the VPS can fetch them without logging in: github.com/ifkb99 → Packages →
    orbifrag → Package settings → Change visibility → Public.
 3. Re-run the **deploy** job.
-4. Join from a computer at home, once with `orbifrag join 72.62.114.183` and once in a browser. GitHub can't check
-   this part.
+4. Join from a computer at home, once with `orbifrag join orbifrag.nyaaa.fun` and once in a browser. GitHub can't
+   check this part.
 
 ## Day to day
 
