@@ -21,6 +21,7 @@ use lightyear::{
     transport::plugin::TransportSystems,
 };
 use orbifrag_core::{
+    admin,
     bots::{AHEAD, Bot, planner::Planner},
     browsers::Browsers,
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
@@ -832,6 +833,51 @@ fn people_hear_each_other_on_a_server() {
     for machine in 1..3 {
         assert_eq!(heard(&game, machine), [(Some(name.clone()), "hi".into())]);
     }
+}
+
+/// Whoever runs the server removes someone: their game leaves and says why, and everyone
+/// else is told.
+#[test]
+fn a_kicked_player_leaves_and_knows_why() {
+    let mut game = Match::new(true, 2, default());
+    let name = game.own_name(1);
+    let answer = admin::run(game.machines[0].world_mut(), &format!("kick {name}"));
+    assert!(answer.starts_with(&format!("Kicked {name}.")), "{answer}");
+    // Their own game has left the match, so it shows nobody.
+    let counts = |game: &mut Match| -> Vec<usize> {
+        (0..3).map(|m| game.count::<With<Player>>(m)).collect()
+    };
+    game.run_until("them to be gone", |game| counts(game) == [1, 0, 1]);
+    game.run(1.0);
+    let status = &game.machines[1].world().resource::<ConnectionStatus>().0;
+    assert_eq!(status, "The server removed you from the match.");
+    let left = (None, format!("{name} was removed from the match."));
+    assert_eq!(heard(&game, 2), [left]);
+    // Their game said goodbye, so the server doesn't wait for them.
+    let world = game.machines[0].world_mut();
+    let connections = world
+        .query_filtered::<(), With<lightyear::prelude::Connected>>()
+        .iter(world)
+        .count();
+    assert_eq!(connections, 1, "only the one who stayed");
+}
+
+/// The server knows how long messages take to everyone, and says so.
+#[test]
+fn the_server_knows_everyones_ping() {
+    let mut game = Match::new(true, 2, BAD_WIFI);
+    game.run(2.0);
+    let status = admin::run(game.machines[0].world_mut(), "status");
+    let pings: Vec<u32> = (status.lines().skip(2))
+        .filter_map(|line| line.trim_end().strip_suffix(" ms"))
+        .filter_map(|line| line.rsplit(' ').next()?.parse().ok())
+        .collect();
+    assert_eq!(pings.len(), 2, "{status}");
+    // There and back, on top of what this machine takes.
+    assert!(
+        pings.iter().all(|ping| (60..300).contains(ping)),
+        "{status}"
+    );
 }
 
 /// As when you host, add a bot, and then a friend comes along.

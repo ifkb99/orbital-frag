@@ -113,6 +113,23 @@ fn load_map(mut map: ResMut<Map>, mut trouble: ResMut<MapTrouble>, mut last: Res
     trouble.set_if_neq(MapTrouble(problem));
 }
 
+/// Reads the map file now, even if it seems unchanged, and says how that went.
+pub fn reload_map(world: &mut World) -> String {
+    world.resource_mut::<LastRead>().0 = None;
+    if let Err(error) = world.run_system_cached(load_map) {
+        return format!("Can't read the map: {error}");
+    }
+    let Some((file, _)) = world.resource::<LastRead>().0 else {
+        return format!("There's no {OWN_MAP_FILE} or {MAP_FILE}, so the game's own map counts.");
+    };
+    match &world.resource::<MapTrouble>().0 {
+        problem if problem.is_empty() => {
+            format!("Loaded {file}. It also reloads by itself whenever it's saved.")
+        }
+        problem => format!("Can't use {file}, keeping the last map: {problem}"),
+    }
+}
+
 pub fn save(tuning: &Tuning) -> io::Result<()> {
     fs::write(FILE, write(tuning))
 }

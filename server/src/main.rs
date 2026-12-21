@@ -1,4 +1,7 @@
-//! Hosts a match for others to join, without a window or a player here.
+//! Hosts a match for others to join, without a window or a player here. And sends it
+//! commands.
+
+mod console;
 
 use bevy::prelude::*;
 use orbifrag_core::{
@@ -11,24 +14,55 @@ use orbifrag_core::{
 
 const USAGE: &str = "\
 Usage: orbifrag-server [browsers ADDRESS] [OPTIONS]
+       orbifrag-server command COMMAND [--port PORT]
+       orbifrag-server console [--port PORT]
 
   browsers ADDRESS     Let browsers join too, on the next port. ADDRESS is the IP address
                        where they can reach this machine. The website needs the file that
-                       this writes: browsers/server.json";
+                       this writes: browsers/server.json
+  command COMMAND      Send a command to the server that runs from this folder, such as
+                       status, kick NAME or bots 2. command help lists them all.
+  console              Type commands for that server, one after the other";
+
+/// What to do.
+enum Run {
+    Serve(DedicatedServer),
+    Command { port: u16, line: String },
+    Console { port: u16 },
+}
 
 fn main() -> AppExit {
-    let server = match command_line::read(&format!("{USAGE}\n\n{OPTIONS}"), server) {
-        Ok(server) => server,
+    let run = match command_line::read(&format!("{USAGE}\n\n{OPTIONS}"), understand) {
+        Ok(run) => run,
         Err(exit) => return exit,
     };
+    let server = match run {
+        Run::Serve(server) => server,
+        Run::Command { port, line } => return console::send(port, &line),
+        Run::Console { port } => return console::console(port),
+    };
+    let port = server.port;
     App::new()
         .add_plugins((
             logging::log_plugin(),
             logging::plugin,
             server,
             config::plugin,
+            console::Console { port },
         ))
         .run()
+}
+
+fn understand(options: Options) -> Result<Run, String> {
+    match options.words.first().map(String::as_str) {
+        Some("command") if options.words.len() > 1 => Ok(Run::Command {
+            port: options.port,
+            line: options.words[1..].join(" "),
+        }),
+        Some("command") => Err("command needs a command, such as: command status".into()),
+        Some("console") if options.words.len() == 1 => Ok(Run::Console { port: options.port }),
+        _ => server(options).map(Run::Serve),
+    }
 }
 
 fn server(options: Options) -> Result<DedicatedServer, String> {
