@@ -146,6 +146,23 @@ health = [
     { on = "Pebble",          at = [-30, -120] },
 ]
 
+# Armor packs. armor_pack, armor_most and armor_pack_delay in server.toml say the rest.
+# On top of things: two roofs, and the pillar on the pebble. So there's a reason to climb.
+armor = [
+    { on = "Big asteroid",    at = [-50, -120], height = 3.5 },
+    { on = "Medium asteroid", at = [10, -105],  height = 3.5 },
+    { on = "Pebble",          at = [-60, -50],  height = 6 },
+]
+
+# The upgrades for the jump pak, which come late in the match: pak_item_first and
+# pak_item_every in server.toml say when. Everyone is told, and sees a beam of light there.
+# On top of the arches that have a health pack under them, on two asteroids, so that nobody
+# easily gets both.
+# One more charge.
+pak_charge = [{ on = "Big asteroid", at = [20, 100], height = 5 }]
+# A faster refill.
+pak_refill = [{ on = "Small asteroid", at = [8, 55], height = 4.5 }]
+
 # For practising alone.
 dummies = [
     { on = "Big asteroid",    at = [75, 157] },

@@ -9,9 +9,10 @@ use super::{
     senses::{Known, Senses},
 };
 use crate::{
-    combat::{Dead, FULL_HEALTH, Health, Hurt},
-    health_packs::{self, HealthPacks},
+    combat::{Armor, Dead, FULL_HEALTH, Health, Hurt},
+    items::{self, Item, Items},
     map::Map,
+    pak::Pak,
     player::{EYE_OFFSET, HITBOX, RADIUS},
     simulation::{CurrentTick, STEPS},
     tuning::Tuning,
@@ -190,7 +191,7 @@ pub struct Fighter {
     /// Something to look at when there's nobody to fight, and the steps until it's bored.
     glance: (Option<Vec3>, u32),
     /// For each health pack, the tick until which it doesn't count on it.
-    gone: Vec<u32>,
+    gone: [Vec<u32>; 4],
     random: Random,
 }
 
@@ -207,7 +208,7 @@ impl Fighter {
             reload: false,
             lost: (Vec3::ZERO, 0),
             glance: (None, 0),
-            gone: vec![],
+            gone: default(),
             random: Random(seed ^ 0xf1_94e5),
         }
     }
@@ -221,8 +222,8 @@ const SEARCHES: f32 = 8.0;
 const CHASES: f32 = 2.0;
 /// How long it keeps a weapon at least, in seconds, unless that's empty.
 const CONTENT: f32 = 3.0;
-/// How close it goes to a health pack, in m. Surely close enough to pick it up.
-const TOUCHES: f32 = health_packs::REACH - 0.4;
+/// How close it goes to an item, in m. Surely close enough to pick it up.
+const TOUCHES: f32 = items::REACH - 0.4;
 /// How far it goes for a health pack while someone is shooting at it, in m.
 const RUNS_FOR_HEALTH: f32 = 45.0;
 /// Below this health it keeps its distance.
@@ -256,12 +257,12 @@ pub fn choose(
             &Skill,
             (&Habit, &KilledBy),
             &Gun,
-            &Health,
+            (&Health, &Armor, &Pak),
         ),
         (With<Bot>, Without<Dead>),
     >,
     names: Query<&Name>,
-    packs: Option<Single<&HealthPacks>>,
+    items: Option<Single<&Items>>,
     terrain: Res<Terrain>,
     map: Res<Map>,
     tuning: Res<Tuning>,
@@ -271,26 +272,29 @@ pub fn choose(
         return;
     }
     let age = |known: &Known| (tick.0 - known.tick) as f32 / tick.1.per_second() as f32;
-    for (mut planner, mut fighter, mut senses, skill, (habit, killed_by), gun, health) in &mut bots
-    {
+    for (mut planner, mut fighter, mut senses, skill, (habit, killed_by), gun, body) in &mut bots {
+        let (health, armor, pak) = body;
         let fighter = &mut *fighter;
         let habit = *habit;
         let (hurt_below, wounded_below) = habit.hurt_below();
         let here = planner.foreseen;
         planner.there = THERE;
-        let pack = packs.as_ref().filter(|_| tuning.health_pack > 0.0);
-        let pack = pack.and_then(|packs| {
-            let wanted = planner.goal;
-            nearest_pack(
+        let mut nearest = |wanted: &[Item]| {
+            let kinds = (wanted.iter().copied())
+                .filter(|it| it.exists(&tuning) && it.helps(health, armor, pak, &tuning));
+            nearest_item(
                 &mut fighter.gone,
-                packs,
-                wanted,
+                items.as_deref()?,
+                kinds,
+                planner.goal,
                 here,
                 &map,
                 &terrain,
                 *tick,
             )
-        });
+        };
+        let pack = nearest(&[Item::Health]);
+        let extra = nearest(&[Item::Armor, Item::Charge, Item::Refill]);
         let target = (senses.others.iter())
             .filter_map(|it| Some((it, it.known?)))
             .filter(|(_, known)| age(known) < REMEMBERS)
@@ -329,6 +333,9 @@ pub fn choose(
             if let Some(pack) = pack.filter(|_| health.0 < FULL_HEALTH * 0.9) {
                 (planner.goal, planner.there) = (Some(pack), TOUCHES);
                 fighter.why = "getting a health pack".into();
+            } else if let Some(extra) = extra {
+                (planner.goal, planner.there) = (Some(extra), TOUCHES);
+                fighter.why = "getting armor or an upgrade".into();
             }
             continue;
         };
@@ -465,10 +472,13 @@ pub fn choose(
 }
 
 /// The closest one that it thinks is there. It knows the map like everyone who has played on
-/// it, but has to come close to find out that someone else was faster.
-fn nearest_pack(
-    gone: &mut Vec<u32>,
-    packs: &HealthPacks,
+/// it, but has to come close to find out that someone else was faster. Except for the rare
+/// ones: everyone is told when those come and go.
+#[allow(clippy::too_many_arguments)]
+fn nearest_item(
+    gone: &mut [Vec<u32>; 4],
+    items: &Items,
+    kinds: impl Iterator<Item = Item>,
     wanted: Option<Vec3>,
     here: Vec3,
     map: &Map,
@@ -480,22 +490,33 @@ fn nearest_pack(
     /// Seconds until it has another look.
     const FORGETS: f32 = 12.0;
 
-    gone.resize(map.health.len(), 0);
-    (map.health.iter().enumerate())
-        .map(|(which, place)| (which, map.standing(place)))
-        .filter(|(which, place)| {
-            let missing = !packs.is_there(*which, tick);
+    /// How much further it goes for a rare one, in m.
+    const RARE: f32 = 40.0;
+
+    kinds
+        .flat_map(|item| {
+            let places = map.places(item).iter().enumerate();
+            places.map(move |(which, place)| (item, which, map.standing(place)))
+        })
+        .filter(|(item, which, place)| {
+            let missing = !items.is_there(*item, *which, tick);
+            if item.is_rare() {
+                return !missing;
+            }
+            let gone = &mut gone[*item as usize];
+            gone.resize(map.places(*item).len(), 0);
             if missing && place.distance(here) < NOTICES && terrain.sees(here, *place) {
                 gone[*which] = tick.after(FORGETS);
             }
             tick.0 >= gone[*which]
         })
-        .map(|(_, place)| place)
-        .min_by_key(|place| {
+        .min_by_key(|(item, _, place)| {
             // So that it doesn't turn around halfway.
             let stay = if wanted == Some(*place) { -10.0 } else { 0.0 };
-            ordered(place.distance(here) + stay)
+            let rare = if item.is_rare() { -RARE } else { 0.0 };
+            ordered(place.distance(here) + stay + rare)
         })
+        .map(|(_, _, place)| place)
 }
 
 fn ordered(number: f32) -> i64 {

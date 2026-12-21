@@ -31,10 +31,10 @@ use lightyear::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    combat::{Dead, Health, Hurt},
+    combat::{Armor, Dead, Health, Hurt},
     controls::PlayerInput,
     grapple::{Grapple, grapples_differ},
-    health_packs::HealthPacks,
+    items::Items,
     map::Map,
     pak::Pak,
     player::{Player, SpawnPoint},
@@ -48,7 +48,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0014;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0015;
 
 /// A way into a server that has a secret key, handed out by `tokens.rs` over HTTPS for each
 /// join: where to go, and a connect token with keys for this one connection. Without one, the
@@ -246,7 +246,8 @@ fn protocol(app: &mut App) {
     app.component::<TickRate>().replicate();
     app.component::<SharedMap>().replicate();
     app.component::<Health>().replicate();
-    app.component::<HealthPacks>().replicate();
+    app.component::<Armor>().replicate();
+    app.component::<Items>().replicate();
     app.component::<Phase>().replicate();
     app.component::<Score>().replicate();
 

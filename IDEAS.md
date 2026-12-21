@@ -24,11 +24,11 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | 4 | A nearby sun, dark sides of asteroids | 2 | Low | Best as part of a new map |
 | 5 | Find LAN games automatically | 2 | Low | |
 | 6 | Jump pak (built) | 2 | Medium | |
-| 6a | An extra pak charge as a pickup | 1, after 8 | Medium | 8. Everyone has one charge since 21 December |
-| 6c | Faster pak recharge as a pickup | 1, after 8 | Medium | 8 |
+| 6a | An extra pak charge as a pickup (built) | 1 | Medium | |
+| 6c | Faster pak refill as a pickup (built) | 1 | Medium | |
 | 6b | Pak bursts straight up and down | 1 | Medium | |
 | 7 | Announcer voice | 2 | Medium | Someone's voice, or a synthetic one |
-| 8 | Weapon, health and armor pickups | 2 | Medium | |
+| 8 | Weapon pickups (health and armor are built) | 2 | Medium | |
 | 9 | Simple computer opponents, written by hand | 2 | Low | |
 | 10 | Training mode | 2 | Medium | Final movement |
 | 11 | General projectiles, and the shotgun as one (built) | 3 | Low | |
@@ -65,9 +65,7 @@ These three and the boots are the core loop. Everything else is tuned around the
 
 **6. Jump pak.** A key, a charge that refills, and a push. The code is much like weapon recoil, which already works over the network. The doubts are design: which way it pushes, how it differs with the boots on and off, and whether it makes rocket jumps pointless.
 
-**6a. An extra charge as a pickup.** Everyone starts with one charge, since 21 December, and finds another on the map, which gives people a place to fight over. Without it, dodging twice in a row is gone. Open: is it lost when you die?
-
-**6c. Faster recharge as a pickup.** The same, for how long a charge takes to come back (8 s). For both, `Pak` needs to know what its player has picked up: the charges and the refill time are the same for everyone now.
+**6a and 6c. Upgrades as pickups.** Built on 21 December: one more charge and a faster refill, each at one place, 5 minutes into a match and every 2.5 minutes after that. They're gone when you die.
 
 **6b. Bursts up and down.** Now you have to look up or down for that. Ways to try, all small:
 - Space or another key together with Shift: up or down, as your body is turned.

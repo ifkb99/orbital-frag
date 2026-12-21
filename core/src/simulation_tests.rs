@@ -724,6 +724,36 @@ fn charges_run_out_and_come_back() {
     assert_eq!(bursts(&mut game, 3), 0.0);
 }
 
+/// The host gives them in the middle of a refill.
+#[test]
+fn upgrades_add_a_charge_and_halve_the_wait() {
+    let mut game = floating();
+    game.tune(|tuning| tuning.arena_radius = 100_000.0);
+    let tuning = Tuning::default();
+    let charges = |game: &Game| {
+        let tick = *game.app.world().resource::<CurrentTick>();
+        game.get::<Pak>().charges(tick, &tuning)
+    };
+    burst(&mut game);
+    game.run(f64::from(tuning.pak_refill) / 2.0 - 0.3);
+    let tick = *game.app.world().resource::<CurrentTick>();
+    let mut pak = game.get::<Pak>();
+    assert!((charges(&game) - 0.5).abs() < 0.02);
+    pak.speed_up(tick, &tuning);
+    game.set(pak);
+    assert!((charges(&game) - 0.5).abs() < 0.02, "nothing is lost");
+    game.run(f64::from(tuning.pak_item_refill) / 2.0 + 0.1);
+    assert_eq!(charges(&game), 1.0);
+    let mut pak = game.get::<Pak>();
+    pak.add_extra();
+    game.set(pak);
+    assert_eq!(charges(&game), 2.0);
+    let before = game.velocity();
+    (0..3).for_each(|_| burst(&mut game));
+    let gained = game.velocity().distance(before) / tuning.pak_push;
+    assert_eq!(gained.round(), 2.0);
+}
+
 #[test]
 fn pressing_again_during_a_burst_gives_two_whole_ones() {
     let mut game = floating();

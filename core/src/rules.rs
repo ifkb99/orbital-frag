@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    combat::{Dead, FULL_HEALTH, Health, Referee},
+    combat::{Armor, Dead, FULL_HEALTH, Health, Referee},
     grapple::Grapple,
     map::Map,
     pak::Pak,
@@ -188,7 +188,7 @@ pub fn start_afresh(
             &SpawnPoint,
             &mut Position,
             &mut LinearVelocity,
-            &mut Health,
+            (&mut Health, &mut Armor),
             &mut Gun,
             &mut InFlight,
             &mut Pak,
@@ -207,7 +207,7 @@ pub fn start_afresh(
         spawn,
         mut position,
         mut velocity,
-        mut health,
+        (mut health, mut armor),
         mut gun,
         mut in_flight,
         mut pak,
@@ -218,6 +218,7 @@ pub fn start_afresh(
         position.0 = spawn.0;
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
+        *armor = Armor::default();
         *gun = Gun::default();
         *in_flight = InFlight::default();
         *pak = Pak::default();

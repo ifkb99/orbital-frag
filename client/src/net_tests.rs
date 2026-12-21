@@ -28,13 +28,14 @@ use orbifrag_core::{
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
     controls::{Controls, PlayerInput},
     grapple::Grapple,
-    health_packs::HealthPacks,
     host::{self, DedicatedServer, MOST_PLAYERS, own_address},
+    items::{Item, Items},
     map::{Built, FOR_TESTS, Map, Place},
     net::{
         Chat, ConnectionStatus, Introduction, IntroductionChannel, Say, SayChannel, Trouble,
         shots_differ,
     },
+    pak::Pak,
     player::{self, LocalPlayer, Player, SpawnPoint},
     rules::{Phase, Score},
     shapes::Kind,
@@ -1247,14 +1248,70 @@ fn everyone_sees_who_takes_a_health_pack() {
         assert_eq!(game.get::<Health>(machine, guest), Some(Health(80.0)));
         let world = game.machines[machine].world_mut();
         let tick = *world.resource::<CurrentTick>();
-        let packs = world.query::<&HealthPacks>().single(world).unwrap();
-        assert!(!packs.is_there(0, tick), "on machine {machine}");
+        let packs = world.query::<&Items>().single(world).unwrap();
+        assert!(
+            !packs.is_there(Item::Health, 0, tick),
+            "on machine {machine}"
+        );
         let heard = world
             .resource::<Played>()
             .0
             .iter()
             .filter(|it| it.0 == Sound::Heal);
         assert_eq!(heard.count(), 1, "on machine {machine}");
+    }
+}
+
+/// Someone who joined takes the extra charge, uses both and dies. Every machine agrees all
+/// along, though only the host knew about the charge at first.
+#[test]
+fn everyone_agrees_on_an_upgraded_jump_pak() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    let guest = "Player 2";
+    game.run(0.5);
+    let here = game.whereabouts(0, guest);
+    let world = game.machines[0].world_mut();
+    let place = world.resource::<Map>().describe(here);
+    world.resource_mut::<Map>().pak_charge = vec![place];
+    game.run(1.0);
+    let charges = |game: &mut Match, machine: usize| {
+        let tick = *game.machines[machine].world().resource::<CurrentTick>();
+        let pak = game.get::<Pak>(machine, guest).unwrap();
+        pak.charges(tick, &Tuning::default())
+    };
+    for machine in 0..2 {
+        assert_eq!(charges(&mut game, machine), 2.0, "on machine {machine}");
+    }
+    let before = game.whereabouts(0, guest);
+    for _ in 0..2 {
+        game.control(1, |controls| controls.pak = true);
+        game.run(0.15);
+        game.control(1, |controls| controls.pak = false);
+        game.run(0.25);
+    }
+    game.run(0.5);
+    let places = [0, 1].map(|machine| game.whereabouts(machine, guest));
+    assert!(places[0].distance(before) > 3.0, "{places:?}");
+    assert!(places[0].distance(places[1]) < 1.5, "{places:?}");
+    for machine in 0..2 {
+        let left = charges(&mut game, machine);
+        assert!(left < 0.3, "{left} on machine {machine}");
+    }
+
+    let victim = game.find(0, guest);
+    let world = game.machines[0].world_mut();
+    world.resource_mut::<Map>().pak_charge.clear();
+    world.resource_mut::<Hits>().0.push(Hit {
+        victim,
+        attacker: None,
+        weapon: None,
+        damage: 1000.0,
+        push: Vec3::ZERO,
+    });
+    game.run(Tuning::default().respawn_delay + 1.0);
+    for machine in 0..2 {
+        assert!(game.get::<Dead>(machine, guest).is_none());
+        assert_eq!(charges(&mut game, machine), 1.0, "on machine {machine}");
     }
 }
 

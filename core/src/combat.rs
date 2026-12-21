@@ -32,6 +32,10 @@ pub struct Referee;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Health(pub f32);
 
+/// Takes damage in place of health for as long as there's any. Gone after dying.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Armor(pub f32);
+
 /// Waiting to respawn. Until then the player can't move, shoot or be hit.
 #[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dead {
@@ -70,7 +74,7 @@ pub struct Hurt {
     pub attacker: Option<Entity>,
     /// None if space did it.
     pub weapon: Option<Weapon>,
-    /// How much health it took.
+    /// How much health and armor it took.
     pub damage: f32,
     pub killed: bool,
     /// They drifted out of the arena. Then the attacker is whoever knocked them off.
@@ -114,7 +118,10 @@ pub fn forget_landed_hits(
 pub fn apply_hits(
     mut commands: Commands,
     mut hits: ResMut<Hits>,
-    mut players: Query<(&mut Health, &mut LinearVelocity, Option<&HitBy>), Without<Dead>>,
+    mut players: Query<
+        (&mut Health, &mut Armor, &mut LinearVelocity, Option<&HitBy>),
+        Without<Dead>,
+    >,
     mut scores: Query<&mut Score>,
     phase: Option<Single<&Phase>>,
     mut hurt: MessageWriter<Hurt>,
@@ -125,7 +132,7 @@ pub fn apply_hits(
     let phase = phase.map_or(Phase::Endless, |phase| **phase);
     let mut killers = Vec::new();
     for hit in hits.0.drain(..) {
-        let Ok((mut health, mut velocity, hit_by)) = players.get_mut(hit.victim) else {
+        let Ok((mut health, mut armor, mut velocity, hit_by)) = players.get_mut(hit.victim) else {
             continue;
         };
         if health.0 <= 0.0 {
@@ -144,8 +151,15 @@ pub fn apply_hits(
             let tick = tick.0;
             commands.entity(hit.victim).insert(HitBy { attacker, tick });
         }
-        let damage = hit.damage.min(health.0);
-        health.0 -= damage;
+        // Nothing helps against space.
+        let absorbed = if lost { 0.0 } else { hit.damage.min(armor.0) };
+        if absorbed > 0.0 {
+            armor.0 -= absorbed;
+        }
+        let wound = (hit.damage - absorbed).min(health.0);
+        if wound > 0.0 {
+            health.0 -= wound;
+        }
         let killed = health.0 <= 0.0;
         if killed {
             velocity.0 = Vec3::ZERO;
@@ -171,7 +185,7 @@ pub fn apply_hits(
             victim: hit.victim,
             attacker,
             weapon: hit.weapon,
-            damage,
+            damage: absorbed + wound,
             killed,
             lost,
         });
@@ -214,7 +228,7 @@ pub fn respawn(
         &SpawnPoint,
         &mut Position,
         &mut LinearVelocity,
-        &mut Health,
+        (&mut Health, &mut Armor),
         &mut Gun,
         &mut Pak,
         &mut Grapple,
@@ -228,7 +242,7 @@ pub fn respawn(
         spawn,
         mut position,
         mut velocity,
-        mut health,
+        (mut health, mut armor),
         mut gun,
         mut pak,
         mut grapple,
@@ -242,6 +256,7 @@ pub fn respawn(
         position.0 = spawn.0;
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
+        *armor = Armor::default();
         *gun = Gun::default();
         *pak = Pak::default();
         *grapple = Grapple::default();

@@ -66,6 +66,19 @@ pak_push = 10.0
 # Seconds that a burst takes. 0 is a single kick.
 pak_length = 0.2
 
+# Minutes into a match until the two upgrades for the jump pak appear: one more
+# charge, and a faster refill. map.toml says where. You keep them until you die.
+# In a match without an end, and in practice, they're there from the start.
+pak_item_first = 5.0
+
+# Minutes between the times that new ones appear after that. One that nobody
+# took just stays. 0 means there are no upgrades at all.
+pak_item_every = 2.5
+
+# Seconds until a burst is back for whoever has the faster refill, in place of
+# pak_refill.
+pak_item_refill = 4.0
+
 # ---- Grapple ----
 
 # How far the grapple reaches, in m. Most gaps between the asteroids are about
@@ -180,6 +193,17 @@ health_pack = 50.0
 
 # Seconds until a health pack is back after someone took it.
 health_pack_delay = 30.0
+
+# How much armor you get from an armor pack. Armor takes damage in place of health,
+# until it's used up or you die. map.toml says where they are. 0 means there are
+# none.
+armor_pack = 25.0
+
+# The most armor you can have.
+armor_most = 50.0
+
+# Seconds until an armor pack is back after someone took it.
+armor_pack_delay = 30.0
 
 # ---- Match ----
 

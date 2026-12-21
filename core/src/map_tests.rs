@@ -8,6 +8,7 @@ use crate::{
     arena::Solid,
     combat::{FULL_HEALTH, Health},
     grapple::Grapple,
+    items::Item,
     map::{Built, FOR_TESTS, MOST_COVER, Map, Structure},
     player::{Grounded, RADIUS},
     shapes::{self, Kind, Shape},
@@ -90,14 +91,20 @@ fn nobody_starts_in_a_wall_or_next_to_someone() {
 
 /// In the open or under a roof, and never where someone appears.
 #[test]
-fn everyone_can_get_to_the_health_packs() {
+fn everyone_can_get_to_the_items() {
     let map = Map::default();
-    for place in &map.health {
+    for place in Item::ALL.into_iter().flat_map(|it| map.places(it)) {
         let here = map.standing(place);
+        // Some lie on top of something.
+        let least = if place.height > 0.0 { -0.01 } else { 0.5 };
         for built in map.built(MOST_COVER) {
             let gap = distance_to(&built, here) - RADIUS;
-            assert!(gap > 0.5, "{place:?} is {gap} m from {:?}", built.kind);
+            assert!(gap > least, "{place:?} is {gap} m from {:?}", built.kind);
         }
+        let nearest = (map.built(MOST_COVER))
+            .map(|built| distance_to(&built, here) - RADIUS)
+            .fold(f32::MAX, f32::min);
+        assert!(place.height == 0.0 || nearest < 0.2, "{place:?} floats");
         for start in 0..map.starts.len() {
             let gap = here.distance(map.start(start));
             assert!(gap > 8.0, "{place:?} is {gap} m from start {start}");
