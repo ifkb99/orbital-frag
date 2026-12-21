@@ -2101,6 +2101,9 @@ impl Room {
 }
 
 #[cfg(test)]
+mod lab;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
