@@ -32,7 +32,7 @@ pub fn plugin(app: &mut App) {
         marks::plugin,
         panels::plugin,
     ))
-    .add_systems(Startup, spawn_hud)
+    .add_systems(Startup, (spawn_hud, crate::chat::spawn_draft))
     .add_systems(
         Update,
         (
@@ -121,17 +121,26 @@ struct Announcement {
 }
 
 fn spawn_hud(mut commands: Commands) {
+    // Chat, and under it the kill feed.
     commands.spawn((
-        KillFeed::default(),
-        Text::default(),
-        TextFont::from_font_size(16.0),
-        TextLayout::justify(Justify::Right),
         Node {
             position_type: PositionType::Absolute,
             top: px(12),
             right: px(12),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexEnd,
+            max_width: percent(40),
             ..default()
         },
+        children![
+            crate::chat::log(),
+            (
+                KillFeed::default(),
+                Text::default(),
+                TextFont::from_font_size(16.0),
+                TextLayout::justify(Justify::Right),
+            ),
+        ],
     ));
     commands.spawn((
         CornerText,
@@ -285,8 +294,9 @@ fn update_corner(
     field: AsteroidField,
     names: Query<&Name>,
     mut details: Local<bool>,
+    typing: Res<crate::chat::Typing>,
 ) {
-    if keys.just_pressed(KeyCode::F3) {
+    if keys.just_pressed(KeyCode::F3) && !typing.is_open() {
         *details = !*details;
     }
     let fps = diagnostics

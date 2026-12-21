@@ -9,7 +9,7 @@ use crate::{
     health_packs::HealthPacks,
     map::{Map, Place},
     player::{self, Number},
-    rules::{NO_END, Phase, Practice, Score},
+    rules::{NO_END, Phase, Practice, Restart, Score},
     simulation::CurrentTick,
     simulation_tests::{test_map, windowless},
     tally::Tallies,
@@ -235,6 +235,29 @@ fn a_match_waits_counts_down_plays_and_starts_again() {
     game.run(1.0);
     assert!(matches!(game.phase(), Phase::Playing { .. }));
     assert_eq!((game.score(0), game.score(1)), ((2, 0), (2, 0)));
+}
+
+/// An admin can start a new match whenever: scores go, and whoever was out plays again.
+#[test]
+fn a_restart_ends_the_match_without_results() {
+    let mut game = Match::begun(3, |tuning| tuning.lives = 1.0);
+    game.kill(0, 1);
+    game.run(0.3);
+    assert_eq!(game.get(1), Some(Dead { until_tick: None }));
+    let world = game.app.world_mut();
+    let shared = world
+        .query_filtered::<Entity, With<Phase>>()
+        .single(world)
+        .unwrap();
+    world.entity_mut(shared).insert(Restart);
+    game.app.update();
+    assert_eq!(game.phase(), Phase::Waiting);
+    assert_eq!((game.score(0), game.score(1)), ((0, 0), (0, 0)));
+    game.run(0.3);
+    assert!(game.get::<Dead>(1).is_none(), "should be warming up");
+    game.run(1.0);
+    assert!(matches!(game.phase(), Phase::Playing { .. }));
+    assert_eq!((game.score(0), game.score(1)), ((1, 0), (1, 0)));
 }
 
 #[test]

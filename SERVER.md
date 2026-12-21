@@ -59,6 +59,37 @@ the image, but not that folder.
 To check that a file was read, look for `Loaded settings/server.toml` in the log (`docker compose logs server`). A
 setting with a typo is named there too, and the rest still loads.
 
+## Commands
+
+Whoever can log in to the server's machine can tell the running server what to do, without a restart:
+
+```sh
+docker compose exec server orbifrag-server command status       # one command
+docker compose exec server orbifrag-server console              # many: type them, then exit
+```
+
+Without Docker, run `orbifrag-server command status` from the folder the server runs in (add `--port` if it isn't
+5888). A server started in a terminal also reads commands typed there.
+
+| Command | |
+|---|---|
+| `status` | the match, and who is in it with their ping |
+| `kick NAME` | removes someone. Their game says so, and everyone else is told. They can join again: there's no ban yet |
+| `restart` | a new match, without results for this one |
+| `map` | reads the map file again. It also does that by itself whenever it's saved |
+| `say TEXT` | tells everyone, in the chat, as `[server] TEXT` |
+| `settings` | every setting and its value |
+| `NAME` | a setting's value and what it does, such as `bots` |
+| `NAME VALUE` | changes a setting, such as `bots 2` |
+| `help` | all of these |
+
+A setting changed this way lasts until the server restarts. To keep it, put it in `settings/server.toml` too. Some,
+such as `lives` and `match_minutes`, count from the next match, which `restart` starts. `tick_rate` only counts
+when the server starts.
+
+Commands go through a file in the server's folder, `orbifrag-5888.sock`, which only the server's own user can use.
+Every command and its answer is in the log.
+
 ## The settings
 
 Every setting is a number. `server.toml` explains each one next to its value; this is the overview. Settings marked

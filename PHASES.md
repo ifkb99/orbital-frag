@@ -440,9 +440,9 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 **How it works now**
 
-- Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 120 m/s and end after 160 m. So at 30 m, you aim 5 m ahead of someone who drifts by at 20 m/s.
-- `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 120 now, like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
-- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 20 bullets (30 until the first playtest with bots). Reloading takes 2 seconds for the machine gun and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
+- Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 180 m/s (120 until 21 December) and end after 160 m. So at 30 m, you aim 3.3 m ahead of someone who drifts by at 20 m/s.
+- `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 180 now (120 until 21 December), like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
+- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 20 bullets (30 until the first playtest with bots). Reloading takes 1.33 seconds for the machine gun (2 until 21 December) and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
 - Switching weapons takes 0.75 seconds (`weapon_switch`; it was 1 at first) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
 - While you reload, boxes above the crosshair show how far along it is: one for each rocket, or a single one for the whole magazine of the other weapons. The gun jerks and clicks with every rocket that goes in, a bit higher each time.
 - Others hear it when you start to reload close to them, and more quietly every rocket after the first.
@@ -614,11 +614,27 @@ The question it answers: does the music make a fight feel bigger without coverin
 - F3 shows the asteroid you're over and how high.
 - **Later:** a screen when you die, with who did it and how.
 
+## Phase 15: Chat (built, needs a try with friends)
+
+- Enter or T opens a line at the bottom, Enter sends it, Esc closes it without leaving the game; in a browser, which always lets go of the mouse on Esc, it brings up the menu too. While it's open, the keys type instead of play.
+- Lines show in the top right, above the kill feed, for 10 seconds, at most 5. While you type, the last 10 stay.
+- The host passes each line on with the name it knows the sender by, never one from the message, and writes it to its log. Up to 120 characters, on one line, with only what the font has (plain ASCII). Four lines at once, then one every 2 seconds; whoever says more is told, once, and nobody else sees it.
+- `/mute NAME` hides someone's lines on your machine, `/unmute NAME` shows them again. Other lines starting with `/` stay on your machine, for the admin commands to come.
+- Bots don't talk.
+
+## Phase 16: Server commands (built, needs a try on the VPS)
+
+- `docker compose exec server orbifrag-server command status`, or `console` for several. The commands go through a socket file in the server's folder that only its user can use, so whoever can log in to the VPS is the admin and nothing needs a password. A server started in a terminal also reads commands typed there.
+- `status`, `kick NAME`, `restart`, `map`, `say TEXT`, `settings`, and any setting by name: `bots` shows it, `bots 2` changes it until the server restarts. `tick_rate` only counts at the start. `SERVER.md` has the list.
+- A kicked player's game leaves and says why, and the others see it in the chat. The server removes their player at once, so a changed game that doesn't leave can only watch. They can join again: no ban yet.
+- `restart` ends the match like time running out, but without results: scores reset, whoever was out plays again, and the countdown starts once there are enough players.
+- Every command and answer goes to the log. The same commands can come from the chat later (33), once there's a safe way to tell who's an admin.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
 
-Next for playing with strangers: chat, and server commands for admins (31 to 33 in `IDEAS.md`). Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), a kill feed in the top right, and settings from outside the image (`SERVER.md`).
+Next for playing with strangers: commands in the game for admins (33 in `IDEAS.md`), or a vote among the players. Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), chat, commands from the server's machine, a kill feed in the top right, and settings from outside the image (`SERVER.md`).
 
 ## Decided
 

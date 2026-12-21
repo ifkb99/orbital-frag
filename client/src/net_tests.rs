@@ -21,6 +21,7 @@ use lightyear::{
     transport::plugin::TransportSystems,
 };
 use orbifrag_core::{
+    admin,
     bots::{AHEAD, Bot, planner::Planner},
     browsers::Browsers,
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
@@ -29,7 +30,10 @@ use orbifrag_core::{
     health_packs::HealthPacks,
     host::{self, DedicatedServer, MOST_PLAYERS, own_address},
     map::{Built, FOR_TESTS, Map, Place},
-    net::{ConnectionStatus, Introduction, IntroductionChannel, Trouble, shots_differ},
+    net::{
+        Chat, ConnectionStatus, Introduction, IntroductionChannel, Say, SayChannel, Trouble,
+        shots_differ,
+    },
     player::{self, LocalPlayer, Player, SpawnPoint},
     rules::{Phase, Score},
     shapes::Kind,
@@ -66,6 +70,14 @@ struct Shown {
     hurt: Vec<(String, String, bool)>,
     /// Where the pellets of the last shot ended up.
     pellets: Vec<Vec3>,
+}
+
+/// Every line of chat this machine would show.
+#[derive(Resource, Default)]
+struct Heard(Vec<Chat>);
+
+fn listen(mut chat: MessageReader<Chat>, mut heard: ResMut<Heard>) {
+    heard.0.extend(chat.read().cloned());
 }
 
 /// What everyone did on every tick, as this machine simulated it.
@@ -225,6 +237,8 @@ fn machine<M>(game: impl Plugins<M>) -> App {
         .init_resource::<Shown>()
         .init_resource::<Moves>()
         .init_resource::<Traffic>()
+        .init_resource::<Heard>()
+        .add_systems(Last, listen)
         .add_systems(FixedUpdate, make_moves.before(Simulation))
         .add_systems(FixedLast, record)
         .add_systems(
@@ -739,6 +753,131 @@ fn everyone_sees_the_names_people_chose() {
     });
     game.run(1.0);
     assert_eq!(names(&mut game, 0), wanted);
+}
+
+fn say(game: &mut Match, machine: usize, text: &str) {
+    let world = game.machines[machine].world_mut();
+    let mut senders = world.query_filtered::<&mut lightyear::prelude::MessageSender<Say>, With<lightyear::prelude::Client>>();
+    let mut sender = senders.single_mut(world).unwrap();
+    sender.send::<SayChannel>(Say { text: text.into() });
+}
+
+fn heard(game: &Match, machine: usize) -> Vec<(Option<String>, String)> {
+    let heard = game.machines[machine].world().resource::<Heard>();
+    (heard.0.iter())
+        .map(|it| (it.from.clone(), it.text.clone()))
+        .collect()
+}
+
+/// What someone says reaches everyone once, the host too, under the name the host knows them
+/// by and cleaned up. Whoever says too much is told so, and only they are.
+#[test]
+fn everyone_hears_what_people_say() {
+    let mut game = Match::new(false, 2, default());
+    let names: Vec<String> = (0..3).map(|machine| game.own_name(machine)).collect();
+    say(&mut game, 1, "gg\nwp \u{202e}");
+    game.run_until("the guest's line", |game| {
+        (0..3).all(|machine| !heard(game, machine).is_empty())
+    });
+    say(&mut game, 0, "thanks!");
+    game.run(1.0);
+    let both = vec![
+        (Some(names[1].clone()), "gg wp".to_owned()),
+        (Some(names[0].clone()), "thanks!".to_owned()),
+    ];
+    for machine in 0..3 {
+        assert_eq!(heard(&game, machine), both, "on machine {machine}");
+    }
+
+    // A flood: a few lines go through, then one warning, to them alone.
+    for line in 0..10 {
+        say(&mut game, 2, &format!("spam {line}"));
+    }
+    game.run(1.0);
+    let from_them = |game: &Match, machine| {
+        (heard(game, machine).into_iter().skip(2))
+            .map(|(from, text)| (from.is_some(), text))
+            .collect::<Vec<_>>()
+    };
+    let passed: Vec<_> = (0..4).map(|line| (true, format!("spam {line}"))).collect();
+    let mut warned = passed.clone();
+    warned.push((false, "Too fast. Wait a moment before you say more.".into()));
+    assert_eq!(from_them(&game, 0), passed);
+    assert_eq!(from_them(&game, 1), passed);
+    assert_eq!(from_them(&game, 2), warned);
+}
+
+/// Playing alone, what you type still shows, so it doesn't seem broken.
+#[test]
+fn someone_practising_alone_sees_their_own_line() {
+    let mut game = Match {
+        machines: vec![player(Mode::Solo, default())],
+    };
+    game.run_until("the player", |game| game.count::<With<LocalPlayer>>(0) == 1);
+    let name = game.own_name(0);
+    say(&mut game, 0, "anyone?");
+    game.run_until("the line", |game| !heard(game, 0).is_empty());
+    assert_eq!(heard(&game, 0), [(Some(name), "anyone?".into())]);
+}
+
+/// The same on a dedicated server, which has nobody of its own to say anything.
+#[test]
+fn people_hear_each_other_on_a_server() {
+    let mut game = Match::new(true, 2, default());
+    let name = game.own_name(1);
+    say(&mut game, 1, "hi");
+    game.run_until("the line", |game| {
+        (1..3).all(|machine| !heard(game, machine).is_empty())
+    });
+    game.run(0.5);
+    for machine in 1..3 {
+        assert_eq!(heard(&game, machine), [(Some(name.clone()), "hi".into())]);
+    }
+}
+
+/// Whoever runs the server removes someone: their game leaves and says why, and everyone
+/// else is told.
+#[test]
+fn a_kicked_player_leaves_and_knows_why() {
+    let mut game = Match::new(true, 2, default());
+    let name = game.own_name(1);
+    let answer = admin::run(game.machines[0].world_mut(), &format!("kick {name}"));
+    assert!(answer.starts_with(&format!("Kicked {name}.")), "{answer}");
+    // Their own game has left the match, so it shows nobody.
+    let counts = |game: &mut Match| -> Vec<usize> {
+        (0..3).map(|m| game.count::<With<Player>>(m)).collect()
+    };
+    game.run_until("them to be gone", |game| counts(game) == [1, 0, 1]);
+    game.run(1.0);
+    let status = &game.machines[1].world().resource::<ConnectionStatus>().0;
+    assert_eq!(status, "The server removed you from the match.");
+    let left = (None, format!("{name} was removed from the match."));
+    assert_eq!(heard(&game, 2), [left]);
+    // Their game said goodbye, so the server doesn't wait for them.
+    let world = game.machines[0].world_mut();
+    let connections = world
+        .query_filtered::<(), With<lightyear::prelude::Connected>>()
+        .iter(world)
+        .count();
+    assert_eq!(connections, 1, "only the one who stayed");
+}
+
+/// The server knows how long messages take to everyone, and says so.
+#[test]
+fn the_server_knows_everyones_ping() {
+    let mut game = Match::new(true, 2, BAD_WIFI);
+    game.run(2.0);
+    let status = admin::run(game.machines[0].world_mut(), "status");
+    let pings: Vec<u32> = (status.lines().skip(2))
+        .filter_map(|line| line.trim_end().strip_suffix(" ms"))
+        .filter_map(|line| line.rsplit(' ').next()?.parse().ok())
+        .collect();
+    assert_eq!(pings.len(), 2, "{status}");
+    // There and back, on top of what this machine takes.
+    assert!(
+        pings.iter().all(|ping| (60..300).contains(ping)),
+        "{status}"
+    );
 }
 
 /// As when you host, add a bot, and then a friend comes along.
