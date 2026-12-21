@@ -9,9 +9,22 @@ use bevy::{log::LogPlugin, prelude::*};
 pub fn log_plugin() -> LogPlugin {
     LogPlugin {
         #[cfg(not(target_family = "wasm"))]
-        custom_layer: file::layer,
+        custom_layer: layers,
         ..default()
     }
+}
+
+/// The log file, and with the `profile` feature the time that every system takes.
+#[cfg(not(target_family = "wasm"))]
+fn layers(app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    let file = file::layer(app);
+    #[cfg(feature = "profile")]
+    {
+        use bevy::log::tracing_subscriber::Layer;
+        Some(Box::new(Layer::and_then(file, crate::profiler::layer())))
+    }
+    #[cfg(not(feature = "profile"))]
+    file
 }
 
 pub fn plugin(_app: &mut App) {

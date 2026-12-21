@@ -24,6 +24,8 @@ pub mod movement;
 pub mod net;
 pub mod pak;
 pub mod player;
+#[cfg(feature = "profile")]
+pub mod profiler;
 pub mod rules;
 #[cfg(test)]
 mod rules_tests;
@@ -37,6 +39,16 @@ pub mod weapons;
 pub mod windowless;
 
 use bevy::prelude::*;
+
+/// Times the rest of the block for [`profiler`], in builds with the `profile` feature. Does
+/// nothing in others.
+#[macro_export]
+macro_rules! measure {
+    ($name:literal) => {
+        #[cfg(feature = "profile")]
+        let _measured = bevy::log::info_span!($name).entered();
+    };
+}
 
 /// The match, the same on every machine. Has to be added after lightyear's own plugins.
 pub fn game(app: &mut App) {

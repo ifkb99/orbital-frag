@@ -63,6 +63,19 @@ cargo test               # everything; the network tests run in real time
 `cargo play` and `cargo serve` build with the `dev` feature, which adds the debug menu: every setting as a slider,
 what the bots are thinking, and how long each frame takes. `client/web/build.sh` builds the browser version.
 
+To find out what takes time, a bot can play in your place, built like the downloads:
+
+```sh
+cargo fps                       # a match against bots, uncapped, for 30 seconds: how fast it ran
+cargo fps join 127.0.0.1        # the same, joined to a server
+cargo profile bench             # also what every system cost, as a table at the end
+cargo profile-server            # a server that logs that table every 10 seconds
+cargo test --profile profile -p orbifrag-core bots_think_this_fast -- --ignored --nocapture
+```
+
+The last one times the bots' thinking, and prints a fingerprint of every key they pressed: a change that keeps it
+leaves them doing exactly what they did. None of this is in what people download.
+
 ## How it's made
 
 - **Rust** with **Bevy** for the game, **avian3d** for physics, and **lightyear** for networking.

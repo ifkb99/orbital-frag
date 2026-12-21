@@ -630,6 +630,23 @@ The question it answers: does the music make a fight feel bigger without coverin
 - `restart` ends the match like time running out, but without results: scores reset, whoever was out plays again, and the countdown starts once there are enough players.
 - Every command and answer goes to the log. The same commands can come from the chat later (33), once there's a safe way to tell who's an admin.
 
+## Phase 17: Speed (done)
+
+Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapped, in a 1260x2074 window, on an i9 with 32 threads and an RTX A4500. Mailbox isn't offered there, so it draws with Immediate. `README.md` has the commands.
+
+| | Before | After |
+|---|---|---|
+| Joined to a server with 7 bots | 420 to 530 fps, p99 frame 4 to 6 ms | 965 to 980 fps, p99 1.5 ms |
+| Hosting 7 bots | 341 fps, p99 15 ms | 880 to 895 fps, p99 3.5 ms |
+| Server with nobody there | 16% of a core | 4% |
+| Server with 7 bots and 1 person | 17% of a core | 12% |
+| Bots thinking, a tick of 8 bots without a window | 1.63 ms | 1.39 ms |
+
+- Almost all of the game's gain: Bevy gave 24 threads to the game's systems, and waking them in every frame took longer than the work. The game now uses 4, which only changes anything on computers with 10 or more threads. 3 or 4 was best, 1 and more than 6 slower.
+- The server runs its systems one after the other, without the bookkeeping for running several at once that it never did anyway.
+- Bots do exactly what they did, as the fingerprint of their keys shows: asking which asteroid pulls normalizes only the nearest one's direction, and looking ahead checks the balls around structures before the structures.
+- Left: a bot that makes a plan takes about 1.5 ms, which is what remains of a host's slow frames. When all eight plan in the same tick it's 8 to 12 ms on the server. Less would mean fewer plans tried or a shorter look ahead, which changes how bots move.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.

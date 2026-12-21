@@ -42,15 +42,17 @@ fn main() -> AppExit {
         Run::Console { port } => return console::console(port),
     };
     let port = server.port;
-    App::new()
-        .add_plugins((
-            logging::log_plugin(),
-            logging::plugin,
-            server,
-            config::plugin,
-            console::Console { port },
-        ))
-        .run()
+    let mut app = App::new();
+    app.add_plugins((
+        logging::log_plugin(),
+        logging::plugin,
+        server,
+        config::plugin,
+        console::Console { port },
+    ));
+    #[cfg(feature = "profile")]
+    app.add_plugins(orbifrag_core::profiler::plugin);
+    app.run()
 }
 
 fn understand(options: Options) -> Result<Run, String> {

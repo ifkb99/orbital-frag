@@ -4,11 +4,20 @@
 [alias]
 play = "run --features dev --bin orbifrag --"
 serve = "run --features dev --bin orbifrag-server --"
-# Like `cargo play`, but writes what every part of the game does to a `trace-….json` file, for
-# https://ui.perfetto.dev. It writes about 100 MB per second, so play for ten seconds and
-# delete the file afterwards. The first time, it compiles another copy of the engine. Look at
-# the frame times in the log first: they say whether it's our code, drawing or the screen.
+# `cargo fps` lets a bot play in your place against bots, without a frame rate cap, for 30
+# seconds, and says how fast it ran. `cargo fps join 127.0.0.1` joins a server instead.
+# Built like the downloads, without their slow last step, so it measures what people get.
+# `ORBIFRAG_BENCH_SECONDS` and `ORBIFRAG_BENCH_BOTS` change how long and how many bots.
+fps = "run --profile profile --features bench --bin orbifrag -- bench"
+# Also logs what every system costs: as a table at the end of `cargo profile bench`, or every
+# 10 seconds while playing. Measuring makes it slower, so compare frame rates with `cargo fps`.
 profile = "run --profile profile --features profile --bin orbifrag --"
+# The same for the server: `cargo profile-server`.
+profile-server = "run --profile profile --features profile --bin orbifrag-server --"
+# Like `cargo profile`, but also writes what every part of the game does to a `trace-….json`
+# file, for https://ui.perfetto.dev. Uncapped, it writes about half a gigabyte a second: 4.8
+# GB for a 3 second `cargo trace bench` with its warm-up. Keep it short and delete the file.
+trace = "run --profile profile --features trace --bin orbifrag --"
 
 # Browser builds get their random numbers from the browser.
 [target.wasm32-unknown-unknown]

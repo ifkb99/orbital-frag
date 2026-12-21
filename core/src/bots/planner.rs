@@ -41,6 +41,17 @@ pub const THERE: f32 = 3.0;
 /// Less than this, in m, isn't getting anywhere.
 const SAME_PLACE: f32 = 4.0;
 
+/// How many plans were made, how many were tried for them, and how many steps it looked ahead
+/// for that, since the start. For `bots::speed`.
+#[cfg(test)]
+pub static LOOKED_AHEAD: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+#[cfg(test)]
+fn count(which: usize, how_many: u64) {
+    LOOKED_AHEAD[which].fetch_add(how_many, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Where a bot is going, and how.
 #[derive(Component, Debug)]
 pub struct Planner {
@@ -411,6 +422,9 @@ pub fn think(
         let turn = (number.0 as u32 * 3) % THINKS_EVERY;
         let step = tick.1.step(tick.0);
         if planner.plan.is_none() || (tick.begins_step() && step % THINKS_EVERY == turn) {
+            crate::measure!("new plan");
+            #[cfg(test)]
+            count(0, 1);
             let seconds = planner.age as f32 / tick.1.per_second() as f32;
             let reach = body.velocity.length() * HORIZON + 30.0;
             let nearby = terrain.around(body.position, reach);
@@ -467,6 +481,9 @@ impl Thought<'_> {
     /// Seconds until it's there, with everything that speaks against it. Doesn't look closer
     /// at what's clearly worse than the best so far.
     fn cost(&self, plan: &Plan, body: &Body, best: f32) -> f32 {
+        crate::measure!("Thought::cost");
+        #[cfg(test)]
+        count(1, 1);
         let tuning = self.foresight.tuning;
         let start = body.position;
         let mut body = *body;
@@ -482,6 +499,8 @@ impl Thought<'_> {
         let mut moments = 0.0;
         for tick in 0..ticks {
             let seconds = tick as f32 / rate;
+            #[cfg(test)]
+            count(2, 1);
             if let Some(fight) = &self.fight
                 && tick % moment == moment - 1
             {

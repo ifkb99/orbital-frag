@@ -5,6 +5,8 @@
 )]
 
 mod astronaut;
+#[cfg(feature = "bench")]
+mod bench;
 #[cfg(test)]
 mod bot_match;
 mod chat;
@@ -42,7 +44,7 @@ mod voice;
 mod web_page;
 
 use bevy::{
-    app::PluginGroup,
+    app::{PluginGroup, TaskPoolOptions, TaskPoolPlugin},
     prelude::*,
     window::{PresentMode, WindowResolution},
 };
@@ -52,21 +54,31 @@ use settings::LocalSettings;
 
 fn main() -> AppExit {
     #[cfg(not(target_family = "wasm"))]
-    let play = match command_line::read() {
-        Ok(play) => play,
+    let (play, bench) = match command_line::read() {
+        Ok(read) => read,
         Err(exit) => return exit,
     };
     #[cfg(target_family = "wasm")]
-    let play = play::Play {
-        mode: web_page::mode(),
-        trouble: default(),
-    };
+    let (play, bench) = (
+        play::Play {
+            mode: web_page::mode(),
+            trouble: default(),
+        },
+        false,
+    );
 
-    #[cfg_attr(not(target_family = "wasm"), expect(unused_mut))]
+    #[cfg_attr(
+        not(any(target_family = "wasm", feature = "bench")),
+        expect(unused_mut)
+    )]
     let mut settings = LocalSettings::load();
     #[cfg(target_family = "wasm")]
     if let Some(name) = web_page::name() {
         settings.name = name;
+    }
+    #[cfg(feature = "bench")]
+    if bench {
+        bench::adjust(&mut settings);
     }
     let mut app = App::new();
     app.add_plugins((
@@ -79,25 +91,64 @@ fn main() -> AppExit {
     .insert_resource(settings);
     #[cfg(not(target_family = "wasm"))]
     app.add_plugins(orbifrag_core::config::plugin);
+    #[cfg(feature = "bench")]
+    if bench {
+        app.add_plugins(bench::plugin);
+    }
+    // A bench logs one table of its own at the end.
+    #[cfg(feature = "profile")]
+    if !bench {
+        app.add_plugins(orbifrag_core::profiler::plugin);
+    }
+    #[cfg(not(feature = "bench"))]
+    let _ = bench;
     app.run()
 }
 
 fn window(settings: &LocalSettings) -> impl PluginGroup {
     let (width, height) = settings.resolution.unwrap_or(view::WINDOW_SIZE);
-    DefaultPlugins.set(logging::log_plugin()).set(WindowPlugin {
-        primary_window: Some(Window {
-            // view.rs takes care of fullscreen.
-            resolution: WindowResolution::new(width, height),
-            title: "Orbifrag".into(),
-            // Smoother than vsync when the system is busy. See pacing.rs.
-            present_mode: PresentMode::Mailbox,
-            // Browser only: draw into the page's canvas and fill the tab.
-            canvas: Some("#game".into()),
-            fit_canvas_to_parent: true,
+    DefaultPlugins
+        .set(logging::log_plugin())
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                // view.rs takes care of fullscreen.
+                resolution: WindowResolution::new(width, height),
+                title: "Orbifrag".into(),
+                // Smoother than vsync when the system is busy. See pacing.rs.
+                present_mode: PresentMode::Mailbox,
+                // Browser only: draw into the page's canvas and fill the tab.
+                canvas: Some("#game".into()),
+                fit_canvas_to_parent: true,
+                ..default()
+            }),
             ..default()
-        }),
-        ..default()
-    })
+        })
+        .set(threads())
+}
+
+/// Bevy gives most of the computer's threads to the game's systems: 24 of the 32 on the
+/// computer this was measured on. The game has too little to do for that. Waking that many
+/// threads in every frame took longer than the work itself: 490 frames a second against 990
+/// with 3 or 4, on 21 December 2026, while joined to a match of eight. More than 6 was
+/// slower again, and 1 was slower too.
+const GAME_THREADS: usize = 4;
+
+fn threads() -> TaskPoolPlugin {
+    let mut options = TaskPoolOptions::default();
+    #[cfg_attr(not(feature = "bench"), expect(unused_mut))]
+    let mut most = GAME_THREADS;
+    // To try other numbers.
+    #[cfg(feature = "bench")]
+    if let Some(threads) = std::env::var("ORBIFRAG_THREADS")
+        .ok()
+        .and_then(|it| it.parse().ok())
+    {
+        most = threads;
+    }
+    options.compute.max_threads = most;
+    TaskPoolPlugin {
+        task_pool_options: options,
+    }
 }
 
 /// Everything you see and touch.

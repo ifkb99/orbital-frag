@@ -34,10 +34,11 @@ debug = "line-tables-only"
 opt-level = 3
 debug = false
 
-# For `cargo profile`. A copy of its own, so that switching doesn't compile the engine again.
+# For `cargo fps` and `cargo profile`: optimized like a release build, so that what it
+# measures is what people get. A copy of its own, so that switching doesn't compile the
+# engine again.
 [profile.profile]
-inherits = "dev"
-incremental = false
+inherits = "release"
 
 # Browser build: trade some speed for a smaller download. Measured on 20 December 2026, as the
 # brotli download, whole build and rebuild after a change to our code: this is 8.0 MB, 147 and
