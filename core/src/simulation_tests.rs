@@ -1038,11 +1038,13 @@ fn an_empty_gun_reloads_by_itself() {
         }
         assert_eq!(left_in(&game, weapon), 0);
         let speed = game.velocity().length();
-        let takes = match weapon {
-            // For one rocket.
-            Weapon::RocketLauncher | Weapon::Shotgun => 1.0,
-            Weapon::MachineGun => 2.0,
-        };
+        let tuning = Tuning::default();
+        // For one rocket or shell, or the whole belt.
+        let takes = f64::from(match weapon {
+            Weapon::RocketLauncher => tuning.rocket_reload,
+            Weapon::Shotgun => tuning.shotgun_reload,
+            Weapon::MachineGun => tuning.machine_gun_reload,
+        });
         game.run(takes - 0.1);
         assert_eq!(
             game.velocity().length(),
