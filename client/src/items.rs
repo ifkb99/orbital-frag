@@ -37,6 +37,28 @@ struct Contents;
 /// Of light, over the rare ones, so that you see from anywhere where they are.
 const BEAM: f32 = 60.0;
 
+/// Brightest at the bottom, and nothing at all at the top. Its light is added to what's behind
+/// it, so darker means fainter.
+fn beam() -> Mesh {
+    let mesh = Cylinder::new(0.18, BEAM)
+        .mesh()
+        .segments(16)
+        .without_caps()
+        .build();
+    let corners = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .and_then(|it| it.as_float3())
+        .expect("every cylinder has corners");
+    let colors: Vec<[f32; 4]> = (corners.iter())
+        .map(|[_, y, _]| {
+            let left = (0.5 - y / BEAM).clamp(0.0, 1.0);
+            let light = left * left;
+            [light, light, light, 1.0]
+        })
+        .collect();
+    mesh.with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+}
+
 /// The plate below stays, so you can see where to wait for the next one.
 fn place_items(
     mut commands: Commands,
@@ -106,9 +128,7 @@ fn place_items(
                 vec![(tank, Transform::default()), (ring, Transform::default())]
             }
         };
-        let beam = item
-            .is_rare()
-            .then(|| meshes.add(Cylinder::new(0.18, BEAM)));
+        let beam = item.is_rare().then(|| meshes.add(beam()));
         for (which, place) in places.iter().enumerate() {
             commands
                 .spawn((Spot(item, which), *place, Visibility::Hidden))
