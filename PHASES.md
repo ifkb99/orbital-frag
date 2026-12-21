@@ -297,7 +297,7 @@ What matters most, first:
 
 **Health**
 
-- Two new server settings, both 0 until a playtest says otherwise: `health_recovery` (how much comes back each second) and `health_for_kill`.
+- Two new server settings, both 0 until a playtest says otherwise: `health_recovery` (how much comes back each second) and `health_for_kill`. After the first playtests with bots, a kill gives 50.
 
 **The playtest**
 
@@ -443,7 +443,7 @@ Every phase changes what machines tell each other, so each deploy means a new do
 - Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 120 m/s and end after 160 m. So at 30 m, you aim 5 m ahead of someone who drifts by at 20 m/s.
 - `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 120 now, like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
 - Every weapon has a magazine: 4 rockets, 2 shotgun shells or 20 bullets (30 until the first playtest with bots). Reloading takes 2 seconds for the machine gun and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
-- Switching weapons takes a second (`weapon_switch`) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
+- Switching weapons takes 0.75 seconds (`weapon_switch`; it was 1 at first) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
 - While you reload, boxes above the crosshair show how far along it is: one for each rocket, or a single one for the whole magazine of the other weapons. The gun jerks and clicks with every rocket that goes in, a bit higher each time.
 - Others hear it when you start to reload close to them, and more quietly every rocket after the first.
 - So every gun is still an engine, but one with pauses. How much ammo you have in total is unlimited until there's something to pick up (Phase 10).
@@ -537,7 +537,7 @@ What each of four players downloads and uploads while everyone runs, turns and s
 | 240 fps | 146 down, 45 up | 29 down, 6 up |
 | 60 fps, standing still | 33 down, 5 up | 9 down, 4 up |
 
-General compression (LZ4) saved only 1 or 2 more on top of packed inputs.
+General compression (LZ4) saved only 1 or 2 more on top of packed inputs. Tried again on 20 December, with packets bundled and lightyear's own LZ4 on every connection: at most 1% less, also with 36 bullets in flight. Most packets are under the 128 bytes where it starts, and the rest are numbers that don't repeat. Quantizing positions would do more, but nothing needs it at 30 to 50 kB/s.
 
 After that:
 
@@ -579,12 +579,24 @@ All of this was measured on one fast computer, with players who have no window. 
 3. **Done.** A fight: it sees and hears what a player could, its aim starts off target and settles, and it picks weapons by distance. One level only. "Add a bot" is in the menu when you practise alone or host, and the debug menu says what each bot is doing and why.
    - **After the playtest:** players are astronauts now, with the gun they hold and boots that glow while they're on. The glow grows with distance, so you can tell from the next asteroid. The trim and the glow are one paint per player, ready for team colours (the practice dummies wear them). Shots and blasts hit a box around the astronaut that turns with where they look, not the ball they roll on, so a shot just beside the shoulders misses now; the shotgun spread went from 6° to 5° so that it still wins up close. Health packs came too (Phase 10), and bots fetch them.
 4. Three levels, and a habit for each bot.
-5. **A first version.** Bots on the server: `bots` in `server.toml` (4 by default) fills any match others can join up to that many players while at least one person is there. A bot leaves when someone joins, one comes back when someone leaves, and they all go when nobody is left. Not measured on the VPS yet, and the debug menu's bot buttons give way to the setting when it isn't 0.
+5. **A first version.** Bots on the server: `bots` in `server.toml` (4 by default) fills any match others can join up to that many players while at least one person is there. A bot leaves when someone joins, one comes back when someone leaves, and they all go when nobody is left. Not measured on the VPS yet. `bot_mode` 1 keeps `bots` bots instead, who only make room when the server is full. Only `orbifrag-server` adds them by itself; whoever hosts from the menu adds them there.
 6. Bots against bots in fast-forward, as a report.
+
+## Phase 13: Music (built, needs a listen in a match)
+
+The question it answers: does the music make a fight feel bigger without covering what you need to hear? Space metal: an empty drone in the background, and breakcore and DOOM-style guitars in front.
+
+- **Made while it plays**, like the sounds, so there's nothing to download (`client/src/music.rs`). The parts are written bar by bar like LilyPond (`client/src/notation.rs`), with time signatures that can change.
+- **It follows the fight** (`client/src/soundtrack.rs`). Someone in sight builds it up, and being shot at and hitting heats it, which cools off over seconds. A fight on its own tops out below the peak: it takes low health, kill after kill, or the last minute to get there. Calm in the menu; it builds up through the countdown, and sounds muffled while you're dead.
+- **Three takes as states**, all in A at related tempos: the map's own while it's calm (Drift, after Sewerslvt, 174), Forge in a fight (DOOM-style guitars in drop A, 116: two of its beats are three of Drift's), and Frenzy at the peak (after Machine Girl, 174). Within each, five tiers add parts on bar lines. It goes up at the next bar line with a cymbal swelling into it, and down only where a phrase ends.
+- **Mixed under everything**: out of the way of the news like the world, and a little out of the world's way. A Music slider next to Volume.
+- **Not in it yet:** a take per map (one map, so a constant), and checking the cost in browsers, where the sound is made on the page's own thread. Natively it costs about 1% of a core, and 20–30 ms to get ready at the start.
 
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
+
+Next for playing with strangers: chat, and server commands for admins (31 to 33 in `IDEAS.md`). Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), a kill feed in the top right, and settings from outside the image (`SERVER.md`).
 
 ## Decided
 

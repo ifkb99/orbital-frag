@@ -26,6 +26,10 @@ services:
       - "5889:5889/udp" # browsers
     volumes:
       - browsers:/home/player/browsers
+      # Your own server.toml and map.toml, next to this file (SERVER.md in the repository).
+      # Only what's in them counts, over the ones in the image. Restart the server after
+      # changing server.toml; the map changes by itself.
+      - ./settings:/home/player/settings:ro
     restart: unless-stopped
     logging: *logging
 

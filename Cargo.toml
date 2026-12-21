@@ -39,7 +39,10 @@ debug = false
 inherits = "dev"
 incremental = false
 
-# Browser build: trade some speed for a smaller download.
+# Browser build: trade some speed for a smaller download. Measured on 20 December 2026, as the
+# brotli download, whole build and rebuild after a change to our code: this is 8.0 MB, 147 and
+# 66 s. `lto = "fat"` is 8.1 MB, 328 and 235 s. Fat with `opt-level = "z"` is 7.5 MB, 255 and
+# 174 s, and slower to play. Neither is worth it.
 [profile.web]
 inherits = "release"
 opt-level = "s"

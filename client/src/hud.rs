@@ -40,6 +40,7 @@ pub fn plugin(app: &mut App) {
                 update_situation,
                 update_scores,
                 react_to_hurt,
+                update_kill_feed,
                 fade_reactions,
             )
                 .chain(),
@@ -102,6 +103,15 @@ const ROUNDS: usize = 20;
 #[derive(Component, Default)]
 struct HurtTint(f32);
 
+/// Who killed whom lately, everywhere in the match, newest last.
+#[derive(Component, Default)]
+struct KillFeed(Vec<(String, f32)>);
+
+impl KillFeed {
+    const LINES: usize = 5;
+    const SECONDS: f32 = 6.0;
+}
+
 /// Announces kills and deaths.
 #[derive(Component, Default)]
 struct Announcement {
@@ -109,6 +119,18 @@ struct Announcement {
 }
 
 fn spawn_hud(mut commands: Commands) {
+    commands.spawn((
+        KillFeed::default(),
+        Text::default(),
+        TextFont::from_font_size(16.0),
+        TextLayout::justify(Justify::Right),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(12),
+            right: px(12),
+            ..default()
+        },
+    ));
     commands.spawn((
         CornerText,
         Text::default(),
@@ -652,6 +674,56 @@ fn react_to_hurt(
     }
 }
 
+/// One line of the [`KillFeed`], if someone died.
+fn kill_line(event: &Hurt, name: impl Fn(Entity) -> String) -> Option<String> {
+    if !event.killed {
+        return None;
+    }
+    let victim = name(event.victim);
+    Some(match (event.attacker, event.weapon) {
+        (Some(attacker), _) if attacker == event.victim && event.lost => {
+            format!("{victim} drifted off")
+        }
+        (Some(attacker), _) if attacker == event.victim => format!("{victim} blew themselves up"),
+        (Some(attacker), _) if event.lost => {
+            format!("{} knocked {victim} into space", name(attacker))
+        }
+        (Some(attacker), Some(weapon)) => format!(
+            "{} got {victim} with the {}",
+            name(attacker),
+            weapon.name().to_lowercase()
+        ),
+        (Some(attacker), None) => format!("{} got {victim}", name(attacker)),
+        (None, _) => format!("{victim} was lost in space"),
+    })
+}
+
+fn update_kill_feed(
+    mut hurt: MessageReader<Hurt>,
+    feed: Single<(&mut KillFeed, &mut Text)>,
+    names: Query<&Name>,
+    time: Res<Time>,
+) {
+    let (mut feed, mut text) = feed.into_inner();
+    let name = |who| names.get(who).map_or("Someone", Name::as_str).to_string();
+    let before = feed.0.len();
+    feed.0.retain_mut(|(_, seconds)| {
+        *seconds -= time.delta_secs();
+        *seconds > 0.0
+    });
+    let mut changed = feed.0.len() != before;
+    for line in hurt.read().filter_map(|event| kill_line(event, name)) {
+        feed.0.push((line, KillFeed::SECONDS));
+        changed = true;
+    }
+    let extra = feed.0.len().saturating_sub(KillFeed::LINES);
+    feed.0.drain(..extra);
+    if changed {
+        let lines: Vec<&str> = feed.0.iter().map(|(line, _)| line.as_str()).collect();
+        text.0 = lines.join("\n");
+    }
+}
+
 fn fade_reactions(
     crosshair: Single<(&mut Crosshair, &mut Node, &mut BackgroundColor), Without<HurtTint>>,
     tint: Single<(&mut HurtTint, &mut BackgroundColor), Without<Crosshair>>,
@@ -690,5 +762,46 @@ fn fade_reactions(
         if announcement.seconds_left <= 0.0 {
             text.0.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kill_feed_says_who_got_whom_and_how() {
+        let [a, b] = [
+            Entity::from_raw_u32(1).unwrap(),
+            Entity::from_raw_u32(2).unwrap(),
+        ];
+        let name = |who| if who == a { "Bot 2" } else { "Ana" }.to_string();
+        let hurt = |attacker, weapon, killed, lost| Hurt {
+            victim: b,
+            attacker,
+            weapon,
+            damage: 30.0,
+            killed,
+            lost,
+        };
+        let line = |event: Hurt| kill_line(&event, name);
+        let shotgun = Some(Weapon::Shotgun);
+        assert_eq!(line(hurt(Some(a), shotgun, false, false)), None);
+        assert_eq!(
+            line(hurt(Some(a), shotgun, true, false)).unwrap(),
+            "Bot 2 got Ana with the shotgun"
+        );
+        assert_eq!(
+            line(hurt(Some(a), shotgun, true, true)).unwrap(),
+            "Bot 2 knocked Ana into space"
+        );
+        assert_eq!(
+            line(hurt(Some(b), Some(Weapon::RocketLauncher), true, false)).unwrap(),
+            "Ana blew themselves up"
+        );
+        assert_eq!(
+            line(hurt(None, None, true, true)).unwrap(),
+            "Ana was lost in space"
+        );
     }
 }

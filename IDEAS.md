@@ -19,7 +19,7 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | # | Idea | Difficulty | Doubt | Needs first |
 |---|---|---|---|---|
 | 1 | Scroll wheel for boot strength | 1 | Medium | |
-| 2 | Health from kills or over time | 1 | Medium | A playtest. It's built, but off |
+| 2 | Health from kills or over time | 1 | Medium | A playtest. Kills give 50 since 20 December; over time is still off |
 | 3 | Title screen with logo and floating level | 2 | Low | |
 | 4 | A nearby sun, dark sides of asteroids | 2 | Low | Best as part of a new map |
 | 5 | Find LAN games automatically | 2 | Low | |
@@ -49,8 +49,12 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | 27 | Trained AI opponents with difficulty levels | 5 | High | 9, and final movement, weapons and maps |
 | 28 | Paid servers in any region | 5 | High | 20, 24 |
 | 29 | Under 1 MB and 16 MB of memory | 5 | | Giving up Bevy |
+| 30 | Names that people choose (built) | 2 | Low | |
+| 31 | Chat | 2 | Low | 30 |
+| 32 | Server commands from the VPS | 2 | Low | |
+| 33 | Server commands in the game, for admins | 3 | Medium | 31, 32 |
 
-Already built from `PLAN.md`: scoreboard, timer, gun, hit and death sounds, boots powering up and down, settings, direct connect.
+Already built from `PLAN.md`: kill feed, scoreboard, updates from the menu, timer, gun, hit and death sounds, boots powering up and down, settings, direct connect.
 
 ## Movement
 
@@ -132,6 +136,25 @@ These three and the boots are the core loop. Everything else is tuned around the
 **24. Many lobbies.** The code assumes one match per program: one set of rules, one physics world, one list of players. Changing that would be a 5. Starting one program per match is far simpler, and cheap: an empty server has about 14 MB of memory of its own and uses a tenth of a core (measured with a development build). The work is in starting and stopping them, sending players to the right one, and keeping friends together, which needs some kind of identity.
 
 **28. Paid servers.** Payments, accounts, refunds, taxes, abuse, support, and being responsible when something breaks at night. The code is the small part. It only makes sense when people already want to play.
+
+## People and admins
+
+These three build on each other. Names come first, because chat, the kill feed and commands all need to say who.
+
+**30. Names.** Built: a box on the start screen and on the browser page. The server cleans the name up and adds a number when it's taken, and the scoreboard, the kill feed and the announcements show it. Only plain letters, digits and a little punctuation, because the game's font has nothing else: other alphabets need a bigger font, which makes the download bigger. Each connection names itself once. Still open: a person can call themselves "Bot 2". What it was planned as: a text box in the menu, saved with the other settings, and sent when joining. The server checks it, as it's text from strangers: a length limit, no line breaks or invisible characters, and a number added when two people pick the same one. Players are now called "Player 2"; the scoreboard, the kill feed and the announcements would show the name instead.
+
+**31. Chat.** Enter opens a line at the bottom, and messages appear above the kill feed for a few seconds. The server passes them on to everyone, with the sender's name added by the server, never taken from the message. Limit how often one person can send, and how long a message is. A way to mute someone. Bots don't talk, at least at first.
+
+**32. Server commands from the VPS.** The safest first step: whoever can log in to the VPS is the admin, so nothing needs a password. The server reads commands from its terminal: `docker attach`, or `docker compose exec server orbifrag-server-command ...`, which passes them to the running server through a file or a local socket. Commands to start with:
+- `bots N`, and any other setting, for the rest of the match: what `settings/server.toml` does now, without a restart.
+- `kick NAME`, `restart` (a new match), `map` (load `settings/map.toml` again), `status` (who is there, their ping).
+
+**33. Commands in the game.** Chat lines that start with `/`, such as `/bots 2`. Who may use them is the hard part:
+- **A password.** `/login PASSWORD` once, then that connection is an admin until it leaves. The password lives in `settings/` on the VPS, in its own file, never in `server.toml`: every setting there is sent to everyone who joins. The catch: the desktop game's messages aren't properly encrypted yet (lightyear's netcode uses a key that's built into the game), so anyone who can watch the traffic could read the password. Browsers use WebTransport, which is encrypted. Fixing the desktop side means giving each server its own key, much like the certificate it already makes for browsers.
+- **A code from the server.** The server writes a new admin code to its log each time it starts, and `/admin CODE` uses it. Nothing to configure, but the same problem with the traffic.
+- **Accounts.** Signing in with something like Discord or GitHub and a list of admins. The right answer once there are strangers and several servers, and a project of its own (24, 28).
+
+Start with 32, then the password once the desktop traffic is encrypted. A vote among the players (`/vote kick`, `/vote map`) needs no admin at all, and may be what a 4-player game needs most.
 
 ## Size
 

@@ -89,7 +89,7 @@ fn first() -> u8 {
 pub const MOST_COVER: u8 = 3;
 
 /// The one that comes with the game.
-const BUILT_IN: &str = include_str!("../../map.toml");
+pub const BUILT_IN: &str = include_str!("../../map.toml");
 
 impl Default for Map {
     fn default() -> Self {

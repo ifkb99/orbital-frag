@@ -45,7 +45,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_000f;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0010;
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -127,6 +127,14 @@ pub enum News {
 
 pub struct NewsChannel;
 
+/// What someone who joins wants to be called. The server decides what they're really called.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Introduction {
+    pub name: String,
+}
+
+pub struct IntroductionChannel;
+
 impl MapEntities for News {
     fn map_entities<M: EntityMapper>(&mut self, mapper: &mut M) {
         match self {
@@ -188,6 +196,14 @@ fn protocol(app: &mut App) {
     app.register_message::<News>()
         .add_map_entities()
         .add_direction(NetworkDirection::ServerToClient);
+
+    app.add_channel::<IntroductionChannel>(ChannelSettings {
+        mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
+        ..default()
+    })
+    .add_direction(NetworkDirection::ClientToServer);
+    app.register_message::<Introduction>()
+        .add_direction(NetworkDirection::ClientToServer);
 }
 
 /// Players' places are allowed to differ a little, so where they shoot from is too. The

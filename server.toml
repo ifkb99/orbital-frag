@@ -79,7 +79,7 @@ grapple_delay = 1.0
 
 # Seconds before you can shoot after switching weapons. The first one in a new life
 # is ready at once.
-weapon_switch = 1.0
+weapon_switch = 0.75
 
 # ---- Rocket launcher ----
 
@@ -172,7 +172,7 @@ machine_gun_reload = 2.0
 health_recovery = 0.0
 
 # How much health you get back for killing someone. Never more than full.
-health_for_kill = 0.0
+health_for_kill = 50.0
 
 # How much health you get from a health pack. map.toml says where they are. 0 means
 # there are none.
@@ -187,10 +187,16 @@ health_pack_delay = 30.0
 # standing wins. 0 means no matches, just fighting without an end.
 lives = 20.0
 
-# While anyone plays in a match others can join, bots fill it up to this many
-# players. One leaves when someone joins, and they all go when nobody is left.
-# 0 means no bots, unless someone adds them.
+# How many bots play on a server without a window, while anyone is there. They
+# all go when nobody is left. 0 means none. Whoever hosts from the game's menu
+# adds bots there instead.
 bots = 4.0
+
+# How bots counts:
+# 0  seeding: bots until there are that many players, so one leaves for each
+#    person who joins
+# 1  active: that many bots, who only leave to make room when the server is full
+bot_mode = 0.0
 
 # How long a match lasts at most, from the next one on. Then whoever has the most
 # lives wins, and after that the most kills. 0 means no limit.

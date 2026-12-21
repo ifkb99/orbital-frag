@@ -35,6 +35,15 @@ bevy_egui = { version = "0.43.2", default-features = false, features = ["default
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs = "6"
+sha2 = "0.11.3"
+# With ring, which WebTransport already uses. ureq's own choice would add a second one.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# The downloads: a tar.gz for Linux and a zip for Windows. Either can unpack both, so that
+# the tests here can try both.
+flate2 = "1.1.11"
+tar = "0.4.47"
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"
