@@ -663,6 +663,17 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - Browser input checked in headless Chrome: four keys held at once, all three mouse buttons held together, and keys let go when the page loses focus all reach the game. Nothing found to fix there yet.
 - egui blends faint colours darker than a browser does, so the game makes the glow stronger. That was tuned on a software renderer.
 
+## Items
+
+**The question:** do things to pick up bring people to certain parts of the map?
+
+- Armor takes damage in place of health, all of it, until it's used up or you die. A pack gives 25, up to 50, and is back after 30 s. Your own rockets use it up too, so armor also pays for rocket jumps.
+- Armor packs lie on top of things: two roofs, and the pillar on the pebble.
+- Two upgrades for the jump pak, one of each: a second charge, on the arch on the big asteroid, and a refill in 4 s instead of 8, on the arch on the small one. Both arches have a health pack under them. They come 5 minutes into a match and every 2.5 minutes after that. What nobody took stays, so there's never more than one of each. You lose them when you die, so whoever is ahead doesn't stay ahead for free.
+- Everyone hears and reads when one appears or is taken, and a beam of light shows where it is.
+- They first hovered over the platforms between the asteroids, but bots hardly ever hit them there, and it would have been fiddly for people too.
+- In practice and in matches without an end, the upgrades are there from the start.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.

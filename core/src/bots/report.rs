@@ -26,8 +26,8 @@ use super::{
 use crate::{
     combat::{Dead, Hurt},
     config,
-    health_packs::HealthPacks,
     host::{self, Host, MOST_PLAYERS},
+    items::{Item, Items},
     map::{MOST_COVER, Map},
     player::Player,
     rules::{Phase, Practice, Score},
@@ -278,7 +278,8 @@ struct Record {
     /// Seconds alive, by region and by structure.
     regions: HashMap<String, f32>,
     pieces: Vec<f32>,
-    packs_taken: Vec<u32>,
+    /// Of every kind of item, at each of its places.
+    items_taken: [Vec<u32>; 4],
     tallies: Vec<crate::tally::Tally>,
     scores: Vec<(String, Score)>,
     /// When levels and habits are mixed.
@@ -360,11 +361,11 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
     let mut record = Record {
         rate: rate.per_second(),
         pieces: vec![0.0; places.pieces.len()],
-        packs_taken: vec![0; map.health.len()],
+        items_taken: Item::ALL.map(|it| vec![0; map.places(it).len()]),
         ..default()
     };
     let mut people: HashMap<Entity, Someone> = HashMap::default();
-    let mut packs = HealthPacks::default();
+    let mut items = Items::default();
     let mut playing = false;
     let longest =
         (f64::from(tuning.countdown + tuning.match_minutes * 60.0) + 30.0) * rate.per_second();
@@ -393,18 +394,25 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
             continue;
         }
         let seconds = record.seconds(now);
-        // Health packs, by when each comes back.
-        let now_packs = world.query::<&HealthPacks>().single(world).unwrap().clone();
-        let taken: Vec<usize> = (packs.0.iter().zip(&now_packs.0).enumerate())
-            .filter(|(_, (was, is))| is > was)
-            .map(|(i, _)| i)
+        let now_items = world.query::<&Items>().single(world).unwrap().clone();
+        let taken: Vec<(Item, usize)> = (Item::ALL.into_iter())
+            .flat_map(|item| {
+                let both = items.spots(item).iter().zip(now_items.spots(item));
+                let taken = both
+                    .enumerate()
+                    .filter(|(_, (was, is))| is.taken > was.taken);
+                taken.map(move |(i, _)| (item, i)).collect::<Vec<_>>()
+            })
             .collect();
-        packs = now_packs;
+        items = now_items;
         // By whoever is closest to it.
         let mut alive =
             world.query_filtered::<(Entity, &Position), (With<Player>, Without<Dead>)>();
-        for i in taken {
-            record.packs_taken[i] += 1;
+        for (item, i) in taken {
+            record.items_taken[item as usize][i] += 1;
+            if item != Item::Health {
+                continue;
+            }
             let pack = map.standing(&map.health[i]);
             let taker = (alive.iter(world))
                 .min_by(|a, b| a.1.distance(pack).total_cmp(&b.1.distance(pack)))
@@ -940,12 +948,20 @@ fn write(versions: &[Version], tuning: &Tuning, took: f32, played: f32) -> Strin
         });
     }
     writeln!(r).unwrap();
-    header(&mut r, "Health packs taken, a match", versions);
+    header(&mut r, "Items taken, a match", versions);
     let map = Map::default();
-    for (i, pack) in map.health.iter().enumerate() {
-        let name = format!("{} [{:.0}, {:.0}]", short(&pack.on), pack.at[0], pack.at[1]);
+    let places = (Item::ALL.into_iter())
+        .flat_map(|item| (map.places(item).iter().enumerate()).map(move |(i, it)| (item, i, it)));
+    for (item, i, place) in places {
+        let [latitude, longitude] = place.at;
+        let on = short(&place.on);
+        let name = format!("{item:?}, {on} [{latitude:.0}, {longitude:.0}]");
         row(&mut r, &name, versions, |v| {
-            let taken: u32 = v.records.iter().map(|it| it.packs_taken[i]).sum();
+            let taken: u32 = v
+                .records
+                .iter()
+                .map(|it| it.items_taken[item as usize][i])
+                .sum();
             format!("{:.1}", taken as f32 / v.records.len() as f32)
         });
     }

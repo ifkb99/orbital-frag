@@ -12,8 +12,9 @@ use crate::{
     tuning::Tuning,
 };
 
-/// Only changes when someone presses or lets go of the key, so it's rarely sent. Everything
-/// in it follows exactly from the player's inputs, so that every machine agrees on it.
+/// Only changes when someone presses or lets go of the key, or picks up an upgrade, so it's
+/// rarely sent. Except for the upgrades, which the host decides, everything in it follows
+/// exactly from the player's inputs, so that every machine agrees on it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Pak {
     /// The tick on which all charges are back. One number is enough, because they come back
@@ -24,6 +25,9 @@ pub struct Pak {
     /// Whether the key is still down from a press that was already dealt with. Each burst
     /// takes a new one.
     held: bool,
+    /// Upgrades from the map. A new pak has none, so they're gone after dying.
+    extra: bool,
+    fast: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -39,6 +43,8 @@ impl Default for Pak {
             burst: None,
             // Still holding the key from your last life isn't a press.
             held: true,
+            extra: false,
+            fast: false,
         }
     }
 }
@@ -46,8 +52,50 @@ impl Default for Pak {
 impl Pak {
     /// How many charges there are, with the part of the next one that's already back.
     pub fn charges(&self, now: CurrentTick, tuning: &Tuning) -> f32 {
-        let missing = self.full_at.saturating_sub(now.0) as f32 / refill_ticks(now, tuning) as f32;
-        (tuning.pak_charges.round() - missing).max(0.0)
+        let missing =
+            self.full_at.saturating_sub(now.0) as f32 / self.refill_ticks(now, tuning) as f32;
+        (self.room(tuning) - missing).max(0.0)
+    }
+
+    /// How many charges fit.
+    pub fn room(&self, tuning: &Tuning) -> f32 {
+        let usual = tuning.pak_charges.round();
+        // A pak that's turned off stays off.
+        let extra = self.extra && usual >= 1.0;
+        usual + f32::from(u8::from(extra))
+    }
+
+    pub fn has_extra(&self) -> bool {
+        self.extra
+    }
+
+    pub fn is_fast(&self) -> bool {
+        self.fast
+    }
+
+    /// Room for one more charge, which is there at once.
+    pub fn add_extra(&mut self) {
+        self.extra = true;
+    }
+
+    /// From now on, charges come back sooner. What was already back of one stays.
+    pub fn speed_up(&mut self, now: CurrentTick, tuning: &Tuning) {
+        let before = self.refill_ticks(now, tuning);
+        self.fast = true;
+        let after = self.refill_ticks(now, tuning);
+        let left = self.full_at.saturating_sub(now.0);
+        if left > 0 {
+            let left = u64::from(left) * u64::from(after) / u64::from(before);
+            self.full_at = now.0 + left as u32;
+        }
+    }
+
+    fn refill_ticks(&self, now: CurrentTick, tuning: &Tuning) -> u32 {
+        let seconds = match self.fast {
+            true => tuning.pak_item_refill.min(tuning.pak_refill),
+            false => tuning.pak_refill,
+        };
+        now.count(seconds).max(1)
     }
 
     /// As if the match ran at [`STEPS`](crate::simulation::STEPS) all along.
@@ -69,7 +117,7 @@ impl Pak {
         let busy = self.pushing(now, tuning).is_some();
         next.held = input.pak && (self.held || !busy);
         if input.pak && !self.held && !busy && self.charges(now, tuning) >= 1.0 {
-            next.full_at = self.full_at.max(now.0) + refill_ticks(now, tuning);
+            next.full_at = self.full_at.max(now.0) + self.refill_ticks(now, tuning);
             next.burst = Some(Burst {
                 began_at: now.0,
                 direction: wanted_direction(input),
@@ -99,10 +147,6 @@ impl Pak {
         let age = now.0.checked_sub(burst.began_at)?;
         (age < burst_ticks(now, tuning)).then_some(burst.direction)
     }
-}
-
-fn refill_ticks(now: CurrentTick, tuning: &Tuning) -> u32 {
-    now.count(tuning.pak_refill).max(1)
 }
 
 fn burst_ticks(now: CurrentTick, tuning: &Tuning) -> u32 {

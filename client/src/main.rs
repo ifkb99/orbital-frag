@@ -14,9 +14,9 @@ mod chat;
 mod command_line;
 mod dummies;
 mod effects;
-mod health_packs;
 mod hud;
 mod input;
+mod items;
 mod join;
 mod keys;
 mod logo;
@@ -163,7 +163,7 @@ fn presentation(app: &mut App) {
         scenery::plugin,
         structures::plugin,
         astronaut::plugin,
-        health_packs::plugin,
+        items::plugin,
         effects::plugin,
         sound::plugin,
         soundtrack::plugin,

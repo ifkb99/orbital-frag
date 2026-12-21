@@ -12,7 +12,7 @@ use orbifrag_core::{
     combat::{Dead, Health, Hurt},
     controls::{Controls, PlayerInput},
     grapple::Grapple,
-    health_packs::{self, HealthPacks},
+    items::{self, Item, Items},
     map::Map,
     pak::Pak,
     player::{Footing, LocalPlayer, Player, RADIUS},
@@ -55,7 +55,7 @@ pub fn listening(app: &mut App) {
                     hear_rockets,
                     hear_hits,
                     hear_low_health,
-                    hear_health_packs,
+                    hear_items,
                     hear_boots,
                     hear_the_pull,
                     hear_landings,
@@ -417,36 +417,48 @@ fn hear_low_health(
     *before = now;
 }
 
-/// Others' too: whoever hears one taken knows where someone is, and how soon it's back.
-fn hear_health_packs(
-    packs: Option<Single<&HealthPacks>>,
+/// Others' too: whoever hears one taken knows where someone is, and how soon it's back. The
+/// rare ones can be heard everywhere, because everyone may go after them.
+fn hear_items(
+    items: Option<Single<&Items>>,
     map: Res<Map>,
     tick: Res<CurrentTick>,
-    mut before: Local<Option<Vec<u32>>>,
+    tuning: Res<Tuning>,
+    mut before: Local<Option<(Items, CurrentTick)>>,
     mut speakers: Speakers,
 ) {
     /// In m, from your eyes.
-    const YOURS: f32 = health_packs::REACH + 2.0;
+    const YOURS: f32 = items::REACH + 2.0;
 
-    let now = packs.map(|packs| packs.0.clone());
-    // Not what happened before you joined. But packs that were added since can be taken at
-    // once.
-    if let (Some(now), Some(before)) = (&now, &*before) {
-        let before = before.iter().chain(std::iter::repeat(&0));
-        for ((now, before), place) in now.iter().zip(before).zip(&map.health) {
-            if now > before && *now > tick.0 {
-                let place = map.standing(place);
-                let ears = speakers.ears.iter().next();
-                let yours = ears.is_some_and(|it| it.translation.distance(place) < YOURS);
-                if yours {
-                    speakers.play(Sound::Heal, 0.3, 1.0);
-                } else {
-                    speakers.play_at(Sound::Heal, place, 0.35, 20.0, 1.0);
+    let now = items.map(|items| Items::clone(&items));
+    // Not what happened before you joined.
+    if let (Some(now), Some((before, last))) = (&now, &*before) {
+        for item in Item::ALL.into_iter().filter(|it| it.exists(&tuning)) {
+            let sound = match item {
+                Item::Health => Sound::Heal,
+                Item::Armor => Sound::Armor,
+                Item::Charge | Item::Refill => Sound::Upgrade,
+            };
+            for (which, (spot, place)) in now.spots(item).iter().zip(map.places(item)).enumerate() {
+                let taken = before.spots(item).get(which).map_or(0, |it| it.taken);
+                if spot.taken > taken {
+                    let place = map.standing(place);
+                    let ears = speakers.ears.iter().next();
+                    let yours = ears.is_some_and(|it| it.translation.distance(place) < YOURS);
+                    if yours {
+                        speakers.play(sound, 0.3, 1.0);
+                    } else {
+                        let reach = if item.is_rare() { 60.0 } else { 20.0 };
+                        speakers.play_at(sound, place, 0.35, reach, 1.0);
+                    }
                 }
+            }
+            if item.is_rare() && now.appeared(item, before, *last, *tick) {
+                speakers.play(Sound::Appear, 0.2, 1.0);
             }
         }
     }
-    *before = now;
+    *before = now.map(|now| (now, *tick));
 }
 
 /// Only your own: hearing everyone's would say more than you could see.

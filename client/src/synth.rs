@@ -37,6 +37,12 @@ pub enum Sound {
     Death,
     /// Someone picks up a health pack.
     Heal,
+    /// Someone picks up armor.
+    Armor,
+    /// An upgrade for the jump pak appears somewhere.
+    Appear,
+    /// Someone picks one up.
+    Upgrade,
     BootsOn,
     BootsOff,
     /// The boots pull you through the air. Repeats.
@@ -58,7 +64,7 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 32] = [
         Self::Rocket,
         Self::Shotgun,
         Self::MachineGun,
@@ -76,6 +82,9 @@ impl Sound {
         Self::Alarm,
         Self::Death,
         Self::Heal,
+        Self::Armor,
+        Self::Appear,
+        Self::Upgrade,
         Self::BootsOn,
         Self::BootsOff,
         Self::Hum,
@@ -276,6 +285,41 @@ impl Sound {
                 let note = tone.sine(pitch) + second.sine(pitch * 2.0) * 0.25;
                 note * swell * fade(since, 9.0)
                     + dull.pass(noise.next(), 3000.0) * 0.35 * fade(t, 12.0)
+            }),
+            // A plate that locks into place: two dull clanks, the second one lower.
+            Self::Armor => render(0.4, |t| {
+                let (pitch, since) = match t {
+                    ..0.11 => (410.0, t),
+                    _ => (290.0, t - 0.11),
+                };
+                let swell = 1.0 - fade(since, 400.0);
+                let plate = tone.sine(pitch)
+                    + second.sine(pitch * 2.76) * 0.5
+                    + third.sine(pitch * 5.4) * 0.2;
+                let clank = dull.pass(noise.next(), 2500.0) * fade(since, 70.0);
+                (plate * fade(since, 14.0) + clank) * swell
+            }),
+            // Far away and slow to arrive: three notes that pile up, and hang there.
+            Self::Appear => render(1.6, |t| {
+                let from = |start: f32| match t - start {
+                    since if since < 0.0 => 0.0,
+                    since => (1.0 - fade(since, 12.0)) * fade(since, 2.4),
+                };
+                tone.sine(392.0) * from(0.0)
+                    + second.sine(587.3) * from(0.18) * 0.8
+                    + third.sine(880.0) * from(0.36) * 0.6
+            }),
+            // The jump pak takes a deep breath: a sweep upwards that ends in a click.
+            Self::Upgrade => render(0.6, |t| {
+                let rise = (t / 0.42).min(1.0);
+                let whirr = tone.saw(110.0 + 330.0 * rise * rise) * 0.35;
+                let air = dull.pass(noise.next(), 400.0 + 4000.0 * rise);
+                let swell = rise * fade((t - 0.42).max(0.0), 60.0);
+                let click = match t - 0.42 {
+                    since if since < 0.0 => 0.0,
+                    since => second.sine(1320.0) * fade(since, 26.0),
+                };
+                (whirr + air * 0.8) * swell + click * 0.9
             }),
             // A valve closes.
             Self::Charge => render(0.14, |t| {

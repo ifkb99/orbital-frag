@@ -4,10 +4,11 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 use crate::{
-    combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
+    combat::{Armor, Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
     controls::PlayerInput,
-    health_packs::HealthPacks,
+    items::{Item, Items},
     map::{Map, Place},
+    pak::Pak,
     player::{self, Number},
     rules::{NO_END, Phase, Practice, Restart, Score},
     simulation::CurrentTick,
@@ -35,8 +36,7 @@ impl Match {
         };
         tune(&mut tuning);
         app.insert_resource(tuning);
-        app.world_mut()
-            .spawn((Phase::Waiting, HealthPacks::default()));
+        app.world_mut().spawn((Phase::Waiting, Items::default()));
         let mut game = Self {
             app,
             players: vec![],
@@ -124,8 +124,8 @@ fn place_pack(game: &mut Match, at: usize) {
 fn pack_is_there(game: &mut Match) -> bool {
     let world = game.app.world_mut();
     let tick = *world.resource::<CurrentTick>();
-    let packs = world.query::<&HealthPacks>().single(world).unwrap();
-    packs.is_there(0, tick)
+    let packs = world.query::<&Items>().single(world).unwrap();
+    packs.is_there(Item::Health, 0, tick)
 }
 
 #[test]
@@ -197,6 +197,126 @@ fn health_packs_can_be_turned_off_or_added_during_a_match() {
     world.resource_mut::<Map>().health.push(more);
     game.run(0.2);
     assert_eq!(game.get(0), Some(Health(50.0)));
+}
+
+/// Puts an item right where this player stands.
+fn place_item(game: &mut Match, item: Item, at: usize) {
+    let place = vec![test_map().starts[at].clone()];
+    let mut map = game.app.world_mut().resource_mut::<Map>();
+    match item {
+        Item::Health => map.health = place,
+        Item::Armor => map.armor = place,
+        Item::Charge => map.pak_charge = place,
+        Item::Refill => map.pak_refill = place,
+    }
+}
+
+fn taken(game: &mut Match, item: Item) -> u32 {
+    let world = game.app.world_mut();
+    let items = world.query::<&Items>().single(world).unwrap();
+    items.spots(item)[0].taken
+}
+
+#[test]
+fn armor_takes_damage_in_place_of_health() {
+    let mut game = Match::new(2, |tuning| {
+        (tuning.lives, tuning.armor_pack_delay) = (0.0, 1.0);
+        tuning.respawn_delay = 0.2;
+    });
+    let state = |game: &Match| {
+        let armor: Armor = game.get(0).unwrap();
+        (armor.0, game.get::<Health>(0).unwrap().0)
+    };
+    place_item(&mut game, Item::Armor, 0);
+    game.run(0.5);
+    assert_eq!(state(&game), (25.0, FULL_HEALTH), "also without being hurt");
+    game.run(1.0);
+    assert_eq!(state(&game), (50.0, FULL_HEALTH));
+    game.run(3.0);
+    assert_eq!(state(&game), (50.0, FULL_HEALTH), "never more");
+    assert_eq!(taken(&mut game, Item::Armor), 2, "nor taken without need");
+
+    game.app.world_mut().resource_mut::<Map>().armor.clear();
+    game.hit(1, 0, 30.0, Vec3::ZERO);
+    assert_eq!(state(&game), (20.0, FULL_HEALTH));
+    game.hit(1, 0, 30.0, Vec3::ZERO);
+    assert_eq!(state(&game), (0.0, 90.0));
+
+    // It's gone after dying, and doesn't help in space.
+    let give = |game: &mut Match| {
+        let player = game.players[0];
+        *game.app.world_mut().get_mut::<Armor>(player).unwrap() = Armor(50.0);
+    };
+    give(&mut game);
+    game.lose_in_space(0);
+    assert!(game.get::<Dead>(0).is_some());
+    game.run(0.4);
+    assert_eq!(state(&game), (0.0, FULL_HEALTH));
+    give(&mut game);
+    game.kill(1, 0);
+    game.run(0.4);
+    assert_eq!(state(&game), (0.0, FULL_HEALTH));
+}
+
+/// Two seconds into the match, and every second after that.
+fn with_upgrades(tuning: &mut Tuning) {
+    (tuning.pak_item_first, tuning.pak_item_every) = (2.0 / 60.0, 1.0 / 60.0);
+    tuning.pak_item_refill = tuning.pak_refill / 2.0;
+    tuning.lives = 20.0;
+}
+
+#[test]
+fn upgrades_come_by_the_clock_and_are_lost_on_death() {
+    for item in [Item::Charge, Item::Refill] {
+        let mut game = Match::new(2, with_upgrades);
+        place_item(&mut game, item, 0);
+        // Everyone starts somewhere else in the match.
+        let stay = |game: &mut Match, seconds: f32| {
+            for _ in 0..(seconds * 64.0) as u32 {
+                let player = game.players[0];
+                let place = Position(test_map().start(0));
+                game.app.world_mut().entity_mut(player).insert(place);
+                game.app.update();
+            }
+        };
+        let has = |game: &Match| {
+            let pak: Pak = game.get(0).unwrap();
+            pak.has_extra() || pak.is_fast()
+        };
+        stay(&mut game, 0.9);
+        assert!(!has(&game), "none while warming up");
+        stay(&mut game, 2.0);
+        assert!(!has(&game), "{item:?} too early");
+        stay(&mut game, 0.4);
+        assert!(has(&game), "{item:?} should be there");
+        // The next one comes, but it has one already.
+        stay(&mut game, 1.2);
+        assert_eq!(taken(&mut game, item), 1);
+        game.kill(1, 0);
+        assert!(game.get::<Dead>(0).is_some());
+        game.run(0.4);
+        assert!(game.get::<Dead>(0).is_none());
+        assert!(!has(&game), "{item:?} stayed after dying");
+        // The one that waited goes at once, and the clock decides about the one after it.
+        stay(&mut game, 0.1);
+        assert_eq!(taken(&mut game, item), 2);
+    }
+}
+
+#[test]
+fn upgrades_can_be_turned_off() {
+    let mut game = Match::new(2, |tuning| {
+        with_upgrades(tuning);
+        (tuning.lives, tuning.pak_item_every) = (0.0, 0.0);
+    });
+    place_item(&mut game, Item::Charge, 0);
+    game.run(1.0);
+    assert_eq!(taken(&mut game, Item::Charge), 0);
+    // Without an end, they're there from the start.
+    let mut tuning = game.app.world_mut().resource_mut::<Tuning>();
+    tuning.pak_item_every = 1.0;
+    game.run(0.1);
+    assert_eq!(taken(&mut game, Item::Charge), 1);
 }
 
 #[test]

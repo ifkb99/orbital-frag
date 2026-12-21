@@ -12,6 +12,7 @@ use bevy::{
 use orbifrag_core::{
     combat::Dead,
     controls::PlayerInput,
+    items::Item,
     player::{Grounded, LocalPlayer, Player, facing},
     weapons::Weapon,
 };
@@ -47,7 +48,7 @@ pub struct Glow {
 #[derive(Resource)]
 pub struct Glows {
     pub spot: Handle<Mesh>,
-    pub health: Handle<StandardMaterial>,
+    pub items: [Handle<StandardMaterial>; 4],
 }
 
 impl FromWorld for Glows {
@@ -65,7 +66,7 @@ impl FromWorld for Glows {
         };
         Self {
             spot,
-            health: light(LinearRgba::rgb(1.0, 0.12, 0.25) * 0.5),
+            items: Item::ALL.map(|it| light(crate::items::color(it) * 0.5)),
         }
     }
 }

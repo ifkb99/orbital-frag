@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    combat::{FULL_HEALTH, Health},
+    combat::{Armor, FULL_HEALTH, Health},
     controls::PlayerInput,
     grapple::Grapple,
     pak::Pak,
@@ -112,6 +112,7 @@ pub fn body(position: Vec3) -> impl Bundle {
     (
         Player,
         Health(FULL_HEALTH),
+        Armor::default(),
         Gun::default(),
         InFlight::default(),
         Pak::default(),

@@ -25,6 +25,13 @@ Controls (Settings, then Keys, changes them)
   Esc               menu
   F11               fullscreen
 
+Things to pick up
+  Red cross         health
+  Blue plate        25 armor, up to 50. It takes damage in place of your health
+  Orange tanks      a second jump pak charge \  one of each, after 5 minutes and then
+  Green ring        a faster jump pak refill  /  every 2.5 minutes, under a beam of
+                    light. You keep them until you die
+
 Playing on your own network
   One of you clicks "Host a match". The menu then shows an address, and the others
   type it in and click "Join". If that doesn't work, the host's firewall has to let

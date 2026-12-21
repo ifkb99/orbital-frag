@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     host::MOST_PLAYERS,
+    items::Item,
     player::RADIUS,
     shapes::{Kind, Part},
 };
@@ -25,6 +26,12 @@ pub struct Map {
     pub floating: Vec<Floating>,
     #[serde(default)]
     pub health: Vec<Place>,
+    #[serde(default)]
+    pub armor: Vec<Place>,
+    #[serde(default)]
+    pub pak_charge: Vec<Place>,
+    #[serde(default)]
+    pub pak_refill: Vec<Place>,
     #[serde(default)]
     pub dummies: Vec<Place>,
     /// Runs around this point and the one opposite it.
@@ -155,15 +162,15 @@ impl Map {
             (MOST_PLAYERS..=MOST).contains(&count),
             format!("there must be at least {MOST_PLAYERS} places to start, not {count}"),
         );
-        let count =
-            self.structures.len() + self.floating.len() + self.health.len() + self.dummies.len();
+        let items: usize = Item::ALL.map(|it| self.places(it).len()).iter().sum();
+        let count = self.structures.len() + self.floating.len() + items + self.dummies.len();
         check(
             count <= MOST,
             format!("{count} things are too many, the most is {MOST}"),
         );
 
         let places = (self.starts.iter())
-            .chain(&self.health)
+            .chain(Item::ALL.into_iter().flat_map(|it| self.places(it)))
             .chain(&self.dummies)
             .chain(&self.runner)
             .map(|it| (&it.on, it.at, it.height, "a place"))
@@ -222,6 +229,16 @@ impl Map {
             );
         }
         problems
+    }
+
+    /// Where these lie.
+    pub fn places(&self, item: Item) -> &[Place] {
+        match item {
+            Item::Health => &self.health,
+            Item::Armor => &self.armor,
+            Item::Charge => &self.pak_charge,
+            Item::Refill => &self.pak_refill,
+        }
     }
 
     fn asteroid(&self, name: &str) -> &AsteroidSpec {

@@ -28,6 +28,9 @@ pub struct Tuning {
     pub pak_refill: f32,
     pub pak_push: f32,
     pub pak_length: f32,
+    pub pak_item_first: f32,
+    pub pak_item_every: f32,
+    pub pak_item_refill: f32,
     pub grapple_range: f32,
     pub grapple_delay: f32,
     pub weapon_switch: f32,
@@ -59,6 +62,9 @@ pub struct Tuning {
     pub health_for_kill: f32,
     pub health_pack: f32,
     pub health_pack_delay: f32,
+    pub armor_pack: f32,
+    pub armor_most: f32,
+    pub armor_pack_delay: f32,
     pub lives: f32,
     pub bots: f32,
     pub bot_mode: f32,
@@ -90,6 +96,9 @@ impl Default for Tuning {
             pak_refill: 8.0,
             pak_push: 10.0,
             pak_length: 0.2,
+            pak_item_first: 5.0,
+            pak_item_every: 2.5,
+            pak_item_refill: 4.0,
             grapple_range: 25.0,
             grapple_delay: 1.0,
             weapon_switch: 0.75,
@@ -121,6 +130,9 @@ impl Default for Tuning {
             health_for_kill: 50.0,
             health_pack: 50.0,
             health_pack_delay: 30.0,
+            armor_pack: 25.0,
+            armor_most: 50.0,
+            armor_pack_delay: 30.0,
             lives: 20.0,
             bots: 4.0,
             bot_mode: 0.0,
@@ -209,6 +221,16 @@ impl Tuning {
                  shotgun 9 and a rocket at your feet about 18."),
             setting(PAK, "pak_length", 0.0..=1.0, &mut self.pak_length,
                 "Seconds that a burst takes. 0 is a single kick."),
+            setting(PAK, "pak_item_first", 0.0..=15.0, &mut self.pak_item_first,
+                "Minutes into a match until the two upgrades for the jump pak appear: one more\n\
+                 charge, and a faster refill. map.toml says where. You keep them until you die.\n\
+                 In a match without an end, and in practice, they're there from the start."),
+            setting(PAK, "pak_item_every", 0.0..=10.0, &mut self.pak_item_every,
+                "Minutes between the times that new ones appear after that. One that nobody\n\
+                 took just stays. 0 means there are no upgrades at all."),
+            setting(PAK, "pak_item_refill", 0.5..=15.0, &mut self.pak_item_refill,
+                "Seconds until a burst is back for whoever has the faster refill, in place of\n\
+                 pak_refill."),
             setting(GRAPPLE, "grapple_range", 0.0..=150.0, &mut self.grapple_range,
                 "How far the grapple reaches, in m. Most gaps between the asteroids are about\n\
                  50 m. 0 turns the grapple off."),
@@ -281,6 +303,14 @@ impl Tuning {
                  there are none."),
             setting(HEALTH, "health_pack_delay", 1.0..=120.0, &mut self.health_pack_delay,
                 "Seconds until a health pack is back after someone took it."),
+            setting(HEALTH, "armor_pack", 0.0..=100.0, &mut self.armor_pack,
+                "How much armor you get from an armor pack. Armor takes damage in place of health,\n\
+                 until it's used up or you die. map.toml says where they are. 0 means there are\n\
+                 none."),
+            setting(HEALTH, "armor_most", 0.0..=200.0, &mut self.armor_most,
+                "The most armor you can have."),
+            setting(HEALTH, "armor_pack_delay", 1.0..=120.0, &mut self.armor_pack_delay,
+                "Seconds until an armor pack is back after someone took it."),
             setting(MATCH, "lives", 0.0..=50.0, &mut self.lives,
                 "How often you can die before you're out, from the next match on. The last one\n\
                  standing wins. 0 means no matches, just fighting without an end."),

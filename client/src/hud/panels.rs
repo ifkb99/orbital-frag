@@ -7,7 +7,7 @@ use bevy::{
     window::{CursorOptions, PrimaryWindow},
 };
 use orbifrag_core::{
-    combat::{Dead, FULL_HEALTH, Health, LOW_HEALTH},
+    combat::{Armor, Dead, FULL_HEALTH, Health, LOW_HEALTH},
     controls::Controls,
     grapple::Grapple,
     player::{Grounded, LocalPlayer},
@@ -25,6 +25,7 @@ pub fn plugin(app: &mut App) {
         (
             show_panels,
             update_health,
+            update_armor,
             update_lives,
             update_speed,
             update_weapon,
@@ -48,6 +49,13 @@ struct HealthFill;
 struct HealthGhost(Ghost);
 
 #[derive(Component)]
+struct ArmorNumber;
+
+/// Above the health, on the same scale.
+#[derive(Component)]
+struct ArmorFill;
+
+#[derive(Component)]
 struct LivesText;
 
 #[derive(Component)]
@@ -69,6 +77,8 @@ struct RaiseFill;
 /// In logical pixels.
 const HEALTH_WIDTH: f32 = 240.0;
 const RAISE_WIDTH: f32 = 140.0;
+
+const ARMOR: Color = Color::srgb(0.35, 0.65, 1.0);
 
 /// The part of the health bar that shows what was just lost.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -165,13 +175,29 @@ fn spawn(mut commands: Commands) {
                                 BackgroundColor(faint.with_alpha(0.35))
                             ),
                             (HealthFill, fill(), BackgroundColor(Color::NONE)),
+                            (
+                                ArmorFill,
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    top: px(-6),
+                                    height: px(4),
+                                    ..default()
+                                },
+                                BackgroundColor(ARMOR),
+                            ),
                         ],
                     ),
-                    // As wide as the number, so the bar stays in the middle.
-                    Node {
-                        width: px(40),
-                        ..default()
-                    },
+                    // As wide as the other number, so the bar stays in the middle.
+                    (
+                        ArmorNumber,
+                        Text::default(),
+                        TextFont::from_font_size(20.0),
+                        TextColor(ARMOR),
+                        Node {
+                            width: px(40),
+                            ..default()
+                        },
+                    ),
                 ],
             ),
             (
@@ -277,6 +303,26 @@ fn update_health(
     ghost.0 = ghost.0.follow(health, time.delta_secs());
     if node.width != part(ghost.0.shown) {
         node.width = part(ghost.0.shown);
+    }
+}
+
+/// Nothing at all without any.
+fn update_armor(
+    me: Option<Single<&Armor, With<LocalPlayer>>>,
+    mut number: Single<&mut Text, With<ArmorNumber>>,
+    mut fill: Single<&mut Node, With<ArmorFill>>,
+) {
+    let armor = me.map_or(0.0, |it| it.0).max(0.0);
+    let shown = match armor.ceil() {
+        0.0 => String::new(),
+        armor => armor.to_string(),
+    };
+    if number.0 != shown {
+        number.0 = shown;
+    }
+    let width = percent(100.0 * (armor / FULL_HEALTH).min(1.0));
+    if fill.width != width {
+        fill.width = width;
     }
 }
 

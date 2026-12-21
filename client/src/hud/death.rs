@@ -6,7 +6,7 @@ use bevy::{
     window::{CursorOptions, PrimaryWindow},
 };
 use orbifrag_core::{
-    combat::{Dead, Health, Hurt},
+    combat::{Armor, Dead, Health, Hurt},
     player::LocalPlayer,
     rules::{Phase, Score},
     simulation::CurrentTick,
@@ -93,20 +93,21 @@ fn spawn(mut commands: Commands) {
 }
 
 /// What a death says, for the one who died: headline, cause and detail. `name` and
-/// `health` are for whoever got you.
+/// `health`, with their armor, are for whoever got you.
 fn describe(
     event: &Hurt,
     me: Entity,
     name: impl Fn(Entity) -> String,
-    health: impl Fn(Entity) -> Option<f32>,
+    health: impl Fn(Entity) -> Option<(f32, f32)>,
 ) -> (&'static str, String, String) {
     let detail = |attacker| {
-        health(attacker).map_or_else(String::new, |left| {
-            format!(
-                "{} has {} health left",
-                name(attacker),
-                left.ceil().max(1.0)
-            )
+        health(attacker).map_or_else(String::new, |(health, armor)| {
+            let health = health.ceil().max(1.0);
+            let armor = match armor.ceil() {
+                0.0 => String::new(),
+                armor => format!(" and {armor} armor"),
+            };
+            format!("{} has {health} health{armor} left", name(attacker))
         })
     };
     match (event.attacker, event.weapon) {
@@ -143,7 +144,7 @@ fn remember(
     mut hurt: MessageReader<Hurt>,
     me: Option<Single<(Entity, Has<Dead>), With<LocalPlayer>>>,
     names: Query<&Name>,
-    alive: Query<&Health, Without<Dead>>,
+    alive: Query<(&Health, &Armor), Without<Dead>>,
     mut last: ResMut<LastDeath>,
     time: Res<Time<Real>>,
     mut was_dead: Local<bool>,
@@ -159,7 +160,7 @@ fn remember(
     }
     *was_dead = dead;
     let name = |who| names.get(who).map_or("Someone".into(), Name::to_string);
-    let health = |who| alive.get(who).ok().map(|health| health.0);
+    let health = |who| alive.get(who).ok().map(|it| (it.0.0, it.1.0));
     for event in hurt.read() {
         if event.killed && event.victim == me {
             let (headline, cause, detail) = describe(event, me, name, health);
@@ -245,7 +246,7 @@ mod tests {
     fn the_card_says_who_got_you_and_how() {
         let [me, ana] = [1, 2].map(|it| Entity::from_raw_u32(it).unwrap());
         let name = |who| if who == ana { "Ana" } else { "Me" }.to_string();
-        let health = |who| (who == ana).then_some(44.2);
+        let health = |who| (who == ana).then_some((44.2, 0.0));
         let death = |attacker, weapon, lost| {
             let event = Hurt {
                 victim: me,
