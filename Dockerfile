@@ -12,6 +12,8 @@ FROM rust:1.100.1-slim-trixie AS rust
 WORKDIR /game
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
+# Patched copies of libraries, which Cargo.toml uses in place of the published ones.
+COPY vendor vendor
 COPY core/Cargo.toml core/
 COPY server/Cargo.toml server/
 COPY client/Cargo.toml client/

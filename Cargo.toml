@@ -3,6 +3,8 @@
 [workspace]
 resolver = "3"
 members = ["core", "server", "client"]
+# Patched copies of other crates, each a package of its own: vendor/README.md.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -59,3 +61,7 @@ inherits = "release"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+# Fixes that the published versions don't have yet. vendor/README.md says what and why.
+[patch.crates-io]
+lightyear_transport = { path = "vendor/lightyear_transport" }
