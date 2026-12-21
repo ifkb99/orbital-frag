@@ -44,6 +44,8 @@
         background: #0a0e18; color: inherit; font: inherit; text-align: center;
       }
       small { color: #8891a5; font-size: 14px; }
+      .bar { width: 240px; height: 4px; border-radius: 2px; background: #141a28; overflow: hidden; }
+      .bar > div { width: 0; height: 100%; background: linear-gradient(90deg, #20c8ff, #ff2e63); transition: width 0.2s; }
       a { color: #a9b8dc; }
     </style>
   </head>
@@ -65,15 +67,17 @@
         <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a>
       </small>
     </div>
-    <!-- The black hole keeps turning while the game loads. -->
+    <!-- The black hole keeps turning while the game loads. src/web_page.rs takes this away
+         once the game has drawn. -->
     <div id="status" hidden>
       <img class="logo" src="logo.svg" alt="Orbifrag" width="640" height="90" />
+      <div class="bar"><div id="progress"></div></div>
       <span id="loading">Loading…</span>
     </div>
     <script type="module">
       import init from "./pkg/orbifrag.js";
-      const [game, start, problem, status, loading, online, alone, name, verdict] =
-        ["game", "start", "problem", "status", "loading", "online", "alone", "name", "verdict"]
+      const [game, start, problem, status, progress, loading, online, alone, name, verdict] =
+        ["game", "start", "problem", "status", "progress", "loading", "online", "alone", "name", "verdict"]
           .map((id) => document.getElementById(id));
       // The game saves it here too, when it's changed in its menu. src/web_page.rs reads it from the canvas.
       const NAME = "orbifrag-name";
@@ -93,23 +97,61 @@
       }
       name.addEventListener("input", judgeName);
       judgeName();
-      // Download it while the player is still choosing.
-      const download = fetch("./pkg/orbifrag_bg.wasm");
+      // Download it while the player is still choosing, counting what has come. The server
+      // sends it compressed, and only says how long that is, so build.sh writes how long it
+      // is unpacked, which is what arrives here.
+      let received = 0, total = 0, downloaded = false;
+      fetch("./pkg/size.txt").then((answer) => answer.ok ? answer.text() : "")
+        .then((text) => { total = Number(text) || 0; }).catch(() => {});
+      const download = fetch("./pkg/orbifrag_bg.wasm").then((answer) => {
+        if (!answer.ok || !answer.body) return answer;
+        const reader = answer.body.getReader();
+        // Reads all of it straight away, and keeps it until init asks.
+        const body = new ReadableStream({
+          start(controller) {
+            (async () => {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                received += value.length;
+                controller.enqueue(value);
+              }
+              downloaded = true;
+              controller.close();
+            })().catch((error) => controller.error(error));
+          },
+        });
+        return new Response(body, { headers: { "Content-Type": "application/wasm" } });
+      });
       download.catch(() => {}); // Noticed below.
+
+      function showProgress() {
+        if (downloaded) {
+          progress.style.width = "100%";
+          loading.textContent = "Starting…";
+        } else if (total) {
+          const share = Math.min(received / total, 0.99);
+          progress.style.width = `${share * 100}%`;
+          loading.textContent = `Loading… ${Math.floor(share * 100)}%`;
+        } else {
+          loading.textContent = `Loading… ${Math.round(received / 1e6)} MB`;
+        }
+      }
 
       async function play() {
         game.dataset.name = name.value;
         try { localStorage.setItem(NAME, name.value); } catch {}
         start.remove();
         status.hidden = false;
+        showProgress();
+        const timer = setInterval(showProgress, 100);
         try {
           await init({ module_or_path: download });
-          status.remove();
+          clearInterval(timer);
         } catch (error) {
+          clearInterval(timer);
           // Bevy leaves its startup function by throwing this on purpose.
-          if (String(error).includes("Using exceptions for control flow")) {
-            status.remove();
-          } else {
+          if (!String(error).includes("Using exceptions for control flow")) {
             loading.textContent = "The game failed to start. The browser console has details.";
             throw error;
           }

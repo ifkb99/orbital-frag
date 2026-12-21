@@ -24,4 +24,6 @@ cargo rustc --profile web --target wasm32-unknown-unknown -p orbifrag -- -C link
 # the repetition that brotli would have found.
 wasm-bindgen --target web --no-typescript --remove-name-section --out-name orbifrag --out-dir client/web/pkg \
   target/wasm32-unknown-unknown/web/orbifrag.wasm
+# For the loading bar: the server sends the file compressed, and says only how long that is.
+stat -c %s client/web/pkg/orbifrag_bg.wasm > client/web/pkg/size.txt
 echo "Built client/web/pkg: $(du -h client/web/pkg/*.wasm | cut -f1), $(gzip -c client/web/pkg/*.wasm | wc -c | numfmt --to=iec) to download with compression"

@@ -7,7 +7,23 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use crate::{join::Way, play::Mode};
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(PostUpdate, rest_while_hidden);
+    app.add_systems(PostUpdate, rest_while_hidden)
+        .add_systems(Last, leave_the_loading_screen.run_if(run_once_shown));
+}
+
+/// The page shows the logo until the game has drawn something to see instead. The first
+/// frames take long, while the browser readies the shaders.
+const FRAMES_BEFORE_SHOWING: u32 = 3;
+
+fn run_once_shown(mut frames: Local<u32>) -> bool {
+    *frames += 1;
+    *frames == FRAMES_BEFORE_SHOWING
+}
+
+fn leave_the_loading_screen() {
+    if let Some(status) = element("status") {
+        status.remove();
+    }
 }
 
 /// The page keeps the game going for a while when its tab is hidden. Pictures that nobody
