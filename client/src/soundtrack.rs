@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// The map's own take, for when it's calm. There's only one map so far.
-const CALM: Style = Style::Drift;
+pub const CALM: Style = Style::Drift;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(listening)
@@ -51,6 +51,17 @@ pub struct Heard {
     heat: f32,
     streak: usize,
     in_sight: usize,
+}
+
+impl Heard {
+    /// One line of the file: the time, then each of these.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    pub fn line(&self, seconds: f32) -> String {
+        format!(
+            "{seconds:.3} {:.3} {:.0} {} {:.3} {} {}",
+            self.wanted, self.muffled, self.stage, self.heat, self.streak, self.in_sight,
+        )
+    }
 }
 
 /// With `ORBIFRAG_MUSIC_LOG` set to a file, writes down what the music hears every frame,
@@ -82,17 +93,7 @@ fn record(
     let Some(out) = file.as_mut() else {
         return;
     };
-    let line = writeln!(
-        out,
-        "{:.3} {:.3} {:.0} {} {:.3} {} {}",
-        time.elapsed_secs(),
-        heard.wanted,
-        heard.muffled,
-        heard.stage,
-        heard.heat,
-        heard.streak,
-        heard.in_sight,
-    );
+    let line = writeln!(out, "{}", heard.line(time.elapsed_secs()));
     if line.and_then(|()| out.flush()).is_err() {
         *file = None;
     }

@@ -163,6 +163,12 @@ const MAKE_WAY: f32 = 0.45;
 const MUSIC_MAKES_WAY: f32 = 0.7;
 
 impl Mixing {
+    /// Which take the music is playing, once it has started.
+    #[cfg(test)]
+    pub fn music_state(&self) -> Option<crate::music::State> {
+        self.music.as_ref().map(|it| it.state())
+    }
+
     pub fn both_ears(&mut self) -> [f32; 2] {
         /// In samples: every 1.5 ms.
         const LOOK_EVERY: u32 = 64;
