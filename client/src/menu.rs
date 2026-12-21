@@ -26,6 +26,7 @@ use crate::web_page::find_server;
 use crate::{
     dummies,
     input::{is_captured, set_captured},
+    keys::{self, Action, Bindings},
     logo, panel,
     play::{Mode, Switch},
     settings::{
@@ -42,20 +43,31 @@ const TITLE: f32 = 640.0;
 /// Between the title and the menu.
 const UNDER_TITLE: f32 = 12.0;
 
-const KEYS: [(&str, &str); 13] = [
-    ("WASD", "move"),
-    ("Space", "jump (hold to keep hopping)"),
-    ("Shift", "jump pak, where the keys point"),
-    ("Middle click, C", "grapple (hold)"),
-    ("Right click, F", "mag boots on/off"),
-    ("Left click", "shoot"),
-    ("1, 2, 3", "rocket launcher, shotgun, machine gun"),
-    ("R", "reload"),
-    ("Q, E", "roll, with the boots off"),
-    ("Tab", "scores"),
-    ("Enter, T", "chat; /mute NAME hides someone"),
-    ("Esc", "this menu"),
-    ("F11", "fullscreen"),
+/// The keys screen is wider, for two buttons beside each action.
+const KEYS_WIDTH: f32 = 470.0;
+
+/// What the pause menu lists, as groups of actions that share a line.
+const KEY_LINES: [(&[Action], &str); 11] = [
+    (
+        &[Action::Forward, Action::Left, Action::Back, Action::Right],
+        "move",
+    ),
+    (&[Action::Jump], "jump (hold to keep hopping)"),
+    (&[Action::Pak], "jump pak, where the keys point"),
+    (&[Action::Grapple], "grapple (hold)"),
+    (&[Action::Boots], "mag boots on/off"),
+    (&[Action::Fire], "shoot"),
+    (
+        &[Action::RocketLauncher, Action::Shotgun, Action::MachineGun],
+        "rocket launcher, shotgun, machine gun",
+    ),
+    (&[Action::Reload], "reload"),
+    (
+        &[Action::RollLeft, Action::RollRight],
+        "roll, with the boots off",
+    ),
+    (&[Action::Scores], "scores"),
+    (&[Action::Chat], "chat; /mute NAME hides someone"),
 ];
 
 pub fn plugin(app: &mut App) {
@@ -71,7 +83,12 @@ enum Screen {
     #[default]
     Main,
     Settings,
+    Keys,
 }
+
+/// The slot on the keys screen that waits for a key.
+#[derive(Debug, Default)]
+struct Waiting(Option<(Action, usize)>);
 
 /// What a click on the menu asks for.
 enum Wish {
@@ -140,11 +157,18 @@ fn show(
     mut exit: MessageWriter<AppExit>,
     #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
     mut updates: ResMut<Updates>,
-    time: Res<Time<Real>>,
     mut commands: Commands,
+    // Kept together, as a system can't have more than 16 parameters.
+    (keys, mouse, mut waiting, time): (
+        Res<ButtonInput<KeyCode>>,
+        Res<ButtonInput<MouseButton>>,
+        Local<Waiting>,
+        Res<Time<Real>>,
+    ),
 ) -> Result {
     if is_captured(&cursor) {
         screen.set_if_neq(Screen::Main);
+        waiting.0 = None;
         return Ok(());
     }
     let in_menu = *mode == Mode::Menu;
@@ -158,7 +182,11 @@ fn show(
     let context = contexts.ctx_mut()?;
     // During a match the tuning panel is beside the menu, so the title is only as wide as
     // the menu.
-    let widest = if playing { WIDTH + 32.0 } else { TITLE };
+    let widest = match *screen {
+        _ if !playing => TITLE,
+        Screen::Keys => KEYS_WIDTH + 32.0,
+        _ => WIDTH + 32.0,
+    };
     let title = title_size(context.content_rect(), widest);
     let taken = title.y + UNDER_TITLE;
     let frame = egui::Frame::window(&context.global_style()).inner_margin(16.0);
@@ -169,7 +197,10 @@ fn show(
         .anchor(Align2::CENTER_CENTER, [aside, taken / 2.0])
         .show(context, |ui| {
             panel::scroll_if_needed(ui, taken, |ui| {
-                ui.set_width(WIDTH);
+                ui.set_width(match *screen {
+                    Screen::Keys => KEYS_WIDTH,
+                    _ => WIDTH,
+                });
                 ui.spacing_mut().item_spacing.y = 8.0;
                 if !status.0.is_empty() {
                     ui.vertical_centered(|ui| {
@@ -182,11 +213,18 @@ fn show(
                 let mut edited = settings.clone();
                 wish = match *screen {
                     Screen::Settings => show_settings(ui, &mut edited, &monitors),
+                    Screen::Keys => {
+                        let pressed = Pressed {
+                            button: keys::just_pressed_button(&keys, &mouse),
+                            escape: keys.just_pressed(KeyCode::Escape),
+                        };
+                        show_keys(ui, &mut edited.keys, &mut waiting, pressed)
+                    }
                     Screen::Main if in_menu => {
                         show_updates(ui, &mut updates);
                         show_start(ui, &mut edited, &mut status)
                     }
-                    Screen::Main => show_pause(ui, &mode, &status, busy, &players),
+                    Screen::Main => show_pause(ui, &mode, &status, busy, &players, &edited.keys),
                 };
                 settings.set_if_neq(edited);
             });
@@ -397,6 +435,7 @@ fn show_pause(
     status: &ConnectionStatus,
     busy: bool,
     players: &Query<Has<Bot>, With<Player>>,
+    bindings: &Bindings,
 ) -> Option<Wish> {
     let mut wish = None;
     // Still joining, or it went wrong.
@@ -429,10 +468,111 @@ fn show_pause(
     }
     ui.add_space(4.0);
     egui::Grid::new("keys").num_columns(2).show(ui, |ui| {
-        for (key, what) in KEYS {
+        for (actions, what) in KEY_LINES {
+            ui.label(RichText::new(key_line(bindings, actions)).strong());
+            ui.label(what);
+            ui.end_row();
+        }
+        for (key, what) in [("Esc", "this menu"), ("F11", "fullscreen")] {
             ui.label(RichText::new(key).strong());
             ui.label(what);
             ui.end_row();
+        }
+    });
+    if ui.link("Change the keys").clicked() {
+        wish = Some(Wish::Open(Screen::Keys));
+    }
+    wish
+}
+
+/// "Middle click, C" for one action, "W, A, S, D" for a few: the first key of each.
+fn key_line(bindings: &Bindings, actions: &[Action]) -> String {
+    if let [action] = actions {
+        return Some(bindings.names(*action))
+            .filter(|it| !it.is_empty())
+            .unwrap_or("-".into());
+    }
+    let first = |action: &Action| {
+        (bindings.buttons(*action).first())
+            .and_then(|it| it.name())
+            .unwrap_or("-")
+    };
+    let names: Vec<_> = actions.iter().map(first).collect();
+    names.join(", ")
+}
+
+/// What went down this frame, for the keys screen.
+struct Pressed {
+    button: Option<keys::Button>,
+    escape: bool,
+}
+
+fn show_keys(
+    ui: &mut Ui,
+    bindings: &mut Bindings,
+    waiting: &mut Waiting,
+    pressed: Pressed,
+) -> Option<Wish> {
+    let mut wish = None;
+    let slot_size = [130.0, 24.0];
+    let hint = match waiting.0 {
+        Some(_) => "Press a key, or click the box for a mouse button. Esc to stop.",
+        None => "Click a box, then press the key for it. Right click empties it.",
+    };
+    ui.vertical_centered(|ui| ui.label(RichText::new(hint).weak()));
+    egui::Grid::new("bindings")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            for action in Action::ALL {
+                ui.label(action.describe());
+                for slot in 0..keys::SLOTS {
+                    let name = (bindings.buttons(action).get(slot))
+                        .and_then(|it| it.name())
+                        .unwrap_or("");
+                    if waiting.0 == Some((action, slot)) {
+                        // A label, not a button, so that the key doesn't also press it.
+                        let text =
+                            RichText::new("press a key").color(Color32::from_rgb(90, 220, 255));
+                        let frame = egui::Frame::new()
+                            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(90, 220, 255)))
+                            .corner_radius(3.0);
+                        let shown = frame.show(ui, |ui| {
+                            ui.add_sized(slot_size, egui::Label::new(text).selectable(false))
+                        });
+                        let over = shown.response.contains_pointer();
+                        match pressed.button {
+                            _ if pressed.escape => waiting.0 = None,
+                            // A click somewhere else stops waiting.
+                            Some(keys::Button::Mouse(_)) if !over => waiting.0 = None,
+                            Some(button) => {
+                                bindings.set(action, slot, button);
+                                waiting.0 = None;
+                            }
+                            None => {}
+                        }
+                    } else {
+                        let response = ui.add_sized(slot_size, Button::new(name));
+                        if response.clicked() {
+                            waiting.0 = Some((action, slot));
+                        }
+                        if response.secondary_clicked() {
+                            bindings.clear(action, slot);
+                        }
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    ui.add_space(4.0);
+    ui.columns(2, |columns| {
+        if button(&mut columns[0], "The usual keys") {
+            *bindings = Bindings::default();
+            waiting.0 = None;
+        }
+        if button(&mut columns[1], "Done") {
+            wish = Some(Wish::Open(Screen::Settings));
+            waiting.0 = None;
         }
     });
     wish
@@ -523,9 +663,14 @@ fn show_settings(
         ui.end_row();
     });
     ui.add_space(4.0);
+    if button(ui, "Keys") {
+        return Some(Wish::Open(Screen::Keys));
+    }
     if button(ui, "Back to the defaults") {
+        // The keys have their own.
         *settings = LocalSettings {
             address: settings.address.clone(),
+            keys: settings.keys.clone(),
             ..default()
         };
     }

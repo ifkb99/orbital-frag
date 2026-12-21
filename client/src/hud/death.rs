@@ -179,7 +179,7 @@ fn show(
     me: Option<Single<(&Dead, &Score), With<LocalPlayer>>>,
     phase: Option<Single<&Phase>>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: crate::keys::Actions,
     last: Res<LastDeath>,
     now: Res<CurrentTick>,
     time: Res<Time<Real>>,
@@ -188,7 +188,9 @@ fn show(
     let playing = !matches!(phase.as_deref(), Some(Phase::Results { .. }));
     let countdown = match me.as_deref() {
         // The menu is in the way, the scores are, or the match is over.
-        _ if !is_captured(&cursor) || keys.pressed(KeyCode::Tab) || !playing => None,
+        _ if !is_captured(&cursor) || actions.pressed(crate::keys::Action::Scores) || !playing => {
+            None
+        }
         Some((
             Dead {
                 until_tick: Some(back),

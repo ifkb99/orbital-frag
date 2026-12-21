@@ -3,6 +3,7 @@
 mod death;
 mod marks;
 mod panels;
+mod scores;
 
 use std::cmp::Ordering;
 
@@ -31,6 +32,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins((
         FrameTimeDiagnosticsPlugin::default(),
         death::plugin,
+        scores::plugin,
         marks::plugin,
         panels::plugin,
     ))
@@ -45,7 +47,6 @@ pub fn plugin(app: &mut App) {
             update_hook_mark,
             update_clock,
             update_situation,
-            update_scores,
             react_to_hurt,
             update_kill_feed,
             fade_reactions,
@@ -65,9 +66,6 @@ struct ClockText;
 /// What's going on when you aren't simply playing.
 #[derive(Component)]
 struct SituationText;
-
-#[derive(Component)]
-struct ScoresText;
 
 #[derive(Component)]
 struct ConnectionText;
@@ -248,11 +246,6 @@ fn spawn_hud(mut commands: Commands) {
         justify_content: JustifyContent::Center,
         ..default()
     };
-    let shadow = || BackgroundColor(Color::srgba(0.0, 0.0, 0.02, 0.6));
-    let padding = || Node {
-        padding: UiRect::axes(px(16), px(8)),
-        ..default()
-    };
     commands.spawn((
         Node {
             top: px(12),
@@ -267,10 +260,6 @@ fn spawn_hud(mut commands: Commands) {
             Text::default(),
             TextLayout::justify(Justify::Center),
         )],
-    ));
-    commands.spawn((
-        centered(36),
-        children![(ScoresText, Text::default(), shadow(), padding())],
     ));
     commands.spawn((
         centered(28),
@@ -413,38 +402,6 @@ fn update_situation(
         Some(Phase::Endless) | None => String::new(),
     };
     text.set_if_neq(Text(situation));
-}
-
-fn update_scores(
-    scores: Single<(&mut Text, &mut Visibility), With<ScoresText>>,
-    phase: Option<Single<&Phase>>,
-    players: Query<(&Name, &Score, Has<LocalPlayer>), With<Player>>,
-    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
-    keys: Res<ButtonInput<KeyCode>>,
-) {
-    let (mut text, mut visibility) = scores.into_inner();
-    let over = matches!(phase.as_deref(), Some(Phase::Results { .. }));
-    let show = phase.is_some() && is_captured(&cursor) && (over || keys.pressed(KeyCode::Tab));
-    visibility.set_if_neq(if show {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    });
-    if !show {
-        return;
-    }
-    let endless = matches!(phase.as_deref(), Some(Phase::Endless));
-    let mut table = format!("  {:<14}{:>6}{:>6}", "", "Lives", "Kills");
-    let players = all_players(&players);
-    for (name, score, me) in standings(&players).0 {
-        let mark = if *me { '>' } else { ' ' };
-        let lives = match endless {
-            true => "-".into(),
-            false => score.lives.to_string(),
-        };
-        table += &format!("\n{mark} {name:<14}{lives:>6}{:>6}", score.kills);
-    }
-    text.set_if_neq(Text(table));
 }
 
 /// Bright ones are ready. The next one grows until it is.

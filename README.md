@@ -11,6 +11,8 @@ itself and starts again, and the browser loads the page again.
 
 ## Controls
 
+The usual keys. Settings, then Keys, changes them: two for each action, keyboard or mouse.
+
 | Key | |
 |---|---|
 | WASD | move |
@@ -25,6 +27,7 @@ itself and starts again, and the browser loads the page again.
 | Tab | scores |
 | Enter, T | chat: Enter sends, Esc closes (in the browser, Esc also opens the menu). `/mute NAME` hides what someone says, `/unmute NAME` shows it again |
 | Esc | menu |
+| F11 | fullscreen |
 
 ## Playing with friends
 

@@ -7,7 +7,7 @@ name at the top, or the server picks one for you.
 Windows warns about programs it doesn't know. To start the game anyway, click
 "More info", then "Run anyway".
 
-Controls
+Controls (Settings, then Keys, changes them)
   WASD              move
   Space             jump (hold it to keep hopping)
   Shift             jump pak: a burst where the movement keys point

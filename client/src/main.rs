@@ -18,6 +18,7 @@ mod health_packs;
 mod hud;
 mod input;
 mod join;
+mod keys;
 mod logo;
 mod look;
 mod menu;

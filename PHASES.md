@@ -656,6 +656,8 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - While the game downloads, a bar under the logo shows how much has come, against the unpacked size that `build.sh` writes to `pkg/size.txt`. The game takes the loading screen away after its third frame.
 - Fullscreen in browsers: the game used to keep F11 from the browser. Now the browser's own fullscreen works, and the browser's settings have a switch for the page's fullscreen, where Chrome keeps Esc for the game's menu. On desktop, F11 switches fullscreen too.
 - Death screen: who got you and with what, the health they have left, when you're back and how many lives you have left.
+- Keys can be changed: Settings, then Keys (or "Change the keys" under the list in the pause menu). Two keys or mouse buttons for each action, kept by name with the other settings, and a key does only one thing. Esc, F11 and F3 stay where they are.
+- The scoreboard on Tab is a table: place, name, lives and kills, who is dead or out, your own line marked, and how the match stands.
 - Browser input checked in headless Chrome: four keys held at once, all three mouse buttons held together, and keys let go when the page loses focus all reach the game. Nothing found to fix there yet.
 - egui blends faint colours darker than a browser does, so the game makes the glow stronger. That was tuned on a software renderer.
 
