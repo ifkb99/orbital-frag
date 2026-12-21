@@ -23,3 +23,8 @@ terabyte, and the program ended. Anyone connected to a server could stop it like
 A packet breaking either rule is dropped, like any other bad packet. The changes are `MAX_FRAGMENTS` and
 `MAX_PENDING` in `src/channel/fragments/receive.rs`, with the tests `a_claimed_fragment_count_is_not_believed_blindly`
 and `only_a_few_messages_may_be_half_received`, and `TooManyFragmentedMessages` in `src/channel/receive.rs`.
+
+Upstream fixed the first half after 0.31.0 came out: lightyear's main branch caps a message at 16 MB (#1808,
+27 October 2026). It doesn't limit how many messages may be half received, so with 16 MB each, many small packets can
+still reserve a lot. Before deleting this copy for a newer version, check that it limits that too, or keep a patch
+for it.
