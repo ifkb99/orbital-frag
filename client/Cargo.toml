@@ -10,9 +10,14 @@ workspace = true
 
 [features]
 # Faster incremental links while iterating. `cargo play` has it on.
-dev = ["bevy/dynamic_linking"]
-# Records everything that happens, for finding out what takes time. `cargo profile` has it on.
-profile = ["bevy/trace_chrome"]
+dev = ["bevy/dynamic_linking", "bench"]
+# `orbifrag bench`: a bot plays in your place, as fast as the computer can draw, and the game
+# says how fast that was. `cargo fps` has it on. Never in what people download.
+bench = []
+# Also logs what every system costs. `cargo profile` has it on.
+profile = ["bench", "orbifrag-core/profile"]
+# Also records everything that happens in a `trace-….json` file. `cargo trace` has it on.
+trace = ["profile", "bevy/trace_chrome"]
 
 [dependencies]
 orbifrag-core.workspace = true

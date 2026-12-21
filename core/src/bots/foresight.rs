@@ -22,6 +22,9 @@ pub struct Terrain {
     /// With their middle and their radius.
     pub asteroids: Vec<(Entity, Vec3, f32)>,
     built: Vec<Piece>,
+    /// The ball around each of them, in the same order. Looking at all of them in every step
+    /// of looking ahead is quicker this way, without the rest of each in between.
+    balls: Vec<(Vec3, f32)>,
 }
 
 #[derive(Clone)]
@@ -61,16 +64,26 @@ pub fn survey(
             }
         })
         .collect();
+    terrain.balls = terrain.balls_of_built();
 }
 
 impl Terrain {
+    fn balls_of_built(&self) -> Vec<(Vec3, f32)> {
+        (self.built.iter())
+            .map(|piece| (piece.middle, piece.reach))
+            .collect()
+    }
+
     /// Only what could matter to someone who doesn't get further than this.
     pub fn around(&self, at: Vec3, reach: f32) -> Self {
         let near = |piece: &&Piece| piece.middle.distance(at) < piece.reach + reach;
-        Self {
+        let mut nearby = Self {
             asteroids: self.asteroids.clone(),
             built: self.built.iter().filter(near).cloned().collect(),
-        }
+            balls: Vec::new(),
+        };
+        nearby.balls = nearby.balls_of_built();
+        nearby
     }
 
     pub fn attraction(&self, from: Vec3) -> Option<Attraction> {
@@ -108,11 +121,16 @@ impl Terrain {
     /// Pieces that are closer than this, with the way from them to the place and how far
     /// it is. Less than 0 inside.
     fn touching(&self, at: Vec3, closer_than: f32) -> impl Iterator<Item = (Vec3, f32)> {
-        self.built.iter().filter_map(move |piece| {
-            let far = piece.reach + closer_than;
-            if piece.middle.distance_squared(at) > far * far {
-                return None;
-            }
+        let close = self
+            .balls
+            .iter()
+            .enumerate()
+            .filter(move |(_, (middle, reach))| {
+                let far = reach + closer_than;
+                middle.distance_squared(at) <= far * far
+            });
+        close.filter_map(move |(i, _)| {
+            let piece = &self.built[i];
             let (nearest, inside) =
                 (piece.collider).project_point(piece.position, piece.rotation, at, false);
             let side = if inside { -1.0 } else { 1.0 };

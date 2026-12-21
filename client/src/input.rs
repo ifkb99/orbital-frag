@@ -50,6 +50,11 @@ pub fn set_captured(cursor: &mut CursorOptions, captured: bool) {
 }
 
 pub fn is_captured(cursor: &CursorOptions) -> bool {
+    // A bench plays as if the mouse were captured, without taking it from whoever sits there.
+    #[cfg(feature = "bench")]
+    if crate::bench::RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
     cursor.grab_mode != CursorGrabMode::None
 }
 

@@ -21,20 +21,35 @@ Modes:
 
 To let others join without playing yourself, use orbifrag-server.";
 
-pub fn read() -> Result<Play, AppExit> {
+/// What to play, and whether to measure the game instead (`bench`, in builds with that
+/// feature only).
+pub fn read() -> Result<(Play, bool), AppExit> {
     command_line::read(&format!("{MODES}\n\n{OPTIONS}"), |options| {
         let trouble = options.trouble;
+        let bench =
+            cfg!(feature = "bench") && options.words.first().is_some_and(|it| it == "bench");
         let mode = mode(options)?;
-        if let Mode::Host { port } = mode {
+        // A bench hosts on port 0, which means whichever is free.
+        if let Mode::Host { port } = mode
+            && !bench
+        {
             check_port(port)?;
         }
-        Ok(Play { mode, trouble })
+        Ok((Play { mode, trouble }, bench))
     })
 }
 
 fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words[..] {
+        // Hosts on whatever port is free, so that it can't get in the way of anything.
+        #[cfg(feature = "bench")]
+        ["bench"] => Ok(Mode::Host { port: 0 }),
+        #[cfg(feature = "bench")]
+        ["bench", "join", address] => Ok(Mode::Join {
+            host: find(address, port)?,
+            way: Way::Udp,
+        }),
         [] => Ok(Mode::Menu),
         ["practice"] => Ok(Mode::Solo),
         ["host"] => Ok(Mode::Host { port }),

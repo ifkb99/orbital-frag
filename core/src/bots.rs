@@ -11,6 +11,8 @@ pub mod planner;
 mod report;
 pub mod senses;
 #[cfg(test)]
+mod speed;
+#[cfg(test)]
 mod tests;
 
 use std::collections::VecDeque;

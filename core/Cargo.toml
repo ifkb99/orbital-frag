@@ -6,6 +6,10 @@ edition.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Spans around every system, added up by `profiler`. Only for `cargo profile`: they cost time.
+profile = ["bevy/trace"]
+
 # Features of the physics and networking belong here and nowhere else. If the client had
 # others than the server, the two could simulate differently.
 [dependencies]

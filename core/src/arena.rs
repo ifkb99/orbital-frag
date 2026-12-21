@@ -180,17 +180,20 @@ pub fn strongest(
     asteroids: impl Iterator<Item = (Entity, Vec3, f32)>,
     from: Vec3,
 ) -> Option<Attraction> {
-    asteroids
+    // Only the nearest one needs its way up, which takes a division. Bots ask this thousands
+    // of times a tick.
+    let (asteroid, radius, offset, height) = asteroids
         .map(|(asteroid, position, radius)| {
             let offset = from - position;
-            Attraction {
-                asteroid,
-                radius,
-                up: offset.try_normalize().unwrap_or(Vec3::Y),
-                height: offset.length() - radius,
-            }
+            (asteroid, radius, offset, offset.length() - radius)
         })
-        .min_by(|a, b| a.height.total_cmp(&b.height))
+        .min_by(|a, b| a.3.total_cmp(&b.3))?;
+    Some(Attraction {
+        asteroid,
+        radius,
+        up: offset.try_normalize().unwrap_or(Vec3::Y),
+        height,
+    })
 }
 
 /// Feet closer than this to the ground, in m, count as standing on it.
