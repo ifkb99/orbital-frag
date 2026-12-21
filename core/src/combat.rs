@@ -21,6 +21,8 @@ pub fn plugin(app: &mut App) {
 }
 
 pub const FULL_HEALTH: f32 = 100.0;
+/// Below this, the health bar and the music warn you.
+pub const LOW_HEALTH: f32 = 35.0;
 
 /// Present on the machine that decides who gets hurt: the host. Players who joined
 /// predict movement, shots and knockback, but wait for the host's word on health.

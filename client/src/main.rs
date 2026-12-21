@@ -5,6 +5,8 @@
 )]
 
 mod astronaut;
+#[cfg(test)]
+mod bot_match;
 #[cfg(not(target_family = "wasm"))]
 mod command_line;
 mod dummies;

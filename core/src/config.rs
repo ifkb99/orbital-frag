@@ -136,7 +136,7 @@ pub fn write(tuning: &Tuning) -> String {
 }
 
 /// Uses every valid value and describes the rest, so one typo doesn't lose the others.
-fn read(tuning: &mut Tuning, text: &str) -> Vec<String> {
+pub fn read(tuning: &mut Tuning, text: &str) -> Vec<String> {
     let mut values: toml::Table = match text.parse() {
         Ok(values) => values,
         Err(error) => return vec![format!("not valid TOML, ignoring all of it: {error}")],

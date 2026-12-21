@@ -1,8 +1,10 @@
-//! On-screen text.
+//! On-screen text and marks.
+
+mod marks;
+mod panels;
 
 use std::cmp::Ordering;
 
-use avian3d::prelude::*;
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     prelude::*,
@@ -10,12 +12,12 @@ use bevy::{
 };
 use orbifrag_core::{
     arena::AsteroidField,
-    combat::{Dead, Health, Hurt},
+    combat::{Dead, Hurt},
     controls::Controls,
     grapple::{Anchors, Grapple},
     net::ConnectionStatus,
     pak::Pak,
-    player::{Grounded, LocalPlayer, Player, RADIUS},
+    player::{LocalPlayer, Player, RADIUS},
     rules::{self, Phase, Score},
     simulation::CurrentTick,
     tuning::Tuning,
@@ -25,26 +27,29 @@ use orbifrag_core::{
 use crate::{input::is_captured, play::Mode, view::Watched};
 
 pub fn plugin(app: &mut App) {
-    app.add_plugins(FrameTimeDiagnosticsPlugin::default())
-        .add_systems(Startup, spawn_hud)
-        .add_systems(
-            Update,
-            (
-                update_corner,
-                update_connection,
-                update_status,
-                update_charges,
-                update_rounds,
-                update_hook_mark,
-                update_clock,
-                update_situation,
-                update_scores,
-                react_to_hurt,
-                update_kill_feed,
-                fade_reactions,
-            )
-                .chain(),
-        );
+    app.add_plugins((
+        FrameTimeDiagnosticsPlugin::default(),
+        marks::plugin,
+        panels::plugin,
+    ))
+    .add_systems(Startup, spawn_hud)
+    .add_systems(
+        Update,
+        (
+            update_corner,
+            update_connection,
+            update_charges,
+            update_rounds,
+            update_hook_mark,
+            update_clock,
+            update_situation,
+            update_scores,
+            react_to_hurt,
+            update_kill_feed,
+            fade_reactions,
+        )
+            .chain(),
+    );
 }
 
 /// The frame rate, and how to get to the menu.
@@ -61,9 +66,6 @@ struct SituationText;
 
 #[derive(Component)]
 struct ScoresText;
-
-#[derive(Component)]
-struct StatusText;
 
 #[derive(Component)]
 struct ConnectionText;
@@ -138,16 +140,6 @@ fn spawn_hud(mut commands: Commands) {
             position_type: PositionType::Absolute,
             top: px(12),
             left: px(12),
-            ..default()
-        },
-    ));
-    commands.spawn((
-        StatusText,
-        Text::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: px(24),
-            left: px(24),
             ..default()
         },
     ));
@@ -283,11 +275,20 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
+/// F3 adds which asteroid you're over and how high, for building maps.
 fn update_corner(
     mut text: Single<&mut Text, With<CornerText>>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     diagnostics: Res<DiagnosticsStore>,
+    keys: Res<ButtonInput<KeyCode>>,
+    me: Option<Single<&Transform, With<LocalPlayer>>>,
+    field: AsteroidField,
+    names: Query<&Name>,
+    mut details: Local<bool>,
 ) {
+    if keys.just_pressed(KeyCode::F3) {
+        *details = !*details;
+    }
     let fps = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|fps| fps.smoothed())
@@ -297,7 +298,16 @@ fn update_corner(
     } else {
         ""
     };
-    text.set_if_neq(Text(format!("{fps:.0} fps{help}")));
+    let over = (me.filter(|_| *details))
+        .and_then(|me| field.attraction(me.translation))
+        .map_or_else(String::new, |attraction| {
+            let name = names
+                .get(attraction.asteroid)
+                .map_or("Asteroid", Name::as_str);
+            let height = (attraction.height - RADIUS).max(0.0);
+            format!("\n{name}: {height:.0} m")
+        });
+    text.set_if_neq(Text(format!("{fps:.0} fps{over}{help}")));
 }
 
 fn update_connection(
@@ -423,70 +433,6 @@ fn update_scores(
         table += &format!("\n{mark} {name:<14}{lives:>6}{:>6}", score.kills);
     }
     text.set_if_neq(Text(table));
-}
-
-fn update_status(
-    mut text: Single<&mut Text, With<StatusText>>,
-    player: Option<
-        Single<
-            (
-                &Transform,
-                &LinearVelocity,
-                &Grounded,
-                &Grapple,
-                &Gun,
-                &Health,
-                &Score,
-            ),
-            With<LocalPlayer>,
-        >,
-    >,
-    phase: Option<Single<&Phase>>,
-    watched: Res<Watched>,
-    input: Res<Controls>,
-    field: AsteroidField,
-    names: Query<&Name>,
-    tick: Res<CurrentTick>,
-    tuning: Res<Tuning>,
-) {
-    let Some(player) = player.filter(|_| watched.0.is_none()) else {
-        text.set_if_neq(Text::default());
-        return;
-    };
-    let (body, velocity, grounded, grapple, gun, health, score) = *player;
-    let lives = match phase.as_deref() {
-        Some(Phase::Playing { .. }) => format!("\nLives {}  Kills {}", score.lives, score.kills),
-        Some(Phase::Endless) => format!("\nKills {}", score.kills),
-        _ => String::new(),
-    };
-    let weapon = input.weapon.name();
-    let loaded = (gun.loaded(input.weapon, &tuning))
-        .map_or_else(String::new, |(left, fit)| format!("  {left} / {fit}"));
-    let reloading = match gun.reload {
-        _ if gun.raised(input.weapon, tick.0) < 1.0 => "  switching",
-        Some(reload) if reload.weapon == input.weapon => "  reloading",
-        _ => "",
-    };
-    let boots = match (input.boots, grounded.0) {
-        (false, _) => "off",
-        (true, false) if grapple.hook.is_some() => "waiting",
-        (true, false) => "pulling",
-        (true, true) => "on the ground",
-    };
-    let nearest = field
-        .attraction(body.translation)
-        .map_or_else(String::new, |attraction| {
-            let name = names
-                .get(attraction.asteroid)
-                .map_or("Asteroid", Name::as_str);
-            let height = (attraction.height - RADIUS).max(0.0);
-            format!("{name}: {height:.0} m")
-        });
-    text.set_if_neq(Text(format!(
-        "{:.1} m/s\nBoots {boots}\n{nearest}\n\nHealth {:.0}{lives}\n{weapon}{loaded}{reloading}",
-        velocity.length(),
-        health.0.ceil()
-    )));
 }
 
 /// Bright ones are ready. The next one grows until it is.
@@ -739,8 +685,9 @@ fn fade_reactions(
     crosshair.hit = (crosshair.hit - dt).max(0.0);
     let (size, shade) = match (crosshair.hit > 0.0, crosshair.killed) {
         (false, _) => (4.0, Color::WHITE.with_alpha(0.8)),
+        // A kill also gets an X around it.
         (true, false) => (10.0, Color::srgb(1.0, 0.75, 0.2)),
-        (true, true) => (16.0, Color::srgb(1.0, 0.2, 0.15)),
+        (true, true) => (10.0, Color::srgb(1.0, 0.2, 0.15)),
     };
     (node.width, node.height) = (px(size), px(size));
     let aiming = watched.0.is_none() && !player.is_empty();
