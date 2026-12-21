@@ -6,7 +6,7 @@
 
 use std::sync::{
     Arc, Mutex, PoisonError,
-    atomic::{AtomicU32, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
 };
 
 use bevy::{
@@ -85,6 +85,8 @@ struct Shared {
     /// How much is going on, and how muffled the music is, each from 0 to 1.
     mood: AtomicU32,
     muffled: AtomicU32,
+    /// Low on health in a fight.
+    danger: AtomicBool,
 }
 
 impl Desk {
@@ -115,9 +117,10 @@ impl Desk {
     }
 
     /// See [`Conductor::next`].
-    pub fn set_mood(&self, wanted: f32, muffled: f32) {
+    pub fn set_mood(&self, wanted: f32, muffled: f32, danger: bool) {
         self.0.mood.store(wanted.to_bits(), Relaxed);
         self.0.muffled.store(muffled.to_bits(), Relaxed);
+        self.0.danger.store(danger, Relaxed);
     }
 }
 
@@ -239,6 +242,7 @@ impl Mixing {
         }
         let mood = f32::from_bits(self.shared.mood.load(Relaxed));
         let muffled = f32::from_bits(self.shared.muffled.load(Relaxed));
+        conductor.in_danger(self.shared.danger.load(Relaxed));
         (conductor.next(mood, muffled)).map(|it| it * self.music_volume)
     }
 }

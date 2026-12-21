@@ -47,8 +47,13 @@ pub enum Style {
     /// lower, in drop A, and the rest a fourth higher.
     FrenzyInA,
     /// Forge in A, a minor third lower, at 116: two of its beats are three of Drift's.
+    #[cfg_attr(not(test), expect(dead_code, reason = "waits for the guitars"))]
     ForgeInA,
 }
+
+/// Whether guitars play at all. Not for now (21 December): breakcore without them, until
+/// they've had more testing. The bass plays its own part instead of doubling them.
+const GUITARS: bool = false;
 
 impl Style {
     #[cfg(test)]
@@ -579,7 +584,8 @@ pub struct Rules {
 }
 
 impl Rules {
-    /// Leaves as soon as the fight is a little less than the most there is.
+    /// Leaves as soon as the fight is a little less than the most there is. As it was until
+    /// 21 December, for comparing.
     pub const TODAY: Self = Self {
         leave_peak: State::PEAK - HYSTERESIS,
         stay_in_peak: 0.0,
@@ -588,14 +594,13 @@ impl Rules {
         plays_through: false,
     };
     /// Stays a while, and until the fight is clearly winding down.
-    #[cfg(test)]
     pub const STICKY: Self = Self {
         leave_peak: 0.7,
         stay_in_peak: 20.0,
         ..Self::TODAY
     };
-    /// The same, but the take that leaves plays on while it fades, and the next fades in.
-    #[cfg(test)]
+    /// The same, but the take that leaves plays on while it fades, and the next fades in. What
+    /// the game uses.
     pub const CROSSFADE: Self = Self {
         fade_in: 1.0,
         fade_out: 2.0,
@@ -707,9 +712,10 @@ pub struct Conductor {
 }
 
 impl Conductor {
-    /// `calm` is the map's own take.
+    /// `calm` is the map's own take. A fight is Drift's busier tiers, and the peak Frenzy:
+    /// breakcore all the way, while Forge's guitars wait for more testing.
     pub fn new(calm: Style) -> Self {
-        let styles = [calm, Style::ForgeInA, Style::FrenzyInA];
+        let styles = [calm, Style::Drift, Style::FrenzyInA];
         let mut bands: Vec<Band> = Vec::new();
         let mut made: Vec<Style> = Vec::new();
         let takes = styles.map(|style| {
@@ -725,7 +731,7 @@ impl Conductor {
             bands,
             takes,
             state: State::Calm,
-            rules: Rules::TODAY,
+            rules: Rules::CROSSFADE,
             stayed: 0,
             playing: takes[0],
             leaving: None,
@@ -739,7 +745,6 @@ impl Conductor {
     }
 
     /// Low on health in a fight.
-    #[cfg(test)]
     pub fn in_danger(&mut self, danger: bool) {
         self.danger.wanted = danger;
     }
@@ -1110,7 +1115,7 @@ impl Band {
         if tier >= 3 && (tier > before || self.bar == 0) {
             self.hits.play(Kit::CRASH, 0.45);
         }
-        if tier < score.guitar_from {
+        if !GUITARS || tier < score.guitar_from {
             for guitar in &mut self.guitars {
                 guitar.strum(Strum::Choke);
             }
@@ -1153,7 +1158,7 @@ impl Band {
                 self.pads.target = pitches;
             }
         }
-        let guitars_play = tier >= score.guitar_from;
+        let guitars_play = GUITARS && tier >= score.guitar_from;
         let active = usize::from(tier.saturating_sub(score.guitar_from)).min(1);
         let doubled = guitars_play && score.bass_doubles_guitar;
         for (i, riff) in self.riffs.iter_mut().enumerate() {
@@ -2719,7 +2724,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fight_brings_in_forge_and_the_worst_of_it_frenzy() {
+    fn a_fight_builds_up_and_the_worst_of_it_brings_in_frenzy() {
         let mut conductor = Conductor::new(Style::Drift);
         let mut heard = Vec::new();
         let mut hear = |conductor: &mut Conductor, wanted: f32, seconds: f32| {
@@ -2734,19 +2739,20 @@ mod tests {
         // It falls slowly, and only where a phrase ends.
         assert_eq!(hear(&mut conductor, 0.0, 2.0), State::Peak);
         assert_eq!(hear(&mut conductor, 0.0, 40.0), State::Calm);
+        // While two takes cross, the music can just touch 1. The mix rounds it off.
         assert!(
             heard
                 .iter()
                 .flatten()
-                .all(|it| it.is_finite() && it.abs() < 1.0)
+                .all(|it| it.is_finite() && it.abs() < 1.05)
         );
     }
 
     /// Two takes that are the same band don't play twice.
     #[test]
     fn a_map_that_fights_anyway_has_one_band_less() {
-        assert_eq!(Conductor::new(Style::ForgeInA).bands.len(), 2);
-        assert_eq!(Conductor::new(Style::Drift).bands.len(), 3);
+        assert_eq!(Conductor::new(Style::ForgeInA).bands.len(), 3);
+        assert_eq!(Conductor::new(Style::Drift).bands.len(), 2);
     }
 
     /// For listening: `cargo test -p orbifrag write_music -- --ignored`. A made-up match,

@@ -9,7 +9,7 @@ use super::{
     senses::{Known, Senses},
 };
 use crate::{
-    combat::{Dead, FULL_HEALTH, Health},
+    combat::{Dead, FULL_HEALTH, Health, Hurt},
     health_packs::{self, HealthPacks},
     map::Map,
     player::{EYE_OFFSET, HITBOX, RADIUS},
@@ -19,24 +19,155 @@ use crate::{
 };
 
 /// What makes one bot better than another. Never health, damage or speed.
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Skill {
-    /// Seconds from seeing something until it acts on it.
+    /// Seconds from seeing something until it acts on it. Anything up to [`AHEAD`] is the
+    /// same.
     pub reaction: f32,
     /// How far off it aims at first, in degrees, and after getting used to the target.
     pub first_error: f32,
     pub best_error: f32,
     /// The seconds that takes.
     pub settles_in: f32,
+    /// Shoots rockets at the ground by the feet of whoever stands.
+    pub at_feet: bool,
+    pub when_hurt: WhenHurt,
+}
+
+/// What a bot does once its health is low.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhenHurt {
+    KeepsFighting,
+    /// Keeps its distance, and goes for a health pack if there's one close by.
+    BacksOff,
+    /// Also gets out of sight, and reloads there.
+    Hides,
 }
 
 impl Skill {
+    pub const EASY: Self = Self {
+        reaction: 0.45,
+        first_error: 8.0,
+        best_error: 1.4,
+        settles_in: 1.3,
+        at_feet: false,
+        when_hurt: WhenHurt::KeepsFighting,
+    };
     pub const MIDDLE: Self = Self {
         reaction: 0.35,
         first_error: 5.0,
         best_error: 0.8,
         settles_in: 1.0,
+        at_feet: true,
+        when_hurt: WhenHurt::BacksOff,
     };
+    pub const HARD: Self = Self {
+        reaction: 0.25,
+        first_error: 3.0,
+        best_error: 0.5,
+        settles_in: 0.7,
+        at_feet: true,
+        when_hurt: WhenHurt::Hides,
+    };
+    pub const LEVELS: [(&str, Self); 3] = [
+        ("easy", Self::EASY),
+        ("middle", Self::MIDDLE),
+        ("hard", Self::HARD),
+    ];
+
+    /// As `bot_level` in the settings says: 1, 2 or 3.
+    pub fn level(level: f32) -> Self {
+        let level = (level.round() as usize).clamp(1, Self::LEVELS.len());
+        Self::LEVELS[level - 1].1
+    }
+
+    pub fn name(&self) -> &'static str {
+        (Self::LEVELS.iter())
+            .find(|(_, it)| it == self)
+            .map_or("its own", |(name, _)| name)
+    }
+}
+
+/// What each bot likes a little more than the others. One each, so that you can tell them
+/// apart. It's only a different price on the same choices.
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Habit {
+    #[default]
+    None,
+    /// Goes for whoever killed it last.
+    Grudge,
+    /// Likes the shotgun, and being close.
+    Brawler,
+    /// Likes the machine gun, and keeping its distance.
+    Marksman,
+    /// Goes for health early, and backs off sooner.
+    Careful,
+    /// Likes rockets.
+    Rocketeer,
+}
+
+impl Habit {
+    pub const ALL: [Self; 5] = [
+        Self::Grudge,
+        Self::Brawler,
+        Self::Marksman,
+        Self::Careful,
+        Self::Rocketeer,
+    ];
+
+    /// What it's called, with "Bot" in it, so that nobody takes it for a person.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "Bot",
+            Self::Grudge => "Grudge Bot",
+            Self::Brawler => "Brawler Bot",
+            Self::Marksman => "Marksman Bot",
+            Self::Careful => "Careful Bot",
+            Self::Rocketeer => "Rocket Bot",
+        }
+    }
+
+    /// Its own idea of what's close and far, compared to everyone's.
+    fn range(self) -> f32 {
+        match self {
+            Self::Brawler => 0.7,
+            Self::Marksman => 1.4,
+            _ => 1.0,
+        }
+    }
+
+    fn likes(self) -> Option<Weapon> {
+        match self {
+            Self::Brawler => Some(Weapon::Shotgun),
+            Self::Marksman => Some(Weapon::MachineGun),
+            Self::Rocketeer => Some(Weapon::RocketLauncher),
+            _ => None,
+        }
+    }
+
+    /// Health below which it backs off, and below which it would rather heal than search.
+    fn hurt_below(self) -> (f32, f32) {
+        if self == Self::Careful {
+            (55.0, 85.0)
+        } else {
+            (HURT, WOUNDED)
+        }
+    }
+}
+
+/// Who killed this bot last. Remembered across lives, unlike everything in [`Fighter`].
+#[derive(Component, Debug, Default)]
+pub struct KilledBy(pub Option<Entity>);
+
+pub fn remember_killers(mut hurt: MessageReader<Hurt>, mut bots: Query<&mut KilledBy>) {
+    for hurt in hurt.read() {
+        if hurt.killed
+            && let Some(attacker) = hurt.attacker.filter(|it| *it != hurt.victim)
+            && let Ok(mut killed_by) = bots.get_mut(hurt.victim)
+        {
+            killed_by.0 = Some(attacker);
+        }
+    }
 }
 
 #[derive(Component, Debug)]
@@ -123,6 +254,7 @@ pub fn choose(
             &mut Fighter,
             &mut Senses,
             &Skill,
+            (&Habit, &KilledBy),
             &Gun,
             &Health,
         ),
@@ -139,8 +271,11 @@ pub fn choose(
         return;
     }
     let age = |known: &Known| (tick.0 - known.tick) as f32 / tick.1.per_second() as f32;
-    for (mut planner, mut fighter, mut senses, skill, gun, health) in &mut bots {
+    for (mut planner, mut fighter, mut senses, skill, (habit, killed_by), gun, health) in &mut bots
+    {
         let fighter = &mut *fighter;
+        let habit = *habit;
+        let (hurt_below, wounded_below) = habit.hurt_below();
         let here = planner.foreseen;
         planner.there = THERE;
         let pack = packs.as_ref().filter(|_| tuning.health_pack > 0.0);
@@ -166,7 +301,12 @@ pub fn choose(
                 } else {
                     0.0
                 };
-                let distance = known.position.distance(here) + stay;
+                let grudge = if habit == Habit::Grudge && killed_by.0 == Some(other.who) {
+                    -40.0
+                } else {
+                    0.0
+                };
+                let distance = known.position.distance(here) + stay + grudge;
                 ordered(distance + age(known) * 15.0)
             });
         let Some((other, known)) = target else {
@@ -236,7 +376,7 @@ pub fn choose(
                 fighter.lost = (their_place, (SEARCHES * STEPS as f32) as u32);
                 planner.goal = None;
             }
-            if let Some(pack) = pack.filter(|_| health.0 < WOUNDED) {
+            if let Some(pack) = pack.filter(|_| health.0 < wounded_below) {
                 (planner.goal, planner.there) = (Some(pack), TOUCHES);
                 fighter.why = format!("getting a health pack, away from {name}");
             }
@@ -248,7 +388,7 @@ pub fn choose(
         let is_empty = |it| (gun.loaded(it, &tuning)).is_some_and(|(left, _)| left == 0);
         fighter.content = fighter.content.saturating_sub(1);
         if fighter.content == 0 || is_empty(fighter.weapon) {
-            let next = choose_weapon(fighter.weapon, gun, distance, on_ground, &tuning);
+            let next = choose_weapon(fighter.weapon, gun, distance, on_ground, habit, &tuning);
             if next != fighter.weapon {
                 fighter.weapon = next;
                 fighter.content = (CONTENT * STEPS as f32) as u32;
@@ -256,13 +396,18 @@ pub fn choose(
         }
         let weapon = fighter.weapon;
         let empty = is_empty(weapon);
-        fighter.reload = empty;
-        let hurt = health.0 < HURT;
+        let hurt = health.0 < hurt_below && skill.when_hurt != WhenHurt::KeepsFighting;
+        let hides = hurt && skill.when_hurt == WhenHurt::Hides;
+        fighter.reload = empty || (hides && has_room(gun, weapon, &tuning));
         let (near, far) = match weapon {
             _ if hurt => (30.0, 70.0),
             Weapon::Shotgun => (3.0, 10.0),
             Weapon::RocketLauncher => (9.0, 28.0),
             Weapon::MachineGun => (12.0, 45.0),
+        };
+        let (near, far) = match hurt {
+            true => (near, far),
+            false => (near * habit.range(), far * habit.range()),
         };
         planner.goal = Some(terrain.ground_near(their_place));
         planner.fight = Some(Fight {
@@ -270,7 +415,7 @@ pub fn choose(
             velocity: known.velocity,
             near,
             far,
-            hide: match (empty, hurt) {
+            hide: match (empty || hides, hurt) {
                 (true, _) => 0.6,
                 (false, true) => 0.2,
                 (false, false) => 0.0,
@@ -290,7 +435,7 @@ pub fn choose(
         if let Some(ground) = terrain.attraction(aim) {
             // Nobody flies through the ground.
             aim += ground.up * (RADIUS - ground.height).max(0.0);
-            if weapon == Weapon::RocketLauncher && on_ground {
+            if weapon == Weapon::RocketLauncher && on_ground && skill.at_feet {
                 // Next to their feet is as good as a hit.
                 aim -= ground.up * RADIUS;
             }
@@ -415,6 +560,7 @@ fn choose_weapon(
     gun: &Gun,
     distance: f32,
     on_ground: bool,
+    habit: Habit,
     tuning: &Tuning,
 ) -> Weapon {
     let worth = |weapon: Weapon| {
@@ -429,7 +575,12 @@ fn choose_weapon(
         let empty = gun
             .loaded(weapon, tuning)
             .is_some_and(|(left, _)| left == 0);
-        fits - if empty { 0.5 } else { 0.0 } + if weapon == held { 0.3 } else { 0.0 }
+        let liked = if habit.likes() == Some(weapon) {
+            0.3
+        } else {
+            0.0
+        };
+        fits - if empty { 0.5 } else { 0.0 } + if weapon == held { 0.3 } else { 0.0 } + liked
     };
     let best = |a: &Weapon, b: &Weapon| worth(*a).total_cmp(&worth(*b));
     Weapon::ALL.into_iter().max_by(best).unwrap_or(held)

@@ -62,6 +62,7 @@ pub struct Tuning {
     pub lives: f32,
     pub bots: f32,
     pub bot_mode: f32,
+    pub bot_level: f32,
     pub match_minutes: f32,
     pub countdown: f32,
     pub results_delay: f32,
@@ -101,7 +102,7 @@ impl Default for Tuning {
             rocket_recoil: 3.0,
             rocket_magazine: 4.0,
             rocket_reload: 1.0,
-            shotgun_speed: 120.0,
+            shotgun_speed: 180.0,
             shotgun_delay: 0.9,
             shotgun_damage: 8.0,
             shotgun_spread: 5.0,
@@ -109,7 +110,7 @@ impl Default for Tuning {
             shotgun_recoil: 9.0,
             shotgun_magazine: 2.0,
             shotgun_reload: 1.0,
-            machine_gun_speed: 120.0,
+            machine_gun_speed: 180.0,
             machine_gun_delay: 0.14,
             machine_gun_damage: 10.0,
             machine_gun_knockback: 0.75,
@@ -123,6 +124,7 @@ impl Default for Tuning {
             lives: 20.0,
             bots: 4.0,
             bot_mode: 0.0,
+            bot_level: 2.0,
             match_minutes: 10.0,
             countdown: 5.0,
             results_delay: 12.0,
@@ -291,6 +293,12 @@ impl Tuning {
                  0  seeding: bots until there are that many players, so one leaves for each\n\
                  \x20  person who joins\n\
                  1  active: that many bots, who only leave to make room when the server is full"),
+            setting(MATCH, "bot_level", 1.0..=3.0, &mut self.bot_level,
+                "How good bots are, from the next one that joins on, and at once for those\n\
+                 already playing when it changes:\n\
+                 1  easy: slow and unsteady, and keeps fighting when hurt\n\
+                 2  middle: shoots rockets at your feet, and backs off when hurt\n\
+                 3  hard: quicker and steadier, and hides to reload when hurt"),
             setting(MATCH, "match_minutes", 0.0..=30.0, &mut self.match_minutes,
                 "How long a match lasts at most, from the next one on. Then whoever has the most\n\
                  lives wins, and after that the most kills. 0 means no limit."),

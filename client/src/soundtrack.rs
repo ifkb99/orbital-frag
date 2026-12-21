@@ -74,7 +74,7 @@ impl Heard {
     /// Low on health while there's a fight, as being low counted towards Peak before.
     #[cfg(test)]
     pub fn in_danger(&self) -> bool {
-        self.hurt && self.earned > 0.4
+        in_danger(self.hurt, self.earned)
     }
 
     /// As in the game, but being low on health is no reason for Peak.
@@ -288,9 +288,12 @@ fn listen(
         streak: heat.kills.len(),
     };
     let dead = me.is_some() && alive.is_none();
-    let wanted = intensity(&situation);
+    // Being low on health has a sound of its own, instead of being a reason for the peak.
+    let earned = intensity_of(&situation, false);
     let muffled = if dead { 1.0 } else { 0.0 };
-    desk.set_mood(wanted, muffled);
+    desk.set_mood(earned, muffled, in_danger(hurt(&situation), earned));
+    // As it was before, to compare in tests.
+    let wanted = intensity(&situation);
     *heard = Heard {
         wanted,
         muffled,
@@ -303,7 +306,7 @@ fn listen(
         heat: situation.heat,
         streak: situation.streak,
         in_sight: situation.others.iter().filter(|it| it.1).count(),
-        earned: intensity_of(&situation, false),
+        earned,
         hurt: hurt(&situation),
     };
 }
@@ -321,6 +324,13 @@ enum Stage {
         left: Option<f32>,
     },
     Results,
+}
+
+/// Low on health while a fight is going on.
+fn in_danger(hurt: bool, earned: f32) -> bool {
+    /// From the music's beat tier on.
+    const FIGHTING: f32 = 0.4;
+    hurt && earned > FIGHTING
 }
 
 fn hurt(situation: &Situation) -> bool {
@@ -403,6 +413,32 @@ mod tests {
             State::Calm
         };
         (state, tier)
+    }
+
+    /// In the game, low health in a fight is danger: its own layer, not the peak.
+    #[test]
+    fn low_health_in_a_fight_is_danger_not_the_peak() {
+        let fighting = Situation {
+            stage: Stage::Playing { left: Some(300.0) },
+            others: vec![(15.0, true)],
+            heat: 0.3,
+            health: Some(30.0),
+            streak: 0,
+        };
+        let alone = Situation {
+            others: vec![],
+            heat: 0.0,
+            ..fighting.clone()
+        };
+        let earned = intensity_of(&fighting, false);
+        assert_eq!(heard(earned).0, State::Fight);
+        assert!(in_danger(hurt(&fighting), earned));
+        assert!(!in_danger(hurt(&alone), intensity_of(&alone, false)));
+        let healthy = Situation {
+            health: Some(80.0),
+            ..fighting.clone()
+        };
+        assert!(!in_danger(hurt(&healthy), intensity_of(&healthy, false)));
     }
 
     #[test]

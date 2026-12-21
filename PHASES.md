@@ -578,19 +578,41 @@ All of this was measured on one fast computer, with players who have no window. 
 2. **Done.** Getting around. Eight times a second it tries out a few dozen moves with the rules as they are right now, and follows the best one. None of the moves are written down, so bots still know how to move after the settings or the map change.
 3. **Done.** A fight: it sees and hears what a player could, its aim starts off target and settles, and it picks weapons by distance. One level only. "Add a bot" is in the menu when you practise alone or host, and the debug menu says what each bot is doing and why.
    - **After the playtest:** players are astronauts now, with the gun they hold and boots that glow while they're on. The glow grows with distance, so you can tell from the next asteroid. The trim and the glow are one paint per player, ready for team colours (the practice dummies wear them). Shots and blasts hit a box around the astronaut that turns with where they look, not the ball they roll on, so a shot just beside the shoulders misses now; the shotgun spread went from 6° to 5° so that it still wins up close. Health packs came too (Phase 10), and bots fetch them.
-4. Three levels, and a habit for each bot.
+4. **Built, needs a playtest.** Three levels and a habit for each bot.
+   - `bot_level` in `server.toml`: 1 easy, 2 middle, 3 hard. It's in the tuning panel too, and bots already playing change at once. They differ only in their heads: easy reacts in 0.45 s and aims 8° off at first, settling at 1.4°, never shoots rockets at your feet, and keeps fighting when hurt. Middle is the one from step 3. Hard reacts in 0.25 s, aims 3° off and settles at 0.5° in 0.7 s, and when hurt it's meant to get out of sight and reload there (the report doesn't measure that part). All three lead their shots: without it, easy hit 6% and won one fight in five.
+   - Each bot that joins takes a habit that none of the others has, picked at random, and is named after it: the **Grudge Bot** goes for whoever killed it last, the **Brawler Bot** likes the shotgun and being close, the **Marksman Bot** the machine gun and keeping its distance, the **Careful Bot** heals early and backs off sooner, and the **Rocket Bot** likes rockets. A habit is only a different price on the same choices.
+   - The report plays 15 more matches in which every level meets every habit equally often. Kills for each death: easy 0.41, middle 0.92, hard 1.80. Each habit shows in its own number: the Grudge Bot's kills are revenge half the time (others: a third), the Brawler gets 66% of its kills with the shotgun, the Marksman 65% with the machine gun at 19 m, the Careful one takes two thirds more health packs, and the Rocket Bot gets a third of its kills with rockets (others: a fifth).
+   - Brawlers win most (1.32 kills a death) and Marksmen least (0.65), which says the same as the report on weapons: up close is strongest.
+   - Not yet: a habit that grapples. Bots only swing on asteroids, not on structures, and hardly ever choose to.
+   - **Done when** the middle level beats you sometimes, and you can tell why. Only a playtest says that.
 5. **A first version.** Bots on the server: `bots` in `server.toml` (4 by default) fills any match others can join up to that many players while at least one person is there. A bot leaves when someone joins, one comes back when someone leaves, and they all go when nobody is left. Not measured on the VPS yet. `bot_mode` 1 keeps `bots` bots instead, who only make room when the server is full. Only `orbifrag-server` adds them by itself; whoever hosts from the menu adds them there.
-6. Bots against bots in fast-forward, as a report.
+6. **Done.** Bots against bots in fast-forward, as a report: `cargo test --release -p orbifrag-core bots_play_each_other -- --ignored --nocapture` plays four matches of four bots on each version of the map (`cover` 1 to 3), with `server.toml` as it is, and writes `target/reports/bots.md`. These bots are all of the middle level and without habits, so that a change to the map is all that changes. With the 15 matches for step 4, 239 minutes of play take about 75 s. The first report, on 20 December:
+   - No crashes, nobody stuck (staying within 3 m for 8 s, which a test shows it notices), nobody lost in space.
+   - The shotgun gets 44% of the kills, the machine gun and rockets about 28% each. Rockets kill at a median of 15 m, the shotgun at 9, the machine gun at 26.
+   - Bots fight in the open: only 9 to 14% of their time is near a structure, and the version of the map hardly changes anything else. So bots can't tell us yet how much cover is right; that needs them to take cover, or people.
+   - Half the deaths are on the big asteroid, most of them around the arch and health pack at [20, 100], and a quarter in between asteroids. The Boulder and the Medium asteroid get 3 to 10% of the time. That pack is taken 8 times a match, the Boulder's twice.
+   - They hardly grapple (0.6 hooks a minute) and never rocket jump on purpose. The pak, 15 bursts a minute.
+   - With four, nobody has to look for anyone: someone is in view 85% of the time, and the first hit comes after 3 to 4 s.
 
 ## Phase 13: Music (built, needs a listen in a match)
 
 The question it answers: does the music make a fight feel bigger without covering what you need to hear? Space metal: an empty drone in the background, and breakcore and DOOM-style guitars in front.
 
 - **Made while it plays**, like the sounds, so there's nothing to download (`client/src/music.rs`). The parts are written bar by bar like LilyPond (`client/src/notation.rs`), with time signatures that can change.
-- **It follows the fight** (`client/src/soundtrack.rs`). Someone in sight builds it up, and being shot at and hitting heats it, which cools off over seconds. A fight on its own tops out below the peak: it takes low health, kill after kill, or the last minute to get there. Calm in the menu; it builds up through the countdown, and sounds muffled while you're dead.
+- **It follows the fight** (`client/src/soundtrack.rs`). Someone in sight builds it up, and being shot at and hitting heats it, which cools off over seconds. A fight on its own tops out below the peak: it takes kill after kill, or the last minute, to get there, and then it stays at least 20 s. Low health in a fight has a sound of its own on top, at any moment: a heartbeat on the beat, ringing ears, and the rest as if through a helmet. Takes cross-fade, over a second in and two out. Since 21 December; bots against bots showed the old way switching 64 times in two matches. Calm in the menu; it builds up through the countdown, and sounds muffled while you're dead.
 - **Three takes as states**, all in A at related tempos: the map's own while it's calm (Drift, after Sewerslvt, 174), Forge in a fight (DOOM-style guitars in drop A, 116: two of its beats are three of Drift's), and Frenzy at the peak (after Machine Girl, 174). Within each, five tiers add parts on bar lines. It goes up at the next bar line with a cymbal swelling into it, and down only where a phrase ends.
 - **Mixed under everything**: out of the way of the news like the world, and a little out of the world's way. A Music slider next to Volume.
 - **Not in it yet:** a take per map (one map, so a constant), and checking the cost in browsers, where the sound is made on the page's own thread. Natively it costs about 1% of a core, and 20–30 ms to get ready at the start.
+
+## Phase 14: HUD (built, needs a look)
+
+- Health as a number and a bar at the top, under the clock. What you just lost stays light for half a second, then drains. Below 35 it turns red and pulses.
+- Lives and kills next to it, speed and the boots at the bottom left, the weapon, ammo and switching at the bottom right.
+- A red arc around the crosshair for each hit, pointing where it came from, for a second and a half.
+- Where the boots pull: a diamond on the spot, with how far it is, or at the edge of a ring around the crosshair when it's off screen. Faint while the boots are off, gone while you stand.
+- A red X on the crosshair for a kill.
+- F3 shows the asteroid you're over and how high.
+- **Later:** a screen when you die, with who did it and how.
 
 ## After that
 
