@@ -420,4 +420,103 @@ mod tests {
         }
         assert!(Login::from_text("203.0.113.7:5888\n\u{e9}").is_none());
     }
+
+    /// What a changed game can send as its messages: whatever the bytes, decoding them the
+    /// way lightyear does doesn't panic, and nothing reserves more room than the bytes need.
+    /// Real messages, changed at random, and noise.
+    #[test]
+    fn nonsense_messages_decode_harmlessly() {
+        use bevy::prelude::{Entity, default};
+        use lightyear::{
+            input::input_message::InputMessage, prelude::input::native::NativeStateSequence,
+        };
+        use serde::Serialize;
+
+        use super::{Introduction, Say};
+        use crate::controls::{PlayerInput, scrambled};
+
+        type Inputs = InputMessage<NativeStateSequence<PlayerInput>>;
+        // The same shape as an input message, to make real ones with.
+        #[derive(Serialize)]
+        enum Target {
+            Entity(Entity),
+            #[expect(unused)]
+            PreSpawned(u64),
+        }
+        #[derive(Serialize)]
+        enum State {
+            #[expect(unused)]
+            Absent,
+            SameAsPrecedent,
+            Input(PlayerInput),
+        }
+        #[derive(Serialize)]
+        struct Shape {
+            interpolation_delay: Option<()>,
+            end_tick: u32,
+            inputs: Vec<(Target, Vec<State>)>,
+            rebroadcast: bool,
+        }
+        let inputs = Shape {
+            interpolation_delay: None,
+            end_tick: 1234,
+            inputs: vec![(
+                Target::Entity(Entity::from_raw_u32(7).unwrap()),
+                vec![
+                    State::Input(PlayerInput::default()),
+                    State::SameAsPrecedent,
+                    State::Input(PlayerInput {
+                        jump: true,
+                        ..default()
+                    }),
+                    State::SameAsPrecedent,
+                    State::SameAsPrecedent,
+                ],
+            )],
+            rebroadcast: false,
+        };
+        fn pack(value: &impl Serialize) -> Vec<u8> {
+            let mut buffer = [0; 256];
+            postcard::to_slice(value, &mut buffer).unwrap().to_vec()
+        }
+        let real = [
+            pack(&inputs),
+            pack(&Say {
+                text: "gg wp".into(),
+            }),
+            pack(&Introduction { name: "Ana".into() }),
+        ];
+        let message = postcard::from_bytes::<Inputs>(&real[0]).unwrap();
+        assert_eq!(message.end_tick.0, 1234);
+
+        let mut state = 0x6a09_e667_f3bc_c908;
+        let mut random = |below: usize| (scrambled(&mut state) % below.max(1) as u64) as usize;
+        let mut decoded = [0; 3];
+        for _ in 0..300_000 {
+            let mut bytes = real[random(3)].clone();
+            match random(5) {
+                0 => {
+                    for _ in 0..=random(3) {
+                        let at = random(bytes.len());
+                        bytes[at] ^= 1 << random(8);
+                    }
+                }
+                1 => {
+                    let at = random(bytes.len());
+                    bytes[at] = random(256) as u8;
+                }
+                2 => bytes.truncate(random(bytes.len())),
+                3 => {
+                    let at = random(bytes.len() + 1);
+                    bytes.insert(at, random(256) as u8);
+                }
+                _ => bytes = (0..random(200)).map(|_| random(256) as u8).collect(),
+            }
+            decoded[0] += usize::from(postcard::from_bytes::<Say>(&bytes).is_ok());
+            decoded[1] += usize::from(postcard::from_bytes::<Introduction>(&bytes).is_ok());
+            decoded[2] += usize::from(postcard::from_bytes::<Inputs>(&bytes).is_ok());
+        }
+        // Many made sense, so the decoding was really tried.
+        assert!(decoded.iter().all(|&it| it > 1000), "{decoded:?}");
+    }
 }
