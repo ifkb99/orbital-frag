@@ -132,25 +132,46 @@ impl From<PlayerInput> for Packed {
     }
 }
 
+/// What these 8 bytes would mean, if anyone sent them. For tests that send nonsense.
+#[cfg(test)]
+pub(crate) fn unpacked(bytes: [u8; 8]) -> PlayerInput {
+    Packed(bytes).into()
+}
+
+/// Different every call, the same every run: for tests that try all kinds of numbers.
+#[cfg(test)]
+pub(crate) fn scrambled(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
 impl From<Packed> for PlayerInput {
-    /// Whatever anyone sends becomes something a player could do.
+    /// Whatever anyone sends becomes something a player could do. Packed again, it stays the
+    /// same, even when what came was nonsense that our own game never sends: the host passes
+    /// on what it understood, and everyone has to simulate the same.
     fn from(packed: Packed) -> Self {
-        let packed = u64::from_le_bytes(packed.0);
-        let direction = |at: u32| {
-            ((packed >> at & 15) as f32 - MOVEMENT_STEPS).min(MOVEMENT_STEPS) / MOVEMENT_STEPS
-        };
-        let key = |i: u32| packed >> (55 + i) & 1 == 1;
-        Self {
-            look: unpack_look(packed),
-            movement: Vec2::new(direction(47), direction(51)),
-            jump: key(0),
-            pak: key(1),
-            grapple: key(2),
-            boots: key(3),
-            fire: key(4),
-            reload: key(5),
-            weapon: (Weapon::ALL.get((packed >> 61) as usize)).map_or_else(default, |it| *it),
-        }
+        unpack(Packed::from(unpack(packed)))
+    }
+}
+
+fn unpack(packed: Packed) -> PlayerInput {
+    let packed = u64::from_le_bytes(packed.0);
+    let direction = |at: u32| {
+        ((packed >> at & 15) as f32 - MOVEMENT_STEPS).min(MOVEMENT_STEPS) / MOVEMENT_STEPS
+    };
+    let key = |i: u32| packed >> (55 + i) & 1 == 1;
+    PlayerInput {
+        look: unpack_look(packed),
+        movement: Vec2::new(direction(47), direction(51)),
+        jump: key(0),
+        pak: key(1),
+        grapple: key(2),
+        boots: key(3),
+        fire: key(4),
+        reload: key(5),
+        weapon: (Weapon::ALL.get((packed >> 61) as usize)).map_or_else(default, |it| *it),
     }
 }
 
@@ -224,6 +245,18 @@ mod tests {
         ] {
             let input = PlayerInput::from(Packed(packed));
             assert!(input.look.is_normalized() && input.movement.abs().max_element() <= 1.0);
+        }
+        // And a million more, of every kind.
+        let mut state = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..1_000_000 {
+            let input = unpacked(scrambled(&mut state).to_le_bytes());
+            assert!(
+                input.look.is_finite() && input.look.is_normalized(),
+                "{input:?}"
+            );
+            assert!(input.movement.is_finite() && input.movement.abs().max_element() <= 1.0);
+            // Passed on, it's the same.
+            assert_eq!(input.rounded(), input);
         }
     }
 }

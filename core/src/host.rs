@@ -4,6 +4,7 @@ use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::{ecs::system::SystemParam, prelude::*};
 use lightyear::{
     connection::{client_of::ClientOf, host::HostClient},
+    netcode::Key,
     prelude::{
         client::Connected,
         input::native::ActionState,
@@ -45,6 +46,8 @@ pub struct DedicatedServer {
     /// Lets browsers join too.
     pub browsers: Option<Browsers>,
     pub trouble: Trouble,
+    /// For the tickets that `tokens.rs` hands out. All zeros lets anyone in.
+    pub key: Key,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -54,6 +57,7 @@ impl Plugin for DedicatedServer {
             port: Some(self.port),
             guests: MOST_PLAYERS,
             trouble: self.trouble,
+            key: self.key,
         };
         app.insert_resource(Dedicated)
             .add_plugins((crate::windowless::plugin, plugin, crate::game))
@@ -74,6 +78,9 @@ pub struct Host {
     /// How many can join, besides whoever plays at this machine.
     pub guests: usize,
     pub trouble: Trouble,
+    /// What players' tickets have to be made with. All zeros, the default, lets anyone make
+    /// their own, and anyone on the way read and change the messages.
+    pub key: Key,
 }
 
 /// Being able to host. Nothing happens until [`open`]. Has to be added before
@@ -125,9 +132,10 @@ pub fn open(world: &mut World, host: Host) -> Entity {
                 protocol_id: PROTOCOL,
                 // Otherwise only this machine itself can join: we listen on all of our addresses,
                 // and lightyear expects to be reached at the one we listen on. It's a protection
-                // for logins handed out by a central server, which we don't have.
+                // for many servers that share a key. Ours is this server's alone (`tokens.rs`).
                 server_addr_check: false,
                 max_clients: host.guests,
+                private_key: host.key,
                 ..default()
             }),
         ))
@@ -370,36 +378,38 @@ fn pass_on_chat(
             (allowance.lines + (now - allowance.since) / SECONDS_A_LINE).min(LINES_AT_ONCE);
         allowance.since = now;
         for Say { text } in said {
-            let Some(text) = clean_line(&text) else {
-                continue;
-            };
-            let chat = if allowance.lines >= 1.0 {
-                allowance.lines -= 1.0;
-                allowance.warned = false;
-                info!("{name}: {text}");
-                Chat {
-                    from: Some(name.clone()),
-                    text,
-                }
-            } else if !allowance.warned {
-                allowance.warned = true;
-                info!("{name} is saying too much");
-                let warning = Chat {
-                    from: None,
-                    text: "Too fast. Wait a moment before you say more.".into(),
-                };
-                // Only to them.
-                if here {
-                    shown.write(warning);
-                } else if let Some(remote) = remote {
-                    let them = NetworkTarget::Single(remote.0);
-                    if let Err(error) = sender.send::<_, ChatChannel>(&warning, *server, &them) {
-                        error!("Can't warn {name}: {error}");
+            // Over the allowance, a line costs nothing more than receiving it, however many
+            // a changed game sends.
+            if allowance.lines < 1.0 {
+                if !allowance.warned {
+                    allowance.warned = true;
+                    info!("{name} is saying too much");
+                    let warning = Chat {
+                        from: None,
+                        text: "Too fast. Wait a moment before you say more.".into(),
+                    };
+                    // Only to them.
+                    if here {
+                        shown.write(warning);
+                    } else if let Some(remote) = remote {
+                        let them = NetworkTarget::Single(remote.0);
+                        if let Err(error) = sender.send::<_, ChatChannel>(&warning, *server, &them)
+                        {
+                            error!("Can't warn {name}: {error}");
+                        }
                     }
                 }
                 continue;
-            } else {
+            }
+            let Some(text) = clean_line(&text) else {
                 continue;
+            };
+            allowance.lines -= 1.0;
+            allowance.warned = false;
+            info!("{name}: {text}");
+            let chat = Chat {
+                from: Some(name.clone()),
+                text,
             };
             if let Err(error) = sender.send::<_, ChatChannel>(&chat, *server, &NetworkTarget::All) {
                 error!("Can't pass on what {name} said: {error}");

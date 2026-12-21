@@ -8,6 +8,7 @@ use orbifrag_core::command_line::{self, OPTIONS, Options, check_port};
 use crate::{
     join::Way,
     play::{Mode, Play},
+    website::look_up,
 };
 
 const MODES: &str = "\
@@ -18,6 +19,7 @@ Modes:
   practice             Play alone, with dummies to shoot at
   host                 Play, and let others on your network join
   join ADDRESS[:PORT]  Join someone who hosts, such as: join 192.168.1.20
+                       The public server: join orbifrag.nyaaa.fun
 
 To let others join without playing yourself, use orbifrag-server.";
 
@@ -46,21 +48,26 @@ fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
         #[cfg(feature = "bench")]
         ["bench"] => Ok(Mode::Host { port: 0 }),
         #[cfg(feature = "bench")]
-        ["bench", "join", address] => Ok(Mode::Join {
-            host: find(address, port)?,
-            way: Way::Udp,
-        }),
+        ["bench", "join", address] => joining(address, port),
         [] => Ok(Mode::Menu),
         ["practice"] => Ok(Mode::Solo),
         ["host"] => Ok(Mode::Host { port }),
-        ["join", address] => Ok(Mode::Join {
-            host: find(address, port)?,
-            way: Way::Udp,
-        }),
+        ["join", address] => joining(address, port),
         ["join"] => Err("join needs the address of the machine that hosts".into()),
         ["server"] => Err("the server is a program of its own: orbifrag-server".into()),
         _ => Err(format!("don't know what to do with: {}", words.join(" "))),
     }
+}
+
+/// Through the website, if it's the name of one that hands out tickets.
+fn joining(address: &str, port: u16) -> Result<Mode, String> {
+    let (host, ticket) = look_up(address, port)?;
+    Ok(Mode::Join {
+        host,
+        way: Way::Udp,
+        from: ticket.is_some().then(|| address.to_owned()),
+        ticket,
+    })
 }
 
 pub fn find(address: &str, port: u16) -> Result<SocketAddr, String> {
@@ -99,7 +106,9 @@ mod tests {
                 read(line),
                 Ok(Mode::Join {
                     host,
-                    way: Way::Udp
+                    way: Way::Udp,
+                    ticket: None,
+                    from: None,
                 })
             );
         }

@@ -50,6 +50,7 @@ fn bots_think_this_fast() {
             port: None,
             guests: MOST_PLAYERS,
             trouble: default(),
+            key: default(),
         },
     );
     let shared = (world.query_filtered::<Entity, With<Phase>>())

@@ -18,6 +18,7 @@ use bevy::{app::Plugins, prelude::*};
 use lightyear::{
     link::{Link, LinkSystems},
     prediction::diagnostics::PredictionMetrics,
+    prelude::input::native::InputMarker,
     transport::plugin::TransportSystems,
 };
 use orbifrag_core::{
@@ -38,6 +39,7 @@ use orbifrag_core::{
     rules::{Phase, Score},
     shapes::Kind,
     simulation::{CurrentTick, STEPS, Simulation},
+    tokens::Tokens,
     tuning::Tuning,
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
@@ -163,15 +165,18 @@ fn join(host: SocketAddr) -> Mode {
     Mode::Join {
         host,
         way: Way::Udp,
+        ticket: None,
+        from: None,
     }
 }
 
-/// The same server as `orbifrag-server`.
+/// The same server as `orbifrag-server`, letting in anyone.
 fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
     machine(DedicatedServer {
         port,
         browsers,
         trouble,
+        key: default(),
     })
 }
 
@@ -789,8 +794,9 @@ fn everyone_hears_what_people_say() {
         assert_eq!(heard(&game, machine), both, "on machine {machine}");
     }
 
-    // A flood: a few lines go through, then one warning, to them alone.
-    for line in 0..10 {
+    // A flood, as only a changed game can send: a few lines go through, then one warning, to
+    // them alone.
+    for line in 0..2000 {
         say(&mut game, 2, &format!("spam {line}"));
     }
     game.run(1.0);
@@ -1249,6 +1255,35 @@ fn everyone_sees_who_takes_a_health_pack() {
             .iter()
             .filter(|it| it.0 == Sound::Heal);
         assert_eq!(heard.count(), 1, "on machine {machine}");
+    }
+}
+
+/// A changed game that sends its inputs for someone else's player too. Only its own player
+/// does what it wants. The other one stands still on the host, on their own machine and on a
+/// bystander's. Only the cheat's own screen shows them moving, until the host corrects it.
+#[test]
+fn nobody_can_steer_someone_else() {
+    let mut game = Match::new(true, 3, Trouble::default());
+    let own = |game: &mut Match, machine: usize| {
+        let world = game.machines[machine].world_mut();
+        let mut own = world.query_filtered::<&Name, With<LocalPlayer>>();
+        own.single(world).unwrap().to_string()
+    };
+    let (victim, cheat) = (own(&mut game, 1), own(&mut game, 2));
+    let target = game.find(2, &victim);
+    game.machines[2]
+        .world_mut()
+        .entity_mut(target)
+        .insert(InputMarker::<PlayerInput>::default());
+    let before = [0, 1, 2, 3].map(|machine| game.whereabouts(machine, &victim));
+    let cheat_before = game.whereabouts(0, &cheat);
+    game.control(2, |controls| controls.movement = Vec2::Y);
+    game.run(2.0);
+    // Its own player walked, so the inputs went out.
+    assert!(game.whereabouts(0, &cheat).distance(cheat_before) > 3.0);
+    for machine in [0, 1, 3] {
+        let moved = game.whereabouts(machine, &victim).distance(before[machine]);
+        assert!(moved < 0.5, "{victim} moved {moved} m on machine {machine}");
     }
 }
 
@@ -1811,6 +1846,8 @@ fn join_like_a_browser(file: &Path) -> (App, String) {
         way: Way::WebTransport {
             fingerprint: fingerprint.into(),
         },
+        ticket: None,
+        from: None,
     };
     (player(mode, Trouble::default()), fingerprint.into())
 }
@@ -1883,6 +1920,83 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     let status = &game.machines[1].world().resource::<ConnectionStatus>().0;
     assert_eq!(status, "", "the one who never left");
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A server with a key of its own lets in only those with a ticket it made: not those with the
+/// key everyone knows, nor those with another server's. As on the public server.
+#[test]
+fn only_those_with_a_ticket_get_in() {
+    let port = free_port();
+    let host = (Ipv4Addr::LOCALHOST, port).into();
+    let browsers = (Ipv4Addr::LOCALHOST, port + 1).into();
+    let tokens = Tokens::new(host, browsers).unwrap();
+    let elsewhere = Tokens::new(host, browsers).unwrap();
+    let keyed = machine(DedicatedServer {
+        port,
+        browsers: None,
+        trouble: default(),
+        key: tokens.key(),
+    });
+    let with = |ticket| Mode::Join {
+        host,
+        way: Way::Udp,
+        ticket: Some(ticket),
+        from: None,
+    };
+    // Asked for the way the desktop game does, without HTTPS.
+    let website = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let url = format!(
+        "http://{}/browsers/token?udp",
+        website.local_addr().unwrap()
+    );
+    tokens.clone().serve(website);
+    let crate::website::Answer::Ticket(asked) = crate::website::ask(&url) else {
+        panic!("no ticket from {url}");
+    };
+    assert_eq!(asked.address, host);
+    let mut game = Match {
+        machines: vec![
+            keyed,
+            player(with(asked), default()),
+            player(join(host), default()),
+            player(with(elsewhere.ticket(false).unwrap()), default()),
+            player(with(tokens.ticket(false).unwrap()), default()),
+        ],
+    };
+    game.run_until("those with tickets to join", |game| {
+        game.count::<With<Player>>(0) == 2
+            && [1, 4]
+                .iter()
+                .all(|&i| game.count::<With<LocalPlayer>>(i) == 1)
+    });
+    game.run(3.0);
+    assert_eq!(game.count::<With<Player>>(0), 2);
+    // Neither is told why, but whoever came without a ticket hears where to get one.
+    let status = |game: &Match, machine: usize| {
+        let status = game.machines[machine]
+            .world()
+            .resource::<ConnectionStatus>();
+        status.0.clone()
+    };
+    game.run_until("the outsiders to give up", |game| {
+        [2, 3]
+            .iter()
+            .all(|&i| status(game, i).starts_with("Can't join"))
+    });
+    assert!(status(&game, 2).contains("website"));
+    assert!(!status(&game, 3).contains("website"));
+    for outsider in [2, 3] {
+        assert_eq!(
+            game.count::<With<LocalPlayer>>(outsider),
+            0,
+            "machine {outsider}"
+        );
+        assert_eq!(
+            game.count::<With<Player>>(outsider),
+            0,
+            "machine {outsider}"
+        );
+    }
 }
 
 /// Someone who closes the game and comes back is there twice for a few seconds.

@@ -1,6 +1,7 @@
 .git
 .github
 target
+vendor/*/target
 logs
 client/web/pkg
 deploy/*

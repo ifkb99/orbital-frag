@@ -19,10 +19,10 @@ use orbifrag_core::{
     rules::Phase,
 };
 
-#[cfg(not(target_family = "wasm"))]
-use crate::command_line::find;
 #[cfg(target_family = "wasm")]
 use crate::web_page::find_server;
+#[cfg(not(target_family = "wasm"))]
+use crate::website::look_up;
 use crate::{
     dummies,
     input::{is_captured, set_captured},
@@ -77,7 +77,6 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Screen>()
         .add_systems(Update, notice_trouble)
         .add_systems(EguiPrimaryContextPass, show.before(panel::show));
-    #[cfg(target_family = "wasm")]
     app.add_systems(Update, join_found_server.run_if(resource_exists::<Search>));
 }
 
@@ -100,6 +99,10 @@ enum Wish {
     /// Like [`Wish::Switch`], to the website's server.
     #[cfg(target_family = "wasm")]
     PlayOnline,
+    /// Like [`Wish::Switch`], to the server at this address or website. A website's server
+    /// needs a new ticket for every connection.
+    #[cfg(not(target_family = "wasm"))]
+    Find(String),
     Open(Screen),
     /// Back to where you choose what to play.
     Leave,
@@ -109,12 +112,10 @@ enum Wish {
     Quit,
 }
 
-/// Where the server is now, once the page knows.
-#[cfg(target_family = "wasm")]
+/// Where the server is now, once the page or the website knows.
 #[derive(Resource)]
 struct Search(bevy::tasks::Task<Result<Mode, String>>);
 
-#[cfg(target_family = "wasm")]
 fn join_found_server(
     mut search: ResMut<Search>,
     mut commands: Commands,
@@ -158,7 +159,7 @@ fn show(
     mut screen: ResMut<Screen>,
     players: Query<Has<Bot>, With<Player>>,
     mut exit: MessageWriter<AppExit>,
-    #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
+    search: Option<Res<Search>>,
     mut updates: ResMut<Updates>,
     mut commands: Commands,
     // Kept together, as a system can't have more than 16 parameters.
@@ -175,9 +176,7 @@ fn show(
         return Ok(());
     }
     let in_menu = *mode == Mode::Menu;
-    let busy = !joining.is_empty();
-    #[cfg(target_family = "wasm")]
-    let busy = busy || search.is_some();
+    let busy = !joining.is_empty() || search.is_some();
     let mut wish = None;
     // Next to the tuning panel, which is only there during a match.
     let playing = playing.is_some();
@@ -248,7 +247,6 @@ fn show(
         );
     }
     // Something else was chosen in the meantime.
-    #[cfg(target_family = "wasm")]
     if matches!(wish, Some(Wish::Switch(_) | Wish::Leave)) {
         commands.remove_resource::<Search>();
     }
@@ -262,6 +260,22 @@ fn show(
             if !busy {
                 status.0 = "Looking for the server...".into();
                 let search = bevy::tasks::IoTaskPool::get().spawn(find_server());
+                commands.insert_resource(Search(search));
+            }
+        }
+        #[cfg(not(target_family = "wasm"))]
+        Some(Wish::Find(address)) => {
+            if !busy {
+                status.0 = format!("Looking for {address}...");
+                let search = bevy::tasks::IoTaskPool::get().spawn(async move {
+                    let (host, ticket) = look_up(&address, DEFAULT_PORT)?;
+                    Ok(Mode::Join {
+                        host,
+                        way: crate::join::Way::Udp,
+                        from: ticket.is_some().then_some(address),
+                        ticket,
+                    })
+                });
                 commands.insert_resource(Search(search));
             }
         }
@@ -409,13 +423,7 @@ fn show_start(
         ui.add(egui::TextEdit::singleline(&mut settings.address).desired_width(f32::INFINITY));
     let entered = typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     if button(ui, "Join") || entered {
-        match find(settings.address.trim(), DEFAULT_PORT) {
-            Ok(host) => {
-                let way = crate::join::Way::Udp;
-                wish = Some(Wish::Switch(Mode::Join { host, way }));
-            }
-            Err(problem) => status.0 = problem,
-        }
+        wish = Some(Wish::Find(settings.address.trim().to_owned()));
     }
     ui.add_space(6.0);
     if button(ui, "Host a match") {
@@ -458,8 +466,14 @@ fn show_pause(
         wish = Some(Wish::RemoveBots);
     }
     if !connected && !busy && button(ui, "Try again") {
+        // A ticket is good for one connection only.
         #[cfg(not(target_family = "wasm"))]
-        let again = Wish::Switch(mode.clone());
+        let again = match mode {
+            Mode::Join {
+                from: Some(from), ..
+            } => Wish::Find(from.clone()),
+            _ => Wish::Switch(mode.clone()),
+        };
         #[cfg(target_family = "wasm")]
         let again = Wish::PlayOnline;
         wish = Some(again);

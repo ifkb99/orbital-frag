@@ -4,3 +4,5 @@
 /browsers
 /trace-*.json
 /orbifrag-*.sock
+/vendor/*/target
+/vendor/*/Cargo.lock

@@ -196,6 +196,10 @@
           const answer = await fetch("./browsers/server.json", { cache: "no-store" });
           if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
           Object.assign(game.dataset, await answer.json());
+          // A new one for every connection, from the server itself (core/src/tokens.rs).
+          const ticket = await fetch("./browsers/token", { cache: "no-store" });
+          if (!ticket.ok) throw new Error(`the website answered ${ticket.status} for a ticket`);
+          game.dataset.ticket = await ticket.text();
         } catch (error) {
           console.error("Can't find the server:", error);
           throw "The server isn't running right now. Try again in a minute.";
