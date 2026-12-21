@@ -22,7 +22,7 @@ pub(crate) const MAX_FRAGMENTS: usize = 128;
 /// connection. Otherwise many small packets could each reserve room for a message of their own.
 /// Generous, because a fragment turned away here has still been acknowledged, so on a reliable
 /// channel its message would never arrive.
-pub(crate) const MAX_PENDING: usize = 16;
+pub(crate) const MAX_PENDING: usize = 8;
 use bytes::Bytes;
 use core::time::Duration;
 use lightyear_core::tick::Tick;

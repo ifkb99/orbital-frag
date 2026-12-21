@@ -16,7 +16,7 @@ terabyte, and the program ended. Anyone connected to a server could stop it like
 
 - A message may have at most 128 pieces, about 150 KB. Orbifrag's largest message, the map, has 4; the test
   `the_map_arrives_in_a_few_pieces` in orbifrag-core fails if it grows past 16.
-- At most 16 messages may be half received at once, in one channel of one connection, so many small packets can't
+- At most 8 messages may be half received at once, in one channel of one connection, so many small packets can't
   each reserve room of their own. Kept generous: a piece turned away here has already been acknowledged, so a message
   on a reliable channel would never arrive.
 
@@ -26,7 +26,7 @@ and `only_a_few_messages_may_be_half_received`, and `TooManyFragmentedMessages` 
 
 An ordered reliable channel holds messages that came early, until the one before them arrives. A peer could leave
 out one message and send the rest, and all of it was kept. Ported from upstream's #1824 (17 December 2026), with a
-smaller limit: at most 8 MB held per channel, and each message counts as at least a packet, since it keeps its packet in
+smaller limit: at most 4 MB held per channel, and each message counts as at least a packet, since it keeps its packet in
 memory. `MAX_HELD_ORDERED_BYTES` in `src/channel/receive.rs`, with the tests
 `ordered_reliable_caps_the_bytes_it_holds_ahead` and `ordered_reliable_counts_tiny_messages_as_packets`.
 

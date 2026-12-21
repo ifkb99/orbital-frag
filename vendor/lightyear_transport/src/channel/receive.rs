@@ -64,7 +64,7 @@ const DISCARD_AFTER: Duration = Duration::from_millis(3000);
 /// messages it can't deliver yet, because an earlier one is still missing. Otherwise a peer could
 /// send everything but one message, and all of it would be kept. Smaller than upstream's 64 MiB:
 /// Orbifrag's messages are small, and a server has several connections.
-pub(crate) const MAX_HELD_ORDERED_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_HELD_ORDERED_BYTES: usize = 4 * 1024 * 1024;
 
 /// Orbifrag: what a held message counts as, at least. A message is a slice of the packet it came
 /// in, and keeps all of it, so tiny messages in packets of their own still cost a packet each.
