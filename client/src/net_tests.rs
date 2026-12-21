@@ -18,6 +18,7 @@ use bevy::{app::Plugins, prelude::*};
 use lightyear::{
     link::{Link, LinkSystems},
     prediction::diagnostics::PredictionMetrics,
+    prelude::input::native::InputMarker,
     transport::plugin::TransportSystems,
 };
 use orbifrag_core::{
@@ -1249,6 +1250,35 @@ fn everyone_sees_who_takes_a_health_pack() {
             .iter()
             .filter(|it| it.0 == Sound::Heal);
         assert_eq!(heard.count(), 1, "on machine {machine}");
+    }
+}
+
+/// A changed game that sends its inputs for someone else's player too. Only its own player
+/// does what it wants. The other one stands still on the host, on their own machine and on a
+/// bystander's. Only the cheat's own screen shows them moving, until the host corrects it.
+#[test]
+fn nobody_can_steer_someone_else() {
+    let mut game = Match::new(true, 3, Trouble::default());
+    let own = |game: &mut Match, machine: usize| {
+        let world = game.machines[machine].world_mut();
+        let mut own = world.query_filtered::<&Name, With<LocalPlayer>>();
+        own.single(world).unwrap().to_string()
+    };
+    let (victim, cheat) = (own(&mut game, 1), own(&mut game, 2));
+    let target = game.find(2, &victim);
+    game.machines[2]
+        .world_mut()
+        .entity_mut(target)
+        .insert(InputMarker::<PlayerInput>::default());
+    let before = [0, 1, 2, 3].map(|machine| game.whereabouts(machine, &victim));
+    let cheat_before = game.whereabouts(0, &cheat);
+    game.control(2, |controls| controls.movement = Vec2::Y);
+    game.run(2.0);
+    // Its own player walked, so the inputs went out.
+    assert!(game.whereabouts(0, &cheat).distance(cheat_before) > 3.0);
+    for machine in [0, 1, 3] {
+        let moved = game.whereabouts(machine, &victim).distance(before[machine]);
+        assert!(moved < 0.5, "{victim} moved {moved} m on machine {machine}");
     }
 }
 

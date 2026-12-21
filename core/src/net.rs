@@ -18,9 +18,12 @@ use bevy_replicon::server::ServerSystems;
 use lightyear::{
     avian3d::plugin::LightyearAvianPlugin,
     core::{tick::TickDuration, timeline::SetTickDuration},
-    input::config::InputConfig,
+    input::{
+        config::InputConfig,
+        server::{InputValidationAppExt, authorize_controlled_targets},
+    },
     prelude::{
-        input::native::{ActionState, InputPlugin},
+        input::native::{ActionState, InputPlugin, NativeStateSequence},
         *,
     },
     transport::plugin::TransportSystems,
@@ -187,6 +190,9 @@ fn protocol(app: &mut App) {
             ..default()
         },
     });
+    // Each machine only for its own player. Lightyear lets anyone send inputs for anyone,
+    // unless told otherwise, so a changed game could steer someone else.
+    app.add_input_validator(authorize_controlled_targets::<NativeStateSequence<PlayerInput>>);
 
     // Facts that the simulation never changes, or that only the host decides.
     app.component::<Name>().replicate();
