@@ -21,6 +21,14 @@ pub enum ChannelReceiveError {
     InvalidFragmentCount { num_fragments: u64 },
     #[error("too many fragmented messages are already being reassembled")]
     TooManyFragmentedMessages,
+    #[error(
+        "message of {size} bytes would take the bytes held by an ordered channel ({held}) over the limit {limit}"
+    )]
+    OrderedMessagesTooLarge {
+        size: usize,
+        held: usize,
+        limit: usize,
+    },
     #[error("fragment index {fragment_index} is outside fragment count {num_fragments}")]
     InvalidFragmentIndex {
         fragment_index: u64,
@@ -51,6 +59,18 @@ pub enum ChannelReceiveError {
     InvalidFinalFragmentSize { actual: usize, max: usize },
 }
 const DISCARD_AFTER: Duration = Duration::from_millis(3000);
+
+/// Orbifrag, from upstream's #1824: the most bytes an ordered reliable channel holds in
+/// messages it can't deliver yet, because an earlier one is still missing. Otherwise a peer could
+/// send everything but one message, and all of it would be kept. Smaller than upstream's 64 MiB:
+/// Orbifrag's messages are small, and a server has several connections.
+pub(crate) const MAX_HELD_ORDERED_BYTES: usize = 8 * 1024 * 1024;
+
+/// Orbifrag: what a held message counts as, at least. A message is a slice of the packet it came
+/// in, and keeps all of it, so tiny messages in packets of their own still cost a packet each.
+fn held_cost(bytes: &Bytes) -> usize {
+    bytes.len().max(lightyear_link::DEFAULT_MTU)
+}
 
 type ReceivedMessage = (Tick, Bytes);
 
@@ -89,6 +109,8 @@ enum RecvState {
         pending: MessageId,
         /// Exact completed-message lookup; order is anchored by `pending`, not the map.
         ready: HashMap<MessageId, ReceivedMessage>,
+        /// Bytes of the messages in `ready`.
+        held_bytes: usize,
     },
     ReliableSequenced {
         ready: Option<(Tick, Bytes, MessageId)>,
@@ -118,6 +140,7 @@ impl ChannelReceive {
             ChannelMode::OrderedReliable(_) => RecvState::ReliableOrdered {
                 pending: MessageId::default(),
                 ready: HashMap::default(),
+                held_bytes: 0,
             },
             ChannelMode::SequencedReliable(_) => RecvState::ReliableSequenced {
                 ready: None,
@@ -166,7 +189,7 @@ impl ChannelReceive {
             )?,
         };
         if let Some((tick, bytes)) = completed {
-            self.state.push_completed(message_id, tick, bytes);
+            self.state.push_completed(message_id, tick, bytes)?;
         }
         Ok(())
     }
@@ -211,7 +234,7 @@ impl RecvState {
                 let message_id = message_id.ok_or(ChannelReceiveError::MissingMessageId)?;
                 Ok(message_id - *pending >= 0 && !received.contains(&message_id))
             }
-            Self::ReliableOrdered { pending, ready } => {
+            Self::ReliableOrdered { pending, ready, .. } => {
                 let message_id = message_id.ok_or(ChannelReceiveError::MissingMessageId)?;
                 Ok(message_id - *pending >= 0 && !ready.contains_key(&message_id))
             }
@@ -242,7 +265,12 @@ impl RecvState {
         }
     }
 
-    fn push_completed(&mut self, message_id: Option<MessageId>, tick: Tick, bytes: Bytes) {
+    fn push_completed(
+        &mut self,
+        message_id: Option<MessageId>,
+        tick: Tick,
+        bytes: Bytes,
+    ) -> Result<()> {
         match self {
             Self::UnreliableUnordered { ready } => ready.push_back((tick, bytes)),
             Self::UnreliableSequenced {
@@ -259,7 +287,7 @@ impl RecvState {
                 if *newest_completed == Some(message_id)
                     || newest_seen.is_some_and(|newest| message_id < newest)
                 {
-                    return;
+                    return Ok(());
                 }
                 *newest_completed = Some(message_id);
                 *ready = Some((tick, bytes, message_id));
@@ -271,13 +299,30 @@ impl RecvState {
                 received.insert(message_id);
                 ready.push_back((message_id, tick, bytes));
             }
-            Self::ReliableOrdered { ready, .. } => {
-                ready.insert(
-                    message_id.expect("reliable messages have ids"),
-                    (tick, bytes),
-                );
+            Self::ReliableOrdered {
+                pending,
+                ready,
+                held_bytes,
+            } => {
+                let message_id = message_id.expect("reliable messages have ids");
+                // The next message to deliver is always accepted: it is what frees the others.
+                let cost = held_cost(&bytes);
+                if message_id != *pending
+                    && held_bytes
+                        .checked_add(cost)
+                        .is_none_or(|total| total > MAX_HELD_ORDERED_BYTES)
+                {
+                    return Err(ChannelReceiveError::OrderedMessagesTooLarge {
+                        size: cost,
+                        held: *held_bytes,
+                        limit: MAX_HELD_ORDERED_BYTES,
+                    });
+                }
+                *held_bytes += cost;
+                ready.insert(message_id, (tick, bytes));
             }
         }
+        Ok(())
     }
 
     fn read_message(&mut self) -> Option<(Tick, Bytes, Option<MessageId>)> {
@@ -303,8 +348,13 @@ impl RecvState {
                 }
                 Some((tick, bytes, Some(message_id)))
             }
-            Self::ReliableOrdered { pending, ready } => {
+            Self::ReliableOrdered {
+                pending,
+                ready,
+                held_bytes,
+            } => {
                 let (tick, bytes) = ready.remove(pending)?;
+                *held_bytes -= held_cost(&bytes);
                 let message_id = *pending;
                 *pending += 1;
                 Some((tick, bytes, Some(message_id)))
@@ -365,6 +415,49 @@ mod tests {
         channel.buffer_recv(message(Some(0), 0, b"zero")).unwrap();
         assert_eq!(channel.read_message().unwrap().2, Some(MessageId(0)));
         assert_eq!(channel.read_message().unwrap().2, Some(MessageId(1)));
+    }
+
+    /// Orbifrag: a peer that leaves out one message can't make the channel keep all the rest.
+    #[test]
+    fn ordered_reliable_caps_the_bytes_it_holds_ahead() {
+        static QUARTER: [u8; MAX_HELD_ORDERED_BYTES / 4] = [7; MAX_HELD_ORDERED_BYTES / 4];
+        let mut channel = channel(ChannelMode::OrderedReliable(ReliableSettings::default()));
+        // Message 0 is missing: 1 to 4 fill what may be held, and 5 is too much, even if tiny.
+        for id in 1..=4 {
+            channel.buffer_recv(message(Some(id), 1, &QUARTER)).unwrap();
+        }
+        let result = channel.buffer_recv(message(Some(5), 5, b"x"));
+        assert!(matches!(
+            result,
+            Err(ChannelReceiveError::OrderedMessagesTooLarge { .. })
+        ));
+        assert_eq!(channel.read_message(), None);
+        // The missing message is always taken, and delivering frees the room.
+        channel.buffer_recv(message(Some(0), 0, &QUARTER)).unwrap();
+        for id in 0..=4 {
+            assert_eq!(channel.read_message().unwrap().2, Some(MessageId(id)));
+        }
+        channel.buffer_recv(message(Some(5), 5, b"x")).unwrap();
+        assert_eq!(channel.read_message().unwrap().2, Some(MessageId(5)));
+        let RecvState::ReliableOrdered { held_bytes, .. } = channel.state else {
+            unreachable!()
+        };
+        assert_eq!(held_bytes, 0);
+    }
+
+    /// Orbifrag: tiny messages count as a packet each, since each keeps one in memory.
+    #[test]
+    fn ordered_reliable_counts_tiny_messages_as_packets() {
+        let mut channel = channel(ChannelMode::OrderedReliable(ReliableSettings::default()));
+        let fits = MAX_HELD_ORDERED_BYTES / lightyear_link::DEFAULT_MTU;
+        for id in 1..=fits as u16 {
+            channel.buffer_recv(message(Some(id), 1, b"x")).unwrap();
+        }
+        let result = channel.buffer_recv(message(Some(fits as u16 + 1), 1, b"x"));
+        assert!(matches!(
+            result,
+            Err(ChannelReceiveError::OrderedMessagesTooLarge { .. })
+        ));
     }
 
     #[test]

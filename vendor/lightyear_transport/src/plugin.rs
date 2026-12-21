@@ -745,6 +745,142 @@ mod tests {
         candidates.len()
     }
 
+    /// Orbifrag: whatever a peer sends, receiving it doesn't panic. Real packets from every kind
+    /// of channel, small messages and ones in pieces, are changed at random: bytes flipped, cut
+    /// short, lengthened, or replaced with noise.
+    #[test]
+    fn changed_packets_never_panic() {
+        struct OrderedReliable;
+        struct UnorderedReliable;
+        struct SequencedReliable;
+        struct UnorderedUnreliable;
+        struct SequencedUnreliable;
+        let mut registry = ChannelRegistry::default();
+        let reliable = || crate::channel::builder::ReliableSettings::default();
+        let kinds = [
+            registry
+                .add_channel::<OrderedReliable>(ChannelSettings {
+                    mode: ChannelMode::OrderedReliable(reliable()),
+                    ..Default::default()
+                })
+                .0,
+            registry
+                .add_channel::<UnorderedReliable>(ChannelSettings {
+                    mode: ChannelMode::UnorderedReliable(reliable()),
+                    ..Default::default()
+                })
+                .0,
+            registry
+                .add_channel::<SequencedReliable>(ChannelSettings {
+                    mode: ChannelMode::SequencedReliable(reliable()),
+                    ..Default::default()
+                })
+                .0,
+            registry
+                .add_channel::<UnorderedUnreliable>(ChannelSettings {
+                    mode: ChannelMode::UnorderedUnreliable,
+                    ..Default::default()
+                })
+                .0,
+            registry
+                .add_channel::<SequencedUnreliable>(ChannelSettings {
+                    mode: ChannelMode::SequencedUnreliable,
+                    ..Default::default()
+                })
+                .0,
+        ];
+        let mut sender = Transport::default();
+        let mut receiver = Transport::default();
+        sender.add_channel_send_from_registry::<OrderedReliable>(&registry);
+        sender.add_channel_send_from_registry::<UnorderedReliable>(&registry);
+        sender.add_channel_send_from_registry::<SequencedReliable>(&registry);
+        sender.add_channel_send_from_registry::<UnorderedUnreliable>(&registry);
+        sender.add_channel_send_from_registry::<SequencedUnreliable>(&registry);
+        receiver.add_channel_receive_from_registry::<OrderedReliable>(&registry);
+        receiver.add_channel_receive_from_registry::<UnorderedReliable>(&registry);
+        receiver.add_channel_receive_from_registry::<SequencedReliable>(&registry);
+        receiver.add_channel_receive_from_registry::<UnorderedUnreliable>(&registry);
+        receiver.add_channel_receive_from_registry::<SequencedUnreliable>(&registry);
+        for (i, kind) in kinds.iter().enumerate() {
+            for size in [1, 40, 900, 3000, 9000] {
+                let bytes = Bytes::from(vec![i as u8; size]);
+                sender.send_mut_erased(*kind, bytes, 1.0).unwrap();
+            }
+        }
+
+        let mut world = World::new();
+        world.insert_resource(registry);
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<LocalTimeline>();
+        let sending = world.spawn((Link::default(), Linked, sender)).id();
+        world.run_system_once(TransportPlugin::buffer_send).unwrap();
+        let mut packets = Vec::new();
+        while let Some(packet) = world.get_mut::<Link>(sending).unwrap().send.pop() {
+            packets.push(Bytes::from(packet));
+        }
+        world.despawn(sending);
+        assert!(packets.len() > 20, "only {} packets", packets.len());
+        let receiving = world.spawn((Link::default(), Linked, receiver)).id();
+        // Unchanged, they all arrive.
+        for packet in &packets {
+            world
+                .get_mut::<Link>(receiving)
+                .unwrap()
+                .recv
+                .push_raw(lightyear_link::recv_payload_from_bytes(packet.clone()));
+        }
+        world
+            .run_system_once(TransportPlugin::buffer_receive)
+            .unwrap();
+        let mut transport = world.get_mut::<Transport>(receiving).unwrap();
+        let mut arrived = 0;
+        for channel in transport.receivers.values_mut() {
+            while channel.read_message().is_some() {
+                arrived += 1;
+            }
+        }
+        // The sequenced channels keep only the newest.
+        assert_eq!(arrived, 5 * 3 + 2, "of {} packets", packets.len());
+
+        let mut state = 0x853c_49e6_748f_ea9bu64;
+        let mut random = move |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % below.max(1) as u64) as usize
+        };
+        for _ in 0..30_000 {
+            let mut packet = packets[random(packets.len())].to_vec();
+            match random(5) {
+                0 => {
+                    for _ in 0..=random(4) {
+                        let at = random(packet.len());
+                        packet[at] ^= 1 << random(8);
+                    }
+                }
+                1 => {
+                    let at = random(packet.len());
+                    packet[at] = random(256) as u8;
+                }
+                2 => packet.truncate(random(packet.len())),
+                3 => packet.extend((0..random(64)).map(|_| random(256) as u8)),
+                _ => packet = (0..random(1300)).map(|_| random(256) as u8).collect(),
+            }
+            world
+                .get_mut::<Link>(receiving)
+                .unwrap()
+                .recv
+                .push_raw(lightyear_link::recv_payload_from_bytes(Bytes::from(packet)));
+            world
+                .run_system_once(TransportPlugin::buffer_receive)
+                .unwrap();
+            let mut transport = world.get_mut::<Transport>(receiving).unwrap();
+            for channel in transport.receivers.values_mut() {
+                while channel.read_message().is_some() {}
+            }
+        }
+    }
+
     #[test]
     fn bandwidth_limited_flush_applies_each_channels_retry_policy() {
         let retry_settings = ChannelSettings {
