@@ -185,7 +185,7 @@ const DRIFT: Score = Score {
            a'2. c''8 e'' | b''4. a'' r4 |",
     lead_sound: LeadSound::Soft,
     pads: [0.0, 1.0, 1.0, 0.9, 0.8],
-    loudness: 1.05,
+    loudness: 1.13,
 };
 
 /// E, a little Phrygian: Em, F, D, Cmaj7.
@@ -298,7 +298,7 @@ const FRENZY_IN_A: Score = Score {
     transpose: 5,
     low_transpose: -7,
     drone: "a,",
-    loudness: 0.81,
+    loudness: 0.796,
     ..FRENZY
 };
 
@@ -307,7 +307,7 @@ const FORGE_IN_A: Score = Score {
     transpose: -3,
     low_transpose: -3,
     drone: "a,",
-    loudness: 0.985,
+    loudness: 0.931,
     ..FORGE
 };
 
@@ -547,15 +547,137 @@ impl State {
     const FIGHT: f32 = TIERS[2];
     const PEAK: f32 = 0.9;
 
-    fn wanted(level: f32, now: Self) -> Self {
+    fn wanted(level: f32, now: Self, rules: Rules) -> Self {
         let line = |state: Self, at: f32| if now >= state { at - HYSTERESIS } else { at };
-        if level >= line(Self::Peak, Self::PEAK) {
+        let peak = if now == Self::Peak {
+            rules.leave_peak
+        } else {
+            Self::PEAK
+        };
+        if level >= peak {
             Self::Peak
         } else if level >= line(Self::Fight, Self::FIGHT) {
             Self::Fight
         } else {
             Self::Calm
         }
+    }
+}
+
+/// When the music leaves [`State::Peak`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rules {
+    /// Below this, it goes back down.
+    pub leave_peak: f32,
+    /// In seconds: it never leaves sooner.
+    pub stay_in_peak: f32,
+    /// In seconds, from one take to the next.
+    pub fade_in: f32,
+    pub fade_out: f32,
+    /// Whether the take that leaves goes on playing while it fades, or only rings out.
+    pub plays_through: bool,
+}
+
+impl Rules {
+    /// Leaves as soon as the fight is a little less than the most there is.
+    pub const TODAY: Self = Self {
+        leave_peak: State::PEAK - HYSTERESIS,
+        stay_in_peak: 0.0,
+        fade_in: 0.005,
+        fade_out: 1.5,
+        plays_through: false,
+    };
+    /// Stays a while, and until the fight is clearly winding down.
+    #[cfg(test)]
+    pub const STICKY: Self = Self {
+        leave_peak: 0.7,
+        stay_in_peak: 20.0,
+        ..Self::TODAY
+    };
+    /// The same, but the take that leaves plays on while it fades, and the next fades in.
+    #[cfg(test)]
+    pub const CROSSFADE: Self = Self {
+        fade_in: 1.0,
+        fade_out: 2.0,
+        plays_through: true,
+        ..Self::STICKY
+    };
+}
+
+/// Low on health in a fight, on top of whatever take plays: a heartbeat on its beat, two
+/// high notes a semitone apart like ringing ears, and the rest quieter and as if through a
+/// helmet. It comes and goes at any
+/// moment, as it seldom lasts longer than a few seconds.
+struct Danger {
+    wanted: bool,
+    /// How far in, from 0 to 1.
+    level: f32,
+    /// In samples, since the last heartbeat.
+    since: u32,
+    /// Which beat of the take had the last one.
+    beat: u64,
+    phases: [f32; 2],
+}
+
+impl Danger {
+    /// How muffled everything else gets.
+    const MUFFLE: f32 = 0.6;
+    /// How much quieter.
+    const DUCK: f32 = 0.5;
+
+    fn new() -> Self {
+        Self {
+            wanted: false,
+            level: 0.0,
+            since: u32::MAX,
+            beat: u64::MAX,
+            phases: [0.0; 2],
+        }
+    }
+
+    /// `clock` is in samples since the take started, and `beat` how long one of its beats
+    /// is: the heart beats on every beat, or every other one at a fast tempo.
+    fn next(&mut self, clock: u64, beat: f32) -> f32 {
+        /// In seconds.
+        const COMES: f32 = 0.15;
+        const GOES: f32 = 1.0;
+        /// Between the two thumps of a heartbeat, in seconds.
+        const DUB: f32 = 0.17;
+
+        let (to, rate) = if self.wanted {
+            (1.0, COMES)
+        } else {
+            (0.0, GOES)
+        };
+        self.level += (to - self.level) / (rate * SR);
+        if self.level < 1e-4 {
+            self.since = u32::MAX;
+            return 0.0;
+        }
+        let every = if beat < 0.4 * SR { 2.0 * beat } else { beat };
+        let now = (clock as f64 / f64::from(every)) as u64;
+        if now != self.beat {
+            self.beat = now;
+            self.since = 0;
+        }
+        let t = self.since as f32 / SR;
+        self.since = self.since.saturating_add(1);
+        // A thump that falls from 70 Hz to 45.
+        let thump = |t: f32| {
+            if t < 0.0 {
+                return 0.0;
+            }
+            let phase = 45.0 * t + 25.0 * 0.03 * (1.0 - (-t / 0.03).exp());
+            (TAU * phase).sin() * (-t / 0.09).exp()
+        };
+        // Driven hard, so that small speakers hear its overtones.
+        let heart = (3.0 * (thump(t) + 0.7 * thump(t - DUB))).tanh();
+        let mut ringing = 0.0;
+        for (phase, pitch) in self.phases.iter_mut().zip([1760.0, 1864.66]) {
+            *phase = (*phase + pitch / SR).fract();
+            ringing += (TAU * *phase).sin();
+        }
+        self.level * (0.7 * heart + 0.035 * ringing)
     }
 }
 
@@ -567,6 +689,9 @@ pub struct Conductor {
     /// Which band plays each state.
     takes: [usize; 3],
     state: State,
+    rules: Rules,
+    /// In samples, since it changed state.
+    stayed: u32,
     playing: usize,
     /// Fades out while it rings, with how loud it still is.
     leaving: Option<(usize, f32)>,
@@ -578,6 +703,7 @@ pub struct Conductor {
     /// A cymbal backwards, and how far into it.
     swell: Vec<f32>,
     swelling: Option<usize>,
+    danger: Danger,
 }
 
 impl Conductor {
@@ -599,6 +725,8 @@ impl Conductor {
             bands,
             takes,
             state: State::Calm,
+            rules: Rules::TODAY,
+            stayed: 0,
             playing: takes[0],
             leaving: None,
             entering: 1.0,
@@ -606,7 +734,14 @@ impl Conductor {
             mood: Mood::default(),
             swell,
             swelling: None,
+            danger: Danger::new(),
         }
+    }
+
+    /// Low on health in a fight.
+    #[cfg(test)]
+    pub fn in_danger(&mut self, danger: bool) {
+        self.danger.wanted = danger;
     }
 
     #[cfg(test)]
@@ -614,20 +749,24 @@ impl Conductor {
         self.state
     }
 
+    #[cfg(test)]
+    pub fn with_rules(mut self, rules: Rules) -> Self {
+        self.rules = rules;
+        self
+    }
+
     /// The next sample for each ear, like [`Band::next`].
     pub fn next(&mut self, wanted: f32, muffled: f32) -> [f32; 2] {
-        /// In seconds.
-        const RING_OUT: f32 = 1.5;
-        const CLICKLESS: f32 = 0.005;
-
         self.mood.follow(wanted, muffled);
         let band = &self.bands[self.playing];
         // Decided a beat ahead, so that the cymbal can swell into it.
         let beat = band.tick_length() * (WHOLE / 4) as f32;
         let left = band.left_in_bar();
         if self.next.is_none() && left <= beat {
-            let wanted = State::wanted(self.mood.level, self.state);
-            if wanted > self.state || (wanted < self.state && band.ends_phrase()) {
+            let wanted = State::wanted(self.mood.level, self.state, self.rules);
+            let stayed = self.stayed as f32 / SR;
+            let may_leave = self.state != State::Peak || stayed >= self.rules.stay_in_peak;
+            if wanted > self.state || (wanted < self.state && band.ends_phrase() && may_leave) {
                 self.next = Some(wanted);
                 if wanted > self.state {
                     self.swelling = Some(self.swell.len().saturating_sub(left as usize));
@@ -639,9 +778,12 @@ impl Conductor {
         {
             self.next = None;
             self.state = state;
+            self.stayed = 0;
             let take = self.takes[state as usize];
             if take != self.playing {
-                self.bands[self.playing].hush();
+                if !self.rules.plays_through {
+                    self.bands[self.playing].hush();
+                }
                 self.leaving = Some((self.playing, 1.0));
                 self.playing = take;
                 self.bands[take].enter(self.mood);
@@ -649,19 +791,36 @@ impl Conductor {
             }
         }
 
-        let mood = self.mood;
+        self.stayed = self.stayed.saturating_add(1);
+        let mut mood = self.mood;
+        mood.muffle = mood.muffle.max(Danger::MUFFLE * self.danger.level);
         let band = &mut self.bands[self.playing];
+        let heart = self
+            .danger
+            .next(band.clock, band.tick_length() * (WHOLE / 4) as f32);
         band.mood = mood;
-        self.entering = (self.entering + 1.0 / (CLICKLESS * SR)).min(1.0);
-        let mut out = band.step().map(|it| it * self.entering);
+        // Equal loudness all the way through, when both play.
+        let curve = |it: f32| {
+            if self.rules.plays_through {
+                (it * PI / 2.0).sin()
+            } else {
+                it
+            }
+        };
+        self.entering = (self.entering + 1.0 / (self.rules.fade_in * SR)).min(1.0);
+        let entering = curve(self.entering);
+        let duck = 1.0 - Danger::DUCK * self.danger.level;
+        let mut out = band.step().map(|it| it * entering * duck + heart);
         if let Some((i, loudness)) = &mut self.leaving {
             let band = &mut self.bands[*i];
             band.mood = mood;
             let [left, right] = band.step();
-            out[0] += left * *loudness;
-            out[1] += right * *loudness;
-            *loudness -= 1.0 / (RING_OUT * SR);
+            let gain = curve(*loudness) * duck;
+            out[0] += left * gain;
+            out[1] += right * gain;
+            *loudness -= 1.0 / (self.rules.fade_out * SR);
             if *loudness <= 0.0 {
+                band.hush();
                 self.leaving = None;
             }
         }
@@ -761,21 +920,6 @@ impl Band {
                 .map(|it| (it.start, if it.accent { 0.5 } else { 0.3 }));
             (tier, hits.collect(), length)
         });
-        let guitar = |seed, delay, detune| Guitar {
-            muted_keep: score.muted_keep,
-            gate: score.gate,
-            follow: 0.0,
-            open: 1.0,
-            strings: std::array::from_fn(|_| Pluck::new()),
-            tight: OnePole::default(),
-            cab: [Svf::default(); 2],
-            body: OnePole::default(),
-            dc: OnePole::default(),
-            pending: None,
-            delay,
-            detune,
-            rng: Rng(seed),
-        };
         Self {
             score,
             rng: Rng(0x2545_F491),
@@ -800,8 +944,8 @@ impl Band {
             hits: Hits::new(kit),
             bass: Bass::default(),
             guitars: [
-                guitar(0x1234_5678, 0, 1.0),
-                guitar(0x8765_4321, (0.009 * SR) as u32, semitones(0.04)),
+                Guitar::new(score, 0x1234_5678),
+                Guitar::new(score, 0x8765_4321),
             ],
             lead: Lead::default(),
             pads: Pads::default(),
@@ -888,7 +1032,7 @@ impl Band {
     fn hush(&mut self) {
         self.hushed = true;
         for guitar in &mut self.guitars {
-            guitar.strum(Some(Strum::Choke));
+            guitar.strum(Strum::Choke);
         }
         self.lead.release();
         self.bass.release();
@@ -968,7 +1112,7 @@ impl Band {
         }
         if tier < score.guitar_from {
             for guitar in &mut self.guitars {
-                guitar.strum(Some(Strum::Choke));
+                guitar.strum(Strum::Choke);
             }
         }
         if tier < score.lead_from {
@@ -1018,10 +1162,10 @@ impl Band {
                     continue;
                 }
                 for guitar in &mut self.guitars {
-                    guitar.strum(Some(match act {
+                    guitar.strum(match act {
                         Act::Play { pitches, muted } => Strum::Chord(pitches[0], muted),
                         Act::Stop => Strum::Choke,
-                    }));
+                    });
                 }
                 if doubled {
                     match act {
@@ -1162,7 +1306,7 @@ impl Band {
         let low = self.bass.next() * 0.15 * bass;
         add([low; 2]);
         let [left, right] = &mut self.guitars;
-        let strings = [left, right].map(|it| it.next(score.drive) * 0.16 * guitars);
+        let strings = [left, right].map(|it| it.next(score.drive) * 0.21 * guitars);
         add(strings);
         let tune = self.lead.next(score.lead_sound) * 0.12 * lead;
         add([tune; 2]);
@@ -1651,51 +1795,6 @@ impl Bass {
     }
 }
 
-/// A string that's plucked: a short burst of noise that goes round and round, losing a
-/// little of its edge each time.
-struct Pluck {
-    line: Vec<f32>,
-    length: usize,
-    at: usize,
-    /// How much is left after each time round.
-    keep: f32,
-}
-
-impl Pluck {
-    fn new() -> Self {
-        Self {
-            line: vec![0.0; 2048],
-            length: 2,
-            at: 0,
-            keep: 0.0,
-        }
-    }
-
-    fn pluck(&mut self, pitch: f32, brightness: f32, keep: f32, rng: &mut Rng) {
-        self.length = ((SR / pitch) as usize).clamp(2, self.line.len());
-        let mut smooth = 0.0;
-        for it in &mut self.line[..self.length] {
-            smooth += (rng.noise() - smooth) * brightness;
-            *it = smooth;
-        }
-        let offset = self.line[..self.length].iter().sum::<f32>() / self.length as f32;
-        for it in &mut self.line[..self.length] {
-            *it -= offset;
-        }
-        self.at = 0;
-        self.keep = keep;
-    }
-
-    fn next(&mut self) -> f32 {
-        let i = self.at;
-        let j = (i + 1) % self.length;
-        let out = self.line[i];
-        self.line[i] = self.keep * 0.5 * (self.line[i] + self.line[j]);
-        self.at = j;
-        out
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Strum {
     /// The root's pitch, and whether it's muted.
@@ -1703,20 +1802,364 @@ enum Strum {
     Choke,
 }
 
-/// One guitar: a power chord through a distortion and a speaker cabinet. Two of them, a
-/// little apart, make it wide.
-struct Guitar {
-    strings: [Pluck; 3],
-    tight: OnePole,
+/// A second-order filter, from the Audio EQ Cookbook, at any sample rate.
+#[derive(Clone, Copy, Default)]
+struct Biquad {
+    b: [f32; 3],
+    a: [f32; 2],
+    z: [f32; 2],
+}
+
+impl Biquad {
+    fn from(b: [f64; 3], a: [f64; 3]) -> Self {
+        Self {
+            b: b.map(|it| (it / a[0]) as f32),
+            a: [(a[1] / a[0]) as f32, (a[2] / a[0]) as f32],
+            z: [0.0; 2],
+        }
+    }
+
+    fn parts(freq: f64, q: f64, rate: f64) -> (f64, f64) {
+        let w = std::f64::consts::TAU * freq / rate;
+        (w.cos(), w.sin() / (2.0 * q))
+    }
+
+    fn low(freq: f64, q: f64, rate: f64) -> Self {
+        let (c, alpha) = Self::parts(freq, q, rate);
+        Self::from(
+            [(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0],
+            [1.0 + alpha, -2.0 * c, 1.0 - alpha],
+        )
+    }
+
+    fn high(freq: f64, q: f64, rate: f64) -> Self {
+        let (c, alpha) = Self::parts(freq, q, rate);
+        Self::from(
+            [(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0],
+            [1.0 + alpha, -2.0 * c, 1.0 - alpha],
+        )
+    }
+
+    /// A bump, or a dip below 0 dB.
+    fn peak(freq: f64, q: f64, db: f64, rate: f64) -> Self {
+        let (c, alpha) = Self::parts(freq, q, rate);
+        let a = 10f64.powf(db / 40.0);
+        Self::from(
+            [1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a],
+            [1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a],
+        )
+    }
+
+    fn run(&mut self, x: f32) -> f32 {
+        let y = self.b[0] * x + self.z[0];
+        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
+        self.z[1] = self.b[2] * x - self.a[1] * y;
+        y
+    }
+}
+
+/// Runs a curve `times` faster than the sound, so the overtones it makes above what can be
+/// heard are filtered away instead of folding back down as tones that don't belong.
+struct Oversampled {
+    times: usize,
+    /// How many of the filters are used.
+    stages: usize,
+    up: [Biquad; 4],
+    down: [Biquad; 4],
+}
+
+impl Oversampled {
+    /// With `sharp`, eighth-order filters just under what's heard; without, fourth-order
+    /// ones lower down, enough where the speaker cabinet cuts what's above 5 kHz anyway.
+    fn new(times: usize, sharp: bool) -> Self {
+        let rate = f64::from(SR) * times as f64;
+        let (cutoff, qs, stages) = if sharp {
+            (19_000.0, [0.5098, 0.6013, 0.9000, 2.5629], 4)
+        } else {
+            (16_000.0, [0.5412, 1.3066, 0.0, 0.0], 2)
+        };
+        let filters = qs.map(|q| {
+            if q > 0.0 {
+                Biquad::low(cutoff, q, rate)
+            } else {
+                Biquad::default()
+            }
+        });
+        Self {
+            times,
+            stages,
+            up: filters,
+            down: filters,
+        }
+    }
+
+    fn run(&mut self, x: f32, curve: impl Fn(f32) -> f32) -> f32 {
+        if self.times == 1 {
+            return curve(x);
+        }
+        let mut out = 0.0;
+        for i in 0..self.times {
+            let mut s = if i == 0 { x * self.times as f32 } else { 0.0 };
+            for f in &mut self.up[..self.stages] {
+                s = f.run(s);
+            }
+            let mut s = curve(s);
+            for f in &mut self.down[..self.stages] {
+                s = f.run(s);
+            }
+            if i == 0 {
+                out = s;
+            }
+        }
+        out
+    }
+}
+
+impl Biquad {
+    /// Everything below `freq` up or down by `db`.
+    fn low_shelf(freq: f64, db: f64, rate: f64) -> Self {
+        let a = 10f64.powf(db / 40.0);
+        let w = std::f64::consts::TAU * freq / rate;
+        let (c, alpha) = (w.cos(), w.sin() / 2.0 * std::f64::consts::SQRT_2);
+        let root = 2.0 * a.sqrt() * alpha;
+        Self::from(
+            [
+                a * ((a + 1.0) - (a - 1.0) * c + root),
+                2.0 * a * ((a - 1.0) - (a + 1.0) * c),
+                a * ((a + 1.0) - (a - 1.0) * c - root),
+            ],
+            [
+                (a + 1.0) + (a - 1.0) * c + root,
+                -2.0 * ((a - 1.0) + (a + 1.0) * c),
+                (a + 1.0) + (a - 1.0) * c - root,
+            ],
+        )
+    }
+}
+
+/// A string after Jaffe and Smith's extended Karplus-Strong: tuned to a fraction of a
+/// sample, losing its top faster than its bottom, and plucked at a point along it.
+struct Eks {
+    line: Vec<f32>,
+    write: usize,
+    /// Whole samples of delay; the loss filter adds one and the all-pass the rest.
+    whole: usize,
+    period: f32,
+    allpass: f32,
+    ap: [f32; 2],
+    taps: [f32; 2],
+    /// The loss filter: the middle tap and the two beside it.
+    gains: [f32; 2],
+    /// What the pick puts in, still to go into the loop.
+    excite: Vec<f32>,
+    excite_at: usize,
+}
+
+impl Eks {
+    fn new() -> Self {
+        Self {
+            line: vec![0.0; 4096],
+            write: 0,
+            whole: 2,
+            period: 2.0,
+            allpass: 0.0,
+            ap: [0.0; 2],
+            taps: [0.0; 2],
+            gains: [0.0; 2],
+            excite: Vec::with_capacity(4096),
+            excite_at: 0,
+        }
+    }
+
+    /// Keeps `keep` of its lowest note each time round, as today's strings do; lower
+    /// `bright` loses the top faster.
+    fn damp(&mut self, keep: f32, bright: f32) {
+        self.gains = [keep * (1.0 + bright) / 2.0, keep * (1.0 - bright) / 4.0];
+    }
+
+    fn pluck(&mut self, pitch: f32, keep: f32, bright: f32, pick: Pick, rng: &mut Rng) {
+        self.period = SR / pitch;
+        let rest = self.period - 1.0;
+        let whole = (rest - 0.3).floor().max(1.0);
+        let fraction = rest - whole;
+        self.whole = whole as usize;
+        self.allpass = (1.0 - fraction) / (1.0 + fraction);
+        self.damp(keep, bright);
+        // The pick stops what was ringing, mostly.
+        for it in &mut self.line {
+            *it *= 0.3;
+        }
+        // Into room made once: nothing is allocated while the music plays.
+        let length = (self.period as usize).min(self.excite.capacity());
+        let mut smooth = 0.0;
+        self.excite.clear();
+        for _ in 0..length {
+            smooth += (rng.noise() - smooth) * pick.edge;
+            self.excite.push(smooth);
+        }
+        // Plucked a little way along the string, some overtones are missing.
+        let at = ((pick.along * self.period) as usize).max(1);
+        for i in (at..length).rev() {
+            self.excite[i] -= self.excite[i - at];
+        }
+        let mean = self.excite.iter().sum::<f32>() / length.max(1) as f32;
+        for it in &mut self.excite {
+            *it = (*it - mean) * pick.force;
+        }
+        self.excite_at = 0;
+    }
+
+    fn next(&mut self) -> f32 {
+        let len = self.line.len();
+        let x = self.line[(self.write + len - self.whole) % len];
+        let [middle, side] = self.gains;
+        let y = side * x + middle * self.taps[0] + side * self.taps[1];
+        self.taps = [x, self.taps[0]];
+        let a = self.allpass * y + self.ap[0] - self.allpass * self.ap[1];
+        self.ap = [y, a];
+        let input = match self.excite.get(self.excite_at) {
+            Some(&it) => {
+                self.excite_at += 1;
+                it
+            }
+            None => 0.0,
+        };
+        self.line[self.write] = a + input;
+        self.write = (self.write + 1) % len;
+        x
+    }
+}
+
+/// How one pick goes in: how sharp, where along the string, how hard.
+#[derive(Clone, Copy)]
+struct Pick {
+    edge: f32,
+    along: f32,
+    force: f32,
+}
+
+/// A 4x12 with Vintage 30s, from what's published about them: 70 Hz to 5 kHz, a little
+/// more definition just above the lowest notes, a notch where speakers buzz, and a steep
+/// fall above 5 kHz.
+struct Cab([Biquad; 6]);
+
+impl Cab {
+    fn new() -> Self {
+        let rate = f64::from(SR);
+        Self([
+            Biquad::high(75.0, 0.7, rate),
+            Biquad::peak(110.0, 1.0, 3.0, rate),
+            Biquad::peak(2900.0, 4.0, -6.0, rate),
+            // Sixth-order Butterworth: 36 dB an octave.
+            Biquad::low(5000.0, 0.5176, rate),
+            Biquad::low(5000.0, std::f64::consts::FRAC_1_SQRT_2, rate),
+            Biquad::low(5000.0, 1.9319, rate),
+        ])
+    }
+
+    fn run(&mut self, x: f32) -> f32 {
+        self.0.iter_mut().fold(x, |x, f| f.run(x))
+    }
+}
+
+/// How many times faster than the sound the guitars' distortion runs, so that the overtones
+/// it makes above hearing are filtered away instead of folding back down as wrong notes.
+const OVERSAMPLE: usize = 2;
+
+/// How much of the guitars is heard as if through a helmet: the darker sound they had
+/// before the cabinet, under it.
+const MUFFLED: f32 = 0.0;
+
+/// The guitars' old speaker, two soft low-passes and a body, kept for its muffled sound.
+#[derive(Default)]
+struct Helmet {
     cab: [Svf; 2],
     body: OnePole,
     dc: OnePole,
-    pending: Option<(u32, Strum)>,
-    /// In samples: nobody plays exactly together.
-    delay: u32,
+}
+
+impl Helmet {
+    fn run(&mut self, x: f32) -> f32 {
+        let cab = self.cab[0].low(x, 2600.0, 0.9);
+        let cab = self.cab[1].low(cab, 1800.0, 0.6);
+        let body = self.body.low(x, 300.0);
+        self.dc.high(cab + body * 1.5, 70.0)
+    }
+}
+
+/// How loud the strings are into the amp: as loud as the strings before them were.
+const PICKUP: f32 = 0.79;
+
+/// A high-gain amp: two stages, the first lopsided like a valve, with the bass taken out
+/// before each clips and the treble between them, then mixed the way metal guitars are.
+struct Amp {
+    pre: [Biquad; 2],
+    first: Oversampled,
+    dc: [OnePole; 2],
+    between: Biquad,
+    treble: OnePole,
+    second: Oversampled,
+    stoppers: OnePole,
+    bus: [Biquad; 4],
+}
+
+impl Amp {
+    fn new(times: usize, sharp: bool) -> Self {
+        let rate = f64::from(SR);
+        Self {
+            // Bass out before it clips, so the low notes stay tight.
+            pre: [
+                Biquad::high(60.0, 0.7, rate),
+                Biquad::low_shelf(170.0, -4.0, rate),
+            ],
+            first: Oversampled::new(times, sharp),
+            dc: [OnePole::default(); 2],
+            between: Biquad::low_shelf(170.0, -4.0, rate),
+            // A valve stage's top falls from about 1.6 kHz.
+            treble: OnePole::default(),
+            second: Oversampled::new(times, sharp),
+            stoppers: OnePole::default(),
+            // As modern metal is mixed: less mud, less honk, no fizz.
+            bus: [
+                Biquad::high(85.0, 0.7, rate),
+                Biquad::peak(260.0, 0.8, -3.0, rate),
+                Biquad::peak(1300.0, 0.8, -3.0, rate),
+                Biquad::low(7500.0, 0.7, rate),
+            ],
+        }
+    }
+
+    /// The gain is shared between the stages, so a gentler take distorts less in both.
+    fn run(&mut self, x: f32, drive: f32) -> f32 {
+        let x = self.pre.iter_mut().fold(x, |x, f| f.run(x));
+        let first = drive * 0.4;
+        let x = self
+            .first
+            .run(x, |x| (x * first + 0.3).tanh() - 0.3_f32.tanh());
+        let x = self.dc[0].high(x, 20.0);
+        let x = self.treble.low(self.between.run(x), 1600.0);
+        let second = drive * 0.3;
+        let x = self.second.run(x, |x| (x * second).tanh());
+        let x = self.stoppers.low(self.dc[1].high(x, 20.0), 6000.0);
+        self.bus.iter_mut().fold(x, |x, f| f.run(x))
+    }
+}
+
+/// One guitarist's take on the part: three strings, picked a little differently each time,
+/// through an amp and a speaker cabinet.
+struct Take {
+    strings: [Eks; 3],
+    /// For each string: samples to wait, the root's pitch (0 to choke) and whether it's
+    /// muted.
+    waiting: [Option<(u32, f32, bool)>; 3],
+    downstroke: bool,
+    /// Each player's guitar is tuned a few cents off the others'.
     detune: f32,
-    muted_keep: f32,
-    gate: f32,
+    amp: Amp,
+    cab: Cab,
+    helmet: Helmet,
+    /// How much of the sound goes through the helmet instead of the cabinet, from 0 to 1.
+    muffled: f32,
     /// How loud the strings have been just now.
     follow: f32,
     /// How far the gate is open, from 0 to 1.
@@ -1724,59 +2167,134 @@ struct Guitar {
     rng: Rng,
 }
 
-impl Guitar {
-    fn choke(&mut self) {
-        for string in &mut self.strings {
-            string.keep = string.keep.min(0.6);
+impl Take {
+    fn new(seed: u32) -> Self {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9) | 1);
+        Self {
+            strings: std::array::from_fn(|_| Eks::new()),
+            waiting: [None; 3],
+            downstroke: true,
+            detune: semitones((rng.unit() - 0.5) * 0.08),
+            amp: Amp::new(OVERSAMPLE, false),
+            cab: Cab::new(),
+            helmet: Helmet::default(),
+            muffled: MUFFLED,
+            follow: 0.0,
+            open: 1.0,
+            rng,
         }
     }
 
-    fn strum(&mut self, strum: Option<Strum>) {
-        if let Some(strum) = strum {
-            self.pending = Some((self.delay, strum));
+    fn strum(&mut self, strum: Strum) {
+        // Nobody plays exactly on the beat: up to 6 ms late, and the strings 1 ms apart.
+        let late = (self.rng.unit() * 0.006 * SR) as u32;
+        let spread = (0.001 * SR) as u32;
+        let (pitch, muted) = match strum {
+            Strum::Chord(pitch, muted) => (pitch, muted),
+            Strum::Choke => (0.0, false),
+        };
+        for (i, wait) in self.waiting.iter_mut().enumerate() {
+            let i = if self.downstroke { i } else { 2 - i };
+            *wait = Some((late + spread * i as u32, pitch, muted));
+        }
+        if pitch != 0.0 {
+            self.downstroke = !self.downstroke;
         }
     }
 
-    fn next(&mut self, drive: f32) -> f32 {
-        if let Some((left, strum)) = &mut self.pending {
+    /// What the strings give the pickups.
+    fn strings(&mut self, muted_keep: f32) -> f32 {
+        for (i, string) in self.strings.iter_mut().enumerate() {
+            let Some((left, pitch, muted)) = &mut self.waiting[i] else {
+                continue;
+            };
             if *left > 0 {
                 *left -= 1;
-            } else {
-                match *strum {
-                    Strum::Chord(pitch, muted) => {
-                        let (brightness, keep) = if muted {
-                            (0.25, self.muted_keep)
-                        } else {
-                            (0.6, 0.997)
-                        };
-                        for (string, interval) in self.strings.iter_mut().zip([0.0, 7.0, 12.0]) {
-                            let pitch = pitch * self.detune * semitones(interval);
-                            string.pluck(pitch, brightness, keep, &mut self.rng);
-                        }
-                    }
-                    Strum::Choke => self.choke(),
-                }
-                self.pending = None;
+                continue;
             }
+            let (pitch, muted) = (*pitch, *muted);
+            self.waiting[i] = None;
+            if pitch == 0.0 {
+                // Choked: the hand comes down on the strings.
+                string.damp(0.6, 0.0);
+                continue;
+            }
+            let rng = &mut self.rng;
+            let pitch = pitch * self.detune * semitones([0.0, 7.0, 12.0][i]);
+            // An upstroke is a little lighter.
+            let stroke = if self.downstroke { 1.0 } else { 0.85 };
+            let pick = Pick {
+                edge: if muted { 0.35 } else { 0.6 } * (0.9 + 0.2 * rng.unit()),
+                along: 0.1 + 0.1 * rng.unit(),
+                force: stroke * (0.85 + 0.15 * rng.unit()),
+            };
+            // A palm-muted string loses its top first.
+            let (keep, bright) = if muted {
+                (muted_keep, 0.0)
+            } else {
+                (0.997, 0.6)
+            };
+            string.pluck(pitch, keep, bright, pick, rng);
         }
-        let raw: f32 = self.strings.iter_mut().map(Pluck::next).sum();
-        // Less low end into the distortion keeps it tight.
-        let raw = self.tight.high(raw, 100.0);
-        let driven = (raw * drive + 0.15).tanh() - 0.15_f32.tanh();
-        // Most of it in the body, below where the sounds for hits are.
-        let cab = self.cab[0].low(driven, 2600.0, 0.9);
-        let cab = self.cab[1].low(cab, 1800.0, 0.6);
-        let body = self.body.low(driven, 300.0);
-        let out = self.dc.high(cab + body * 1.5, 70.0);
-        if self.gate <= 0.0 {
+        self.strings.iter_mut().map(Eks::next).sum::<f32>() * PICKUP
+    }
+
+    fn next(&mut self, drive: f32, muted_keep: f32, gate: f32) -> f32 {
+        let raw = self.strings(muted_keep);
+        let driven = self.amp.run(raw, drive);
+        let out =
+            self.cab.run(driven) * (1.0 - self.muffled) + self.helmet.run(driven) * self.muffled;
+        if gate <= 0.0 {
             return out;
         }
         // Longer than one time round the lowest string, so it doesn't flutter.
         const LET_GO: f32 = 1.0 - 1.0 / (0.03 * SR);
         self.follow = raw.abs().max(self.follow * LET_GO);
-        let wanted = (self.follow / self.gate).min(1.0);
+        let wanted = (self.follow / gate).min(1.0);
         self.open += (wanted - self.open) * 0.01;
         out * self.open * self.open
+    }
+}
+
+/// One side of the band's guitars: two takes of the same part, the second further back
+/// and quieter, as records double-track them.
+struct Guitar {
+    takes: [Take; 2],
+    muted_keep: f32,
+    gate: f32,
+    /// Samples it's been silent for: after a while it stops working until it's played.
+    quiet: u32,
+}
+
+impl Guitar {
+    fn new(score: &Score, seed: u32) -> Self {
+        Self {
+            takes: [Take::new(seed), Take::new(seed.wrapping_add(0x51ED))],
+            muted_keep: score.muted_keep,
+            gate: score.gate,
+            quiet: 0,
+        }
+    }
+
+    fn strum(&mut self, strum: Strum) {
+        if matches!(strum, Strum::Chord(..)) {
+            self.quiet = 0;
+        }
+        for take in &mut self.takes {
+            take.strum(strum);
+        }
+    }
+
+    fn next(&mut self, drive: f32) -> f32 {
+        const ASLEEP: u32 = RATE / 2;
+        if self.quiet >= ASLEEP {
+            return 0.0;
+        }
+        let [front, back] = &mut self.takes;
+        let out = front.next(drive, self.muted_keep, self.gate)
+            + back.next(drive, self.muted_keep, self.gate) * 0.6;
+        self.quiet = if out.abs() < 1e-5 { self.quiet + 1 } else { 0 };
+        out
     }
 }
 
@@ -2099,6 +2617,9 @@ impl Room {
         out
     }
 }
+
+#[cfg(test)]
+mod lab;
 
 #[cfg(test)]
 mod tests {

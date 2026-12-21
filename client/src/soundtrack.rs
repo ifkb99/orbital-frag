@@ -27,19 +27,119 @@ use crate::{
 };
 
 /// The map's own take, for when it's calm. There's only one map so far.
-const CALM: Style = Style::Drift;
+pub const CALM: Style = Style::Drift;
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(listening)
         .add_systems(Startup, start)
         // The bots only look at the terrain on the host.
         .add_systems(Update, foresight::survey);
+    #[cfg(not(target_family = "wasm"))]
+    app.add_systems(PostUpdate, record.after(listen));
+}
+
+/// What the music was last told, to write down.
+#[derive(Resource, Default)]
+#[cfg_attr(
+    target_family = "wasm",
+    expect(dead_code, reason = "only desktops write it down")
+)]
+pub struct Heard {
+    wanted: f32,
+    muffled: f32,
+    stage: &'static str,
+    heat: f32,
+    streak: usize,
+    in_sight: usize,
+    /// What would be wanted if being low on health didn't count.
+    earned: f32,
+    /// Low on health.
+    hurt: bool,
+}
+
+impl Heard {
+    /// What the music would hear if low health muffled it a little instead of counting towards
+    /// [`State::Peak`](crate::music::State): what's wanted, and how muffled.
+    #[cfg(test)]
+    pub fn hurt_muffles(&self) -> (f32, f32) {
+        const HURT: f32 = 0.35;
+        let muffled = if self.hurt {
+            self.muffled.max(HURT)
+        } else {
+            self.muffled
+        };
+        (self.earned, muffled)
+    }
+
+    /// Low on health while there's a fight, as being low counted towards Peak before.
+    #[cfg(test)]
+    pub fn in_danger(&self) -> bool {
+        self.hurt && self.earned > 0.4
+    }
+
+    /// As in the game, but being low on health is no reason for Peak.
+    #[cfg(test)]
+    pub fn today_earned(&self) -> (f32, f32) {
+        (self.earned, self.muffled)
+    }
+
+    /// One line of the file: the time, then each of these.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    pub fn line(&self, seconds: f32) -> String {
+        format!(
+            "{seconds:.3} {:.3} {:.0} {} {:.3} {} {} {:.3} {}",
+            self.wanted,
+            self.muffled,
+            self.stage,
+            self.heat,
+            self.streak,
+            self.in_sight,
+            self.earned,
+            u8::from(self.hurt),
+        )
+    }
+}
+
+/// With `ORBIFRAG_MUSIC_LOG` set to a file, writes down what the music hears every frame,
+/// so a match can be played back into the music as often as needed: `cargo test -p
+/// orbifrag replay_a_match -- --ignored` does, from the same file.
+#[cfg(not(target_family = "wasm"))]
+fn record(
+    heard: Res<Heard>,
+    time: Res<Time<Real>>,
+    mut file: Local<Option<std::io::BufWriter<std::fs::File>>>,
+    mut tried: Local<bool>,
+) {
+    use std::io::Write;
+    if !*tried {
+        *tried = true;
+        if let Some(path) = std::env::var_os("ORBIFRAG_MUSIC_LOG") {
+            match std::fs::File::create(&path) {
+                Ok(it) => {
+                    info!("Writing what the music hears to {}", path.display());
+                    *file = Some(std::io::BufWriter::new(it));
+                }
+                Err(it) => warn!(
+                    "Can't write what the music hears to {}: {it}",
+                    path.display()
+                ),
+            }
+        }
+    }
+    let Some(out) = file.as_mut() else {
+        return;
+    };
+    let line = writeln!(out, "{}", heard.line(time.elapsed_secs()));
+    if line.and_then(|()| out.flush()).is_err() {
+        *file = None;
+    }
 }
 
 /// Everything but making the music, which tests do themselves.
 pub fn listening(app: &mut App) {
     app.init_resource::<Terrain>()
         .init_resource::<Heat>()
+        .init_resource::<Heard>()
         .add_systems(
             PostUpdate,
             (heat_up, listen).chain().after(crate::view::follow_player),
@@ -148,6 +248,7 @@ fn listen(
     terrain: Res<Terrain>,
     heat: Res<Heat>,
     desk: Res<Desk>,
+    mut heard: ResMut<Heard>,
 ) {
     /// In degrees from where you look.
     const IN_VIEW: f32 = 55.0;
@@ -187,7 +288,24 @@ fn listen(
         streak: heat.kills.len(),
     };
     let dead = me.is_some() && alive.is_none();
-    desk.set_mood(intensity(&situation), if dead { 1.0 } else { 0.0 });
+    let wanted = intensity(&situation);
+    let muffled = if dead { 1.0 } else { 0.0 };
+    desk.set_mood(wanted, muffled);
+    *heard = Heard {
+        wanted,
+        muffled,
+        stage: match situation.stage {
+            Stage::Menu => "menu",
+            Stage::Countdown { .. } => "countdown",
+            Stage::Results => "results",
+            Stage::Playing { .. } => "playing",
+        },
+        heat: situation.heat,
+        streak: situation.streak,
+        in_sight: situation.others.iter().filter(|it| it.1).count(),
+        earned: intensity_of(&situation, false),
+        hurt: hurt(&situation),
+    };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -205,6 +323,11 @@ enum Stage {
     Results,
 }
 
+fn hurt(situation: &Situation) -> bool {
+    const LOW_HEALTH: f32 = 35.0;
+    situation.health.is_some_and(|it| it < LOW_HEALTH)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Situation {
     stage: Stage,
@@ -220,11 +343,16 @@ struct Situation {
 /// How much is going on, from 0 to 1. Against the music's tiers: below 0.1 a drone, from
 /// 0.3 the beat, from 0.55 the fight's take, from 0.8 all of it, and from 0.9 the peak's.
 fn intensity(situation: &Situation) -> f32 {
+    intensity_of(situation, true)
+}
+
+/// Where being low on health counts as a reason for [`State::Peak`](crate::music::State), or
+/// not.
+fn intensity_of(situation: &Situation, low_health_peaks: bool) -> f32 {
     /// In m. Further away, nobody matters yet.
     const FAR: f32 = 80.0;
     /// Where a fight alone tops out.
     const FIGHT: f32 = 0.85;
-    const LOW_HEALTH: f32 = 35.0;
     /// Seconds.
     const LAST_MINUTE: f32 = 60.0;
 
@@ -247,7 +375,7 @@ fn intensity(situation: &Situation) -> f32 {
     };
     let presence = situation.others.iter().map(presence).fold(0.0, f32::max);
     let mut level = (presence + situation.heat).min(FIGHT);
-    if situation.health.is_some_and(|it| it < LOW_HEALTH) && level > 0.4 {
+    if low_health_peaks && hurt(situation) && level > 0.4 {
         level += 0.3;
     }
     level += 0.15 * situation.streak.saturating_sub(1).min(2) as f32;
