@@ -647,6 +647,20 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - Bots do exactly what they did, as the fingerprint of their keys shows: asking which asteroid pulls normalizes only the nearest one's direction, and looking ahead checks the balls around structures before the structures.
 - Left: a bot that makes a plan takes about 1.5 ms, which is what remains of a host's slow frames. When all eight plan in the same tick it's 8 to 12 ms on the server. Less would mean fewer plans tried or a shorter look ahead, which changes how bots move.
 
+## Phase 18: Polish before announcing it (built, needs a look)
+
+- ORBIFRAG in neon tubes, with a black hole for the O: its disk turns, and specks of light spiral in. `client/src/logo.rs` draws it with egui above the menu, as wide as the menu during a match.
+- The web page shows the same shapes as `web/logo.svg`, which the browser animates by itself, also while the game loads. `web/icon.svg` is the tab's icon. Tests write both from `logo.rs` (`ORBIFRAG_WRITE_LOGO=1 cargo test -p orbifrag logo`) and fail when they're out of date.
+- The page has a line about the game, and link previews show `web/preview.png`, which `client/preview/make.sh` draws from the logo in headless Chrome.
+- The start page has a button that downloads the desktop game for this computer: Windows and Linux get their file, others the release page.
+- While the game downloads, a bar under the logo shows how much has come, against the unpacked size that `build.sh` writes to `pkg/size.txt`. The game takes the loading screen away after its third frame.
+- Fullscreen in browsers: the game used to keep F11 from the browser. Now the browser's own fullscreen works, and the browser's settings have a switch for the page's fullscreen, where Chrome keeps Esc for the game's menu. On desktop, F11 switches fullscreen too.
+- Death screen: who got you and with what, the health they have left, when you're back and how many lives you have left.
+- Keys can be changed: Settings, then Keys (or "Change the keys" under the list in the pause menu). Two keys or mouse buttons for each action, kept by name with the other settings. A key can do several things; the keys screen shows those in orange and says what else they do. Esc, F11 and F3 stay where they are.
+- The scoreboard on Tab is a table: place, name, lives and kills, who is dead or out, your own line marked, and how the match stands.
+- Browser input checked in headless Chrome: four keys held at once, all three mouse buttons held together, and keys let go when the page loses focus all reach the game. Nothing found to fix there yet.
+- egui blends faint colours darker than a browser does, so the game makes the glow stronger. That was tuned on a software renderer.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.

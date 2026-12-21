@@ -19,7 +19,11 @@ use orbifrag_core::{
     net::{Chat, Say, SayChannel},
 };
 
-use crate::input::is_captured;
+use crate::{
+    input::is_captured,
+    keys::{self, Action},
+    settings::LocalSettings,
+};
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Typing>()
@@ -100,6 +104,8 @@ pub fn spawn_draft(mut commands: Commands) {
 pub fn type_line(
     mut typing: ResMut<Typing>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    settings: Res<LocalSettings>,
     mut pressed: MessageReader<KeyboardInput>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     mut typed: MessageWriter<Typed>,
@@ -110,8 +116,8 @@ pub fn type_line(
         .collect();
     let Some(line) = &mut typing.0 else {
         // Only while playing, and the key that opens it isn't part of the line.
-        let opens = [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::KeyT];
-        if is_captured(&cursor) && keys.any_just_pressed(opens) {
+        let opens = keys::just_pressed(&settings.keys, Action::Chat, &keys, &mouse);
+        if is_captured(&cursor) && opens {
             typing.0 = Some(String::new());
         }
         return;
@@ -278,6 +284,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<LocalSettings>()
             .add_message::<KeyboardInput>()
             .add_message::<Chat>()
             .add_plugins(plugin)

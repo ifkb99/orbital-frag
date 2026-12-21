@@ -7,7 +7,10 @@ name at the top, or the server picks one for you.
 Windows warns about programs it doesn't know. To start the game anyway, click
 "More info", then "Run anyway".
 
-Controls
+Macs refuse it the first time, because Apple hasn't checked it. Open System
+Settings, Privacy & Security, and click "Open Anyway" next to orbifrag.
+
+Controls (Settings, then Keys, changes them)
   WASD              move
   Space             jump (hold it to keep hopping)
   Shift             jump pak: a burst where the movement keys point
@@ -20,6 +23,7 @@ Controls
   Q, E              roll, with the boots off
   Tab               scores
   Esc               menu
+  F11               fullscreen
 
 Playing on your own network
   One of you clicks "Host a match". The menu then shows an address, and the others

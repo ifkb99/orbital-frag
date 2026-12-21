@@ -29,6 +29,8 @@ pub struct LocalSettings {
     pub address: String,
     /// What others see. Without one, the host picks one.
     pub name: String,
+    /// Which keys do what. Last, because TOML wants tables after everything else.
+    pub keys: crate::keys::Bindings,
 }
 
 pub const SENSITIVITIES: RangeInclusive<f32> = 0.5..=40.0;
@@ -54,6 +56,7 @@ impl Default for LocalSettings {
             // The public server.
             address: "72.62.114.183".into(),
             name: String::new(),
+            keys: default(),
         }
     }
 }

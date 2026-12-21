@@ -4,6 +4,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Orbifrag</title>
+    <meta name="description" content="Deathmatch on asteroids, in the browser. Mag boots, a grapple and rocket jumps." />
+    <meta property="og:title" content="Orbifrag" />
+    <meta property="og:description" content="Deathmatch on asteroids, in the browser. Mag boots, a grapple and rocket jumps." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://orbifrag.nyaaa.fun/" />
+    <!-- Made by preview/make.sh. Link previews need the full address. -->
+    <meta property="og:image" content="https://orbifrag.nyaaa.fun/preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Orbifrag, in neon letters with a black hole for the O" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#010103" />
+    <!-- logo.svg and icon.svg are made by src/logo/tests.rs, from the shapes the game draws. -->
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <style>
       html, body { margin: 0; height: 100%; background: #010103; overflow: hidden; }
       #screen { width: 100%; height: 100%; transform-origin: 0 0; }
@@ -14,19 +28,24 @@
       }
       #status { pointer-events: none; }
       [hidden] { display: none !important; }
-      h1 { margin: 0 0 10px; font-size: 40px; font-weight: 600; }
+      .logo { display: block; width: min(640px, 92vw); height: auto; margin-bottom: 4px; }
+      .pitch { margin: -6px 0 8px; color: #a9b8dc; font-size: 16px; }
       p { margin: 0; min-height: 1.4em; color: #e0b080; font-size: 15px; }
-      button {
-        width: 240px; padding: 12px; border: 1px solid #56607a; border-radius: 6px;
-        background: #141a28; color: inherit; font: inherit; cursor: pointer;
+      button, .button {
+        box-sizing: border-box; width: 240px; padding: 12px; border: 1px solid #56607a; border-radius: 6px;
+        background: #141a28; color: inherit; font: inherit; cursor: pointer; text-decoration: none;
       }
-      button:hover, button:focus-visible { background: #24304a; }
+      button:hover, button:focus-visible, .button:hover, .button:focus-visible { background: #24304a; }
+      .button.download { margin-top: 6px; border-color: #2f7f9c; background: #0e1e28; }
+      .button.download:hover, .button.download:focus-visible { background: #16303e; }
       button:disabled { opacity: 0.5; cursor: default; }
       input {
         box-sizing: border-box; width: 240px; padding: 11px; border: 1px solid #56607a; border-radius: 6px;
         background: #0a0e18; color: inherit; font: inherit; text-align: center;
       }
       small { color: #8891a5; font-size: 14px; }
+      .bar { width: 240px; height: 4px; border-radius: 2px; background: #141a28; overflow: hidden; }
+      .bar > div { width: 0; height: 100%; background: linear-gradient(90deg, #20c8ff, #ff2e63); transition: width 0.2s; }
       a { color: #a9b8dc; }
     </style>
   </head>
@@ -34,23 +53,32 @@
     <!-- src/web_page.rs makes this smaller and stretches it, for slow computers. -->
     <div id="screen"><canvas id="game"></canvas></div>
     <div id="start">
-      <h1>Orbifrag</h1>
+      <img class="logo" src="logo.svg" alt="Orbifrag" width="640" height="90" />
+      <div class="pitch">Deathmatch on asteroids. Mag boots, a grapple and rocket jumps.</div>
       <input id="name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="nickname" />
       <small id="verdict"></small>
       <button id="online" disabled>Play online</button>
       <button id="alone" disabled>Practice alone</button>
       <p id="problem"></p>
-      <!-- The deploy workflow puts these there. -->
-      <small>Runs better as a program:
-        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-windows.zip">Windows</a> ·
-        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a>
+      <!-- The deploy workflow puts these there. The button gets the one for this computer, below. -->
+      <a id="desktop" class="button download" href="https://github.com/ifkb99/orbital-frag/releases/tag/newest">Download the game</a>
+      <small>Runs smoother as a program, for
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-windows.zip">Windows</a>,
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a> and
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-macos.tar.gz">Macs with Apple silicon</a>
       </small>
     </div>
-    <div id="status" hidden>Loading…</div>
+    <!-- The black hole keeps turning while the game loads. src/web_page.rs takes this away
+         once the game has drawn. -->
+    <div id="status" hidden>
+      <img class="logo" src="logo.svg" alt="Orbifrag" width="640" height="90" />
+      <div class="bar"><div id="progress"></div></div>
+      <span id="loading">Loading…</span>
+    </div>
     <script type="module">
       import init from "./pkg/orbifrag.js";
-      const [game, start, problem, status, online, alone, name, verdict] =
-        ["game", "start", "problem", "status", "online", "alone", "name", "verdict"]
+      const [game, start, problem, status, progress, loading, online, alone, name, verdict] =
+        ["game", "start", "problem", "status", "progress", "loading", "online", "alone", "name", "verdict"]
           .map((id) => document.getElementById(id));
       // The game saves it here too, when it's changed in its menu. src/web_page.rs reads it from the canvas.
       const NAME = "orbifrag-name";
@@ -70,24 +98,61 @@
       }
       name.addEventListener("input", judgeName);
       judgeName();
-      // Download it while the player is still choosing.
+      // Download it while the player is still choosing, counting what has come. The server
+      // sends it compressed, and only says how long that is, so build.sh writes how long it
+      // is unpacked, which is what arrives here.
+      let received = 0, total = 0, downloaded = false;
+      fetch("./pkg/size.txt").then((answer) => answer.ok ? answer.text() : "")
+        .then((text) => { total = Number(text) || 0; }).catch(() => {});
+      // A copy is counted, which also keeps the download going. init gets the answer itself,
+      // because browsers only keep the compiled game for next time from a real download.
       const download = fetch("./pkg/orbifrag_bg.wasm");
-      download.catch(() => {}); // Noticed below.
+      download.then(async (answer) => {
+        if (!answer.ok || !answer.body) return;
+        const reader = answer.clone().body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          received += value.length;
+        }
+        downloaded = true;
+      }).catch(() => {}); // Noticed below.
+
+      function showProgress() {
+        if (downloaded) {
+          progress.style.width = "100%";
+          loading.textContent = "Starting…";
+        } else if (total) {
+          const share = Math.min(received / total, 0.99);
+          progress.style.width = `${share * 100}%`;
+          loading.textContent = `Loading… ${Math.floor(share * 100)}%`;
+        } else {
+          loading.textContent = `Loading… ${Math.round(received / 1e6)} MB`;
+        }
+      }
 
       async function play() {
         game.dataset.name = name.value;
         try { localStorage.setItem(NAME, name.value); } catch {}
         start.remove();
         status.hidden = false;
+        // The game takes the loading screen away once it has drawn. If it dies before that,
+        // say so, instead of "Starting…" forever.
+        const failed = () => {
+          if (status.isConnected) loading.textContent = "The game failed to start. The browser console has details.";
+        };
+        window.addEventListener("error", failed);
+        window.addEventListener("unhandledrejection", failed);
+        showProgress();
+        const timer = setInterval(showProgress, 100);
         try {
           await init({ module_or_path: download });
-          status.remove();
+          clearInterval(timer);
         } catch (error) {
+          clearInterval(timer);
           // Bevy leaves its startup function by throwing this on purpose.
-          if (String(error).includes("Using exceptions for control flow")) {
-            status.remove();
-          } else {
-            status.textContent = "The game failed to start. The browser console has details.";
+          if (!String(error).includes("Using exceptions for control flow")) {
+            loading.textContent = "The game failed to start. The browser console has details.";
             throw error;
           }
         }
@@ -144,6 +209,44 @@
         if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
         return (await answer.text()).trim();
       };
+
+      // The game keeps every key from the browser, F11 too. F11 is the browser's own fullscreen,
+      // the best kind, where Esc only frees the mouse. So the game doesn't get to see it.
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "F11") event.stopImmediatePropagation();
+      }, true);
+      // The side buttons on a mouse are keys in the game, not back and forward. Chrome goes
+      // back on a pointerup nobody cancelled, as the game cancels pointerdown, so there are no
+      // mouse events.
+      for (const kind of ["pointerdown", "pointerup", "mousedown", "mouseup", "auxclick"]) {
+        window.addEventListener(kind, (event) => {
+          if (event.button === 3 || event.button === 4) event.preventDefault();
+        }, true);
+      }
+      // The game's menu asks for fullscreen for the page instead (src/web_page.rs), because a
+      // page can't ask for the browser's. Esc would leave it, so Esc stays the game's menu where
+      // the browser allows, as Chrome does: holding Esc leaves.
+      document.addEventListener("fullscreenchange", () => {
+        if (document.fullscreenElement) navigator.keyboard?.lock?.(["Escape"]).catch(() => {});
+        else navigator.keyboard?.unlock?.();
+      });
+
+      // Phones keep the link to the release, which lists what there is. iPads say they're Macs,
+      // but have touch screens. Macs with Intel chips can't tell themselves apart, so the
+      // button says which Macs it's for.
+      const desktop = document.getElementById("desktop");
+      const system = navigator.userAgentData?.platform || navigator.userAgent;
+      const NEWEST = "https://github.com/ifkb99/orbital-frag/releases/download/newest/";
+      if (/Windows/i.test(system)) {
+        desktop.href = NEWEST + "orbifrag-windows.zip";
+        desktop.textContent = "Download for Windows";
+      } else if (/Linux/i.test(system) && !/Android/i.test(system)) {
+        desktop.href = NEWEST + "orbifrag-linux.tar.gz";
+        desktop.textContent = "Download for Linux";
+      } else if (/Mac/i.test(system) && navigator.maxTouchPoints < 2) {
+        desktop.href = NEWEST + "orbifrag-macos.tar.gz";
+        desktop.textContent = "Download for Mac (Apple silicon)";
+      }
 
       alone.onclick = play;
       online.onclick = async () => {

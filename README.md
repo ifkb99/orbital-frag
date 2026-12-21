@@ -5,11 +5,13 @@ nearest; turn them off and you drift with all the speed you had, so the fights h
 in between. A jump pak and a grapple get you across the gaps. You fight with a rocket launcher, a shotgun and a
 machine gun. Bots fill in when friends aren't around.
 
-**Play:** open https://orbifrag.nyaaa.fun in a browser, or download the desktop version for Windows or Linux from
-there. Both join the same public server. The menu says when a new version is out: the desktop version updates
+**Play:** open https://orbifrag.nyaaa.fun in a browser, or download the desktop version for Windows, Linux or Macs
+with Apple silicon from there. Both join the same public server. The menu says when a new version is out: the desktop version updates
 itself and starts again, and the browser loads the page again.
 
 ## Controls
+
+The usual keys. Settings, then Keys, changes them: two for each action, keyboard or mouse.
 
 | Key | |
 |---|---|
@@ -25,6 +27,7 @@ itself and starts again, and the browser loads the page again.
 | Tab | scores |
 | Enter, T | chat: Enter sends, Esc closes (in the browser, Esc also opens the menu). `/mute NAME` hides what someone says, `/unmute NAME` shows it again |
 | Esc | menu |
+| F11 | fullscreen |
 
 ## Playing with friends
 
@@ -59,6 +62,26 @@ cargo play practice      # straight into practice
 cargo serve              # a server, with the same settings files
 cargo test               # everything; the network tests run in real time
 ```
+
+### On a Mac
+
+The download is for Macs with Apple silicon (M1 or newer). Apple hasn't checked it, so the first start is refused:
+open System Settings, Privacy & Security, and click "Open Anyway" next to orbifrag. Or, in Terminal, in the folder
+it was unpacked to: `xattr -dr com.apple.quarantine orbifrag`.
+
+To build it yourself, on any Mac, Intel ones too:
+
+```sh
+xcode-select --install                                           # Apple's compilers, once
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust, once
+git clone https://github.com/ifkb99/orbital-frag && cd orbital-frag
+downloads/macos.sh
+```
+
+The game is then in `target/macos/orbifrag`: start `orbifrag` in that folder, from Finder or Terminal. The folder
+is also packed as `target/orbifrag-macos.tar.gz`, the same as the download. A game you build doesn't look for
+updates: `git pull` and build again. Everyone needs the same version to play together. `cargo play` works on a Mac
+too.
 
 `cargo play` and `cargo serve` build with the `dev` feature, which adds the debug menu: every setting as a slider,
 what the bots are thinking, and how long each frame takes. `client/web/build.sh` builds the browser version.

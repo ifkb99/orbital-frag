@@ -17,7 +17,12 @@ use orbifrag_core::{
     weapons::Weapon,
 };
 
-use crate::{look, settings::LocalSettings, view::Watched};
+use crate::{
+    keys::{Action, Actions},
+    look,
+    settings::LocalSettings,
+    view::Watched,
+};
 
 /// The local player's devices. The simulation doesn't need this plugin.
 pub fn plugin(app: &mut App) {
@@ -107,10 +112,6 @@ fn notice_browser_release(
     *was_locked = locked;
 }
 
-fn axis(keys: &ButtonInput<KeyCode>, negative: KeyCode, positive: KeyCode) -> f32 {
-    f32::from(keys.pressed(positive)) - f32::from(keys.pressed(negative))
-}
-
 /// Level, and facing the middle of things.
 fn towards_the_middle(place: Vec3, up: Vec3, middle: Vec3) -> Quat {
     let ahead = (middle - place).reject_from(up);
@@ -120,8 +121,7 @@ fn towards_the_middle(place: Vec3, up: Vec3, middle: Vec3) -> Quat {
 pub fn read_keys(
     mut input: ResMut<Controls>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    actions: Actions,
     typing: Option<Res<crate::chat::Typing>>,
     mut may_fire: Local<bool>,
 ) {
@@ -136,33 +136,28 @@ pub fn read_keys(
         *may_fire = false;
         return;
     }
-    // At a low frame rate, a quick click or tap can start and end within one frame.
-    let clicked = mouse.pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Left);
+    let clicked = actions.held(Action::Fire);
     // The click that starts the game shouldn't also shoot, so wait for it to end.
     *may_fire |= !clicked;
     input.fire = *may_fire && clicked;
-    if keys.just_pressed(KeyCode::Digit1) {
-        input.weapon = Weapon::RocketLauncher;
+    for (action, weapon) in [
+        (Action::RocketLauncher, Weapon::RocketLauncher),
+        (Action::Shotgun, Weapon::Shotgun),
+        (Action::MachineGun, Weapon::MachineGun),
+    ] {
+        if actions.just_pressed(action) {
+            input.weapon = weapon;
+        }
     }
-    if keys.just_pressed(KeyCode::Digit2) {
-        input.weapon = Weapon::Shotgun;
-    }
-    if keys.just_pressed(KeyCode::Digit3) {
-        input.weapon = Weapon::MachineGun;
-    }
-    input.reload = keys.pressed(KeyCode::KeyR) || keys.just_pressed(KeyCode::KeyR);
+    input.reload = actions.held(Action::Reload);
     input.movement = Vec2::new(
-        axis(&keys, KeyCode::KeyA, KeyCode::KeyD),
-        axis(&keys, KeyCode::KeyS, KeyCode::KeyW),
+        actions.axis(Action::Right, Action::Left),
+        actions.axis(Action::Forward, Action::Back),
     );
-    input.jump = keys.pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Space);
-    let shift = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
-    input.pak = keys.any_pressed(shift) || keys.any_just_pressed(shift);
-    input.grapple = keys.pressed(KeyCode::KeyC)
-        || keys.just_pressed(KeyCode::KeyC)
-        || mouse.pressed(MouseButton::Middle)
-        || mouse.just_pressed(MouseButton::Middle);
-    if mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyF) {
+    input.jump = actions.held(Action::Jump);
+    input.pak = actions.held(Action::Pak);
+    input.grapple = actions.held(Action::Grapple);
+    if actions.just_pressed(Action::Boots) {
         input.boots = !input.boots;
     }
 }
@@ -175,7 +170,7 @@ fn look_around(
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     field: AsteroidField,
     map: Res<Map>,
-    keys: Res<ButtonInput<KeyCode>>,
+    actions: Actions,
     mouse_motion: Res<AccumulatedMouseMotion>,
     settings: Res<LocalSettings>,
     time: Res<Time>,
@@ -215,7 +210,7 @@ fn look_around(
     let Some(attraction) = attraction else {
         *last_up = None;
         let roll = if captured && !typing.is_some_and(|it| it.is_open()) {
-            axis(&keys, KeyCode::KeyE, KeyCode::KeyQ)
+            actions.axis(Action::RollLeft, Action::RollRight)
                 * settings.roll_speed.to_radians()
                 * time.delta_secs()
         } else {
@@ -260,6 +255,7 @@ mod tests {
         for quick in [false, true] {
             let mut app = App::new();
             app.init_resource::<Controls>()
+                .init_resource::<LocalSettings>()
                 .init_resource::<ButtonInput<KeyCode>>()
                 .init_resource::<ButtonInput<MouseButton>>()
                 .add_systems(Update, (capture_mouse, read_keys).chain());
@@ -278,6 +274,7 @@ mod tests {
     fn keys_type_instead_of_play_while_chat_is_open() {
         let mut app = App::new();
         app.init_resource::<Controls>()
+            .init_resource::<LocalSettings>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .insert_resource(crate::chat::Typing(Some(String::new())))
@@ -313,12 +310,42 @@ mod tests {
     }
 
     #[test]
+    fn a_key_on_two_actions_does_both() {
+        use crate::keys::Button;
+        let mut settings = LocalSettings::default();
+        // F is also the mag boots' key.
+        settings
+            .keys
+            .set(Action::Fire, 1, Button::Key(KeyCode::KeyF));
+        let mut app = App::new();
+        app.init_resource::<Controls>()
+            .insert_resource(settings)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Update, read_keys);
+        let mut cursor = CursorOptions::default();
+        set_captured(&mut cursor, true);
+        app.world_mut().spawn((PrimaryWindow, cursor));
+        app.update();
+        let boots = app.world().resource::<Controls>().boots;
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyF);
+        app.update();
+        let controls = app.world().resource::<Controls>();
+        assert!(controls.fire);
+        assert_eq!(controls.boots, !boots);
+    }
+
+    #[test]
     fn players_come_back_with_their_boots_on() {
         let mut app = App::new();
         app.init_resource::<Controls>()
             .init_resource::<Watched>()
             .init_resource::<Map>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<AccumulatedMouseMotion>()
             .init_resource::<LocalSettings>()
             .init_resource::<Time>()
