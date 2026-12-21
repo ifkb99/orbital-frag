@@ -101,7 +101,7 @@ impl Default for Tuning {
             pak_item_refill: 4.0,
             grapple_range: 25.0,
             grapple_delay: 1.0,
-            weapon_switch: 0.75,
+            weapon_switch: 0.5,
             rocket_speed: 50.0,
             rocket_delay: 0.8,
             rocket_damage: 90.0,
