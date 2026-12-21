@@ -790,8 +790,9 @@ fn everyone_hears_what_people_say() {
         assert_eq!(heard(&game, machine), both, "on machine {machine}");
     }
 
-    // A flood: a few lines go through, then one warning, to them alone.
-    for line in 0..10 {
+    // A flood, as only a changed game can send: a few lines go through, then one warning, to
+    // them alone.
+    for line in 0..2000 {
         say(&mut game, 2, &format!("spam {line}"));
     }
     game.run(1.0);

@@ -140,6 +140,26 @@ fn standing() -> Game {
     game
 }
 
+/// A changed game can send any 8 bytes as its input, every tick. Whatever they are, the
+/// player stays somewhere real, and the world goes on.
+#[test]
+fn nonsense_inputs_keep_everything_real() {
+    let mut game = standing();
+    let mut state = 0x2545_f491_4f6c_dd1d;
+    for _ in 0..30 * 64 {
+        let nonsense =
+            crate::controls::unpacked(crate::controls::scrambled(&mut state).to_le_bytes());
+        game.input(|input| *input = nonsense);
+        game.run(1.0 / 64.0);
+        let world = game.app.world_mut();
+        let mut bodies = world.query::<(&Position, &LinearVelocity)>();
+        for (position, velocity) in bodies.iter(world) {
+            assert!(position.0.is_finite() && velocity.0.is_finite());
+        }
+        assert!(game.velocity().length() < 1000.0, "{}", game.velocity());
+    }
+}
+
 #[test]
 fn standing_still_stays_put() {
     let mut game = standing();

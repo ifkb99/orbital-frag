@@ -132,6 +132,21 @@ impl From<PlayerInput> for Packed {
     }
 }
 
+/// What these 8 bytes would mean, if anyone sent them. For tests that send nonsense.
+#[cfg(test)]
+pub(crate) fn unpacked(bytes: [u8; 8]) -> PlayerInput {
+    Packed(bytes).into()
+}
+
+/// Different every call, the same every run: for tests that try all kinds of numbers.
+#[cfg(test)]
+pub(crate) fn scrambled(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
 impl From<Packed> for PlayerInput {
     /// Whatever anyone sends becomes something a player could do.
     fn from(packed: Packed) -> Self {
@@ -224,6 +239,16 @@ mod tests {
         ] {
             let input = PlayerInput::from(Packed(packed));
             assert!(input.look.is_normalized() && input.movement.abs().max_element() <= 1.0);
+        }
+        // And a million more, of every kind.
+        let mut state = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..1_000_000 {
+            let input = unpacked(scrambled(&mut state).to_le_bytes());
+            assert!(
+                input.look.is_finite() && input.look.is_normalized(),
+                "{input:?}"
+            );
+            assert!(input.movement.is_finite() && input.movement.abs().max_element() <= 1.0);
         }
     }
 }

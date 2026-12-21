@@ -370,36 +370,38 @@ fn pass_on_chat(
             (allowance.lines + (now - allowance.since) / SECONDS_A_LINE).min(LINES_AT_ONCE);
         allowance.since = now;
         for Say { text } in said {
-            let Some(text) = clean_line(&text) else {
-                continue;
-            };
-            let chat = if allowance.lines >= 1.0 {
-                allowance.lines -= 1.0;
-                allowance.warned = false;
-                info!("{name}: {text}");
-                Chat {
-                    from: Some(name.clone()),
-                    text,
-                }
-            } else if !allowance.warned {
-                allowance.warned = true;
-                info!("{name} is saying too much");
-                let warning = Chat {
-                    from: None,
-                    text: "Too fast. Wait a moment before you say more.".into(),
-                };
-                // Only to them.
-                if here {
-                    shown.write(warning);
-                } else if let Some(remote) = remote {
-                    let them = NetworkTarget::Single(remote.0);
-                    if let Err(error) = sender.send::<_, ChatChannel>(&warning, *server, &them) {
-                        error!("Can't warn {name}: {error}");
+            // Over the allowance, a line costs nothing more than receiving it, however many
+            // a changed game sends.
+            if allowance.lines < 1.0 {
+                if !allowance.warned {
+                    allowance.warned = true;
+                    info!("{name} is saying too much");
+                    let warning = Chat {
+                        from: None,
+                        text: "Too fast. Wait a moment before you say more.".into(),
+                    };
+                    // Only to them.
+                    if here {
+                        shown.write(warning);
+                    } else if let Some(remote) = remote {
+                        let them = NetworkTarget::Single(remote.0);
+                        if let Err(error) = sender.send::<_, ChatChannel>(&warning, *server, &them)
+                        {
+                            error!("Can't warn {name}: {error}");
+                        }
                     }
                 }
                 continue;
-            } else {
+            }
+            let Some(text) = clean_line(&text) else {
                 continue;
+            };
+            allowance.lines -= 1.0;
+            allowance.warned = false;
+            info!("{name}: {text}");
+            let chat = Chat {
+                from: Some(name.clone()),
+                text,
             };
             if let Err(error) = sender.send::<_, ChatChannel>(&chat, *server, &NetworkTarget::All) {
                 error!("Can't pass on what {name} said: {error}");
