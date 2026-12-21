@@ -163,13 +163,15 @@ const MAKE_WAY: f32 = 0.45;
 const MUSIC_MAKES_WAY: f32 = 0.7;
 
 impl Mixing {
-    /// Which take the music is playing, once it has started.
-    #[cfg(test)]
-    pub fn music_state(&self) -> Option<crate::music::State> {
-        self.music.as_ref().map(|it| it.state())
+    pub fn both_ears(&mut self) -> [f32; 2] {
+        let music = self.music();
+        let [mixed] = self.mix([music]);
+        mixed
     }
 
-    pub fn both_ears(&mut self) -> [f32; 2] {
+    /// The world and the news under each of several musics, each made way for as the one
+    /// music would be: to compare them in one go.
+    pub fn mix<const N: usize>(&mut self, musics: [[f32; 2]; N]) -> [[f32; 2]; N] {
         /// In samples: every 1.5 ms.
         const LOOK_EVERY: u32 = 64;
         /// How much quieter "just now" gets with each sample: to a third in 0.15 s.
@@ -216,11 +218,12 @@ impl Mixing {
 
         let wanted = f32::from_bits(self.shared.volume.load(Relaxed));
         self.volume += (wanted - self.volume) * FOLLOW;
-        let music = self.music();
         // Out of the way of the news like the world, and a little out of the world's way.
         let under_world = 1.0 - (1.0 - MUSIC_MAKES_WAY) * (self.world / WORLD_CEILING).min(1.0);
-        let music = music.map(|side| side * way * under_world);
-        [0, 1].map(|ear| round_off(world[ear] * squeeze + news[ear] + music[ear]) * self.volume)
+        musics.map(|music| {
+            let music = music.map(|side| side * way * under_world);
+            [0, 1].map(|ear| round_off(world[ear] * squeeze + news[ear] + music[ear]) * self.volume)
+        })
     }
 
     /// Silence costs nothing: it waits where it was until it's heard again.

@@ -51,15 +51,51 @@ pub struct Heard {
     heat: f32,
     streak: usize,
     in_sight: usize,
+    /// What would be wanted if being low on health didn't count.
+    earned: f32,
+    /// Low on health.
+    hurt: bool,
 }
 
 impl Heard {
+    /// What the music would hear if low health muffled it a little instead of counting towards
+    /// [`State::Peak`](crate::music::State): what's wanted, and how muffled.
+    #[cfg(test)]
+    pub fn hurt_muffles(&self) -> (f32, f32) {
+        const HURT: f32 = 0.35;
+        let muffled = if self.hurt {
+            self.muffled.max(HURT)
+        } else {
+            self.muffled
+        };
+        (self.earned, muffled)
+    }
+
+    /// Low on health while there's a fight, as being low counted towards Peak before.
+    #[cfg(test)]
+    pub fn in_danger(&self) -> bool {
+        self.hurt && self.earned > 0.4
+    }
+
+    /// As in the game, but being low on health is no reason for Peak.
+    #[cfg(test)]
+    pub fn today_earned(&self) -> (f32, f32) {
+        (self.earned, self.muffled)
+    }
+
     /// One line of the file: the time, then each of these.
     #[cfg_attr(target_family = "wasm", expect(dead_code))]
     pub fn line(&self, seconds: f32) -> String {
         format!(
-            "{seconds:.3} {:.3} {:.0} {} {:.3} {} {}",
-            self.wanted, self.muffled, self.stage, self.heat, self.streak, self.in_sight,
+            "{seconds:.3} {:.3} {:.0} {} {:.3} {} {} {:.3} {}",
+            self.wanted,
+            self.muffled,
+            self.stage,
+            self.heat,
+            self.streak,
+            self.in_sight,
+            self.earned,
+            u8::from(self.hurt),
         )
     }
 }
@@ -267,6 +303,8 @@ fn listen(
         heat: situation.heat,
         streak: situation.streak,
         in_sight: situation.others.iter().filter(|it| it.1).count(),
+        earned: intensity_of(&situation, false),
+        hurt: hurt(&situation),
     };
 }
 
@@ -285,6 +323,11 @@ enum Stage {
     Results,
 }
 
+fn hurt(situation: &Situation) -> bool {
+    const LOW_HEALTH: f32 = 35.0;
+    situation.health.is_some_and(|it| it < LOW_HEALTH)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Situation {
     stage: Stage,
@@ -300,11 +343,16 @@ struct Situation {
 /// How much is going on, from 0 to 1. Against the music's tiers: below 0.1 a drone, from
 /// 0.3 the beat, from 0.55 the fight's take, from 0.8 all of it, and from 0.9 the peak's.
 fn intensity(situation: &Situation) -> f32 {
+    intensity_of(situation, true)
+}
+
+/// Where being low on health counts as a reason for [`State::Peak`](crate::music::State), or
+/// not.
+fn intensity_of(situation: &Situation, low_health_peaks: bool) -> f32 {
     /// In m. Further away, nobody matters yet.
     const FAR: f32 = 80.0;
     /// Where a fight alone tops out.
     const FIGHT: f32 = 0.85;
-    const LOW_HEALTH: f32 = 35.0;
     /// Seconds.
     const LAST_MINUTE: f32 = 60.0;
 
@@ -327,7 +375,7 @@ fn intensity(situation: &Situation) -> f32 {
     };
     let presence = situation.others.iter().map(presence).fold(0.0, f32::max);
     let mut level = (presence + situation.heat).min(FIGHT);
-    if situation.health.is_some_and(|it| it < LOW_HEALTH) && level > 0.4 {
+    if low_health_peaks && hurt(situation) && level > 0.4 {
         level += 0.3;
     }
     level += 0.15 * situation.streak.saturating_sub(1).min(2) as f32;

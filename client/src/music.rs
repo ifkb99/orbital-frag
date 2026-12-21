@@ -547,15 +547,137 @@ impl State {
     const FIGHT: f32 = TIERS[2];
     const PEAK: f32 = 0.9;
 
-    fn wanted(level: f32, now: Self) -> Self {
+    fn wanted(level: f32, now: Self, rules: Rules) -> Self {
         let line = |state: Self, at: f32| if now >= state { at - HYSTERESIS } else { at };
-        if level >= line(Self::Peak, Self::PEAK) {
+        let peak = if now == Self::Peak {
+            rules.leave_peak
+        } else {
+            Self::PEAK
+        };
+        if level >= peak {
             Self::Peak
         } else if level >= line(Self::Fight, Self::FIGHT) {
             Self::Fight
         } else {
             Self::Calm
         }
+    }
+}
+
+/// When the music leaves [`State::Peak`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rules {
+    /// Below this, it goes back down.
+    pub leave_peak: f32,
+    /// In seconds: it never leaves sooner.
+    pub stay_in_peak: f32,
+    /// In seconds, from one take to the next.
+    pub fade_in: f32,
+    pub fade_out: f32,
+    /// Whether the take that leaves goes on playing while it fades, or only rings out.
+    pub plays_through: bool,
+}
+
+impl Rules {
+    /// Leaves as soon as the fight is a little less than the most there is.
+    pub const TODAY: Self = Self {
+        leave_peak: State::PEAK - HYSTERESIS,
+        stay_in_peak: 0.0,
+        fade_in: 0.005,
+        fade_out: 1.5,
+        plays_through: false,
+    };
+    /// Stays a while, and until the fight is clearly winding down.
+    #[cfg(test)]
+    pub const STICKY: Self = Self {
+        leave_peak: 0.7,
+        stay_in_peak: 20.0,
+        ..Self::TODAY
+    };
+    /// The same, but the take that leaves plays on while it fades, and the next fades in.
+    #[cfg(test)]
+    pub const CROSSFADE: Self = Self {
+        fade_in: 1.0,
+        fade_out: 2.0,
+        plays_through: true,
+        ..Self::STICKY
+    };
+}
+
+/// Low on health in a fight, on top of whatever take plays: a heartbeat on its beat, two
+/// high notes a semitone apart like ringing ears, and the rest quieter and as if through a
+/// helmet. It comes and goes at any
+/// moment, as it seldom lasts longer than a few seconds.
+struct Danger {
+    wanted: bool,
+    /// How far in, from 0 to 1.
+    level: f32,
+    /// In samples, since the last heartbeat.
+    since: u32,
+    /// Which beat of the take had the last one.
+    beat: u64,
+    phases: [f32; 2],
+}
+
+impl Danger {
+    /// How muffled everything else gets.
+    const MUFFLE: f32 = 0.6;
+    /// How much quieter.
+    const DUCK: f32 = 0.5;
+
+    fn new() -> Self {
+        Self {
+            wanted: false,
+            level: 0.0,
+            since: u32::MAX,
+            beat: u64::MAX,
+            phases: [0.0; 2],
+        }
+    }
+
+    /// `clock` is in samples since the take started, and `beat` how long one of its beats
+    /// is: the heart beats on every beat, or every other one at a fast tempo.
+    fn next(&mut self, clock: u64, beat: f32) -> f32 {
+        /// In seconds.
+        const COMES: f32 = 0.15;
+        const GOES: f32 = 1.0;
+        /// Between the two thumps of a heartbeat, in seconds.
+        const DUB: f32 = 0.17;
+
+        let (to, rate) = if self.wanted {
+            (1.0, COMES)
+        } else {
+            (0.0, GOES)
+        };
+        self.level += (to - self.level) / (rate * SR);
+        if self.level < 1e-4 {
+            self.since = u32::MAX;
+            return 0.0;
+        }
+        let every = if beat < 0.4 * SR { 2.0 * beat } else { beat };
+        let now = (clock as f64 / f64::from(every)) as u64;
+        if now != self.beat {
+            self.beat = now;
+            self.since = 0;
+        }
+        let t = self.since as f32 / SR;
+        self.since = self.since.saturating_add(1);
+        // A thump that falls from 70 Hz to 45.
+        let thump = |t: f32| {
+            if t < 0.0 {
+                return 0.0;
+            }
+            let phase = 45.0 * t + 25.0 * 0.03 * (1.0 - (-t / 0.03).exp());
+            (TAU * phase).sin() * (-t / 0.09).exp()
+        };
+        // Driven hard, so that small speakers hear its overtones.
+        let heart = (3.0 * (thump(t) + 0.7 * thump(t - DUB))).tanh();
+        let mut ringing = 0.0;
+        for (phase, pitch) in self.phases.iter_mut().zip([1760.0, 1864.66]) {
+            *phase = (*phase + pitch / SR).fract();
+            ringing += (TAU * *phase).sin();
+        }
+        self.level * (0.7 * heart + 0.035 * ringing)
     }
 }
 
@@ -567,6 +689,9 @@ pub struct Conductor {
     /// Which band plays each state.
     takes: [usize; 3],
     state: State,
+    rules: Rules,
+    /// In samples, since it changed state.
+    stayed: u32,
     playing: usize,
     /// Fades out while it rings, with how loud it still is.
     leaving: Option<(usize, f32)>,
@@ -578,6 +703,7 @@ pub struct Conductor {
     /// A cymbal backwards, and how far into it.
     swell: Vec<f32>,
     swelling: Option<usize>,
+    danger: Danger,
 }
 
 impl Conductor {
@@ -599,6 +725,8 @@ impl Conductor {
             bands,
             takes,
             state: State::Calm,
+            rules: Rules::TODAY,
+            stayed: 0,
             playing: takes[0],
             leaving: None,
             entering: 1.0,
@@ -606,7 +734,14 @@ impl Conductor {
             mood: Mood::default(),
             swell,
             swelling: None,
+            danger: Danger::new(),
         }
+    }
+
+    /// Low on health in a fight.
+    #[cfg(test)]
+    pub fn in_danger(&mut self, danger: bool) {
+        self.danger.wanted = danger;
     }
 
     #[cfg(test)]
@@ -614,20 +749,24 @@ impl Conductor {
         self.state
     }
 
+    #[cfg(test)]
+    pub fn with_rules(mut self, rules: Rules) -> Self {
+        self.rules = rules;
+        self
+    }
+
     /// The next sample for each ear, like [`Band::next`].
     pub fn next(&mut self, wanted: f32, muffled: f32) -> [f32; 2] {
-        /// In seconds.
-        const RING_OUT: f32 = 1.5;
-        const CLICKLESS: f32 = 0.005;
-
         self.mood.follow(wanted, muffled);
         let band = &self.bands[self.playing];
         // Decided a beat ahead, so that the cymbal can swell into it.
         let beat = band.tick_length() * (WHOLE / 4) as f32;
         let left = band.left_in_bar();
         if self.next.is_none() && left <= beat {
-            let wanted = State::wanted(self.mood.level, self.state);
-            if wanted > self.state || (wanted < self.state && band.ends_phrase()) {
+            let wanted = State::wanted(self.mood.level, self.state, self.rules);
+            let stayed = self.stayed as f32 / SR;
+            let may_leave = self.state != State::Peak || stayed >= self.rules.stay_in_peak;
+            if wanted > self.state || (wanted < self.state && band.ends_phrase() && may_leave) {
                 self.next = Some(wanted);
                 if wanted > self.state {
                     self.swelling = Some(self.swell.len().saturating_sub(left as usize));
@@ -639,9 +778,12 @@ impl Conductor {
         {
             self.next = None;
             self.state = state;
+            self.stayed = 0;
             let take = self.takes[state as usize];
             if take != self.playing {
-                self.bands[self.playing].hush();
+                if !self.rules.plays_through {
+                    self.bands[self.playing].hush();
+                }
                 self.leaving = Some((self.playing, 1.0));
                 self.playing = take;
                 self.bands[take].enter(self.mood);
@@ -649,19 +791,36 @@ impl Conductor {
             }
         }
 
-        let mood = self.mood;
+        self.stayed = self.stayed.saturating_add(1);
+        let mut mood = self.mood;
+        mood.muffle = mood.muffle.max(Danger::MUFFLE * self.danger.level);
         let band = &mut self.bands[self.playing];
+        let heart = self
+            .danger
+            .next(band.clock, band.tick_length() * (WHOLE / 4) as f32);
         band.mood = mood;
-        self.entering = (self.entering + 1.0 / (CLICKLESS * SR)).min(1.0);
-        let mut out = band.step().map(|it| it * self.entering);
+        // Equal loudness all the way through, when both play.
+        let curve = |it: f32| {
+            if self.rules.plays_through {
+                (it * PI / 2.0).sin()
+            } else {
+                it
+            }
+        };
+        self.entering = (self.entering + 1.0 / (self.rules.fade_in * SR)).min(1.0);
+        let entering = curve(self.entering);
+        let duck = 1.0 - Danger::DUCK * self.danger.level;
+        let mut out = band.step().map(|it| it * entering * duck + heart);
         if let Some((i, loudness)) = &mut self.leaving {
             let band = &mut self.bands[*i];
             band.mood = mood;
             let [left, right] = band.step();
-            out[0] += left * *loudness;
-            out[1] += right * *loudness;
-            *loudness -= 1.0 / (RING_OUT * SR);
+            let gain = curve(*loudness) * duck;
+            out[0] += left * gain;
+            out[1] += right * gain;
+            *loudness -= 1.0 / (self.rules.fade_out * SR);
             if *loudness <= 0.0 {
+                band.hush();
                 self.leaving = None;
             }
         }

@@ -3,8 +3,11 @@
 //! game. `cargo test -p orbifrag record_rounds_with_bots -- --ignored --nocapture`
 //!
 //! Writes what the music heard to `target/sounds/match.log`, in the form the game writes
-//! with `ORBIFRAG_MUSIC_LOG`, what you'd have heard to `bot-match.wav`, and what happened
-//! when to `bot-match.txt`. `ORBIFRAG_ROUNDS` and `ORBIFRAG_MATCH_MINUTES` change how much.
+//! with `ORBIFRAG_MUSIC_LOG`, and what happened when to `bot-match.txt`. What you'd have
+//! heard goes to one file for each way the music could follow the match: `bot-match-a.wav`
+//! as it does today, `-b` staying in Peak a while, and `-c` too, with low health
+//! muffling it instead of being a reason for Peak. `ORBIFRAG_ROUNDS` and
+//! `ORBIFRAG_MATCH_MINUTES` change how much.
 
 use avian3d::prelude::*;
 use bevy::{audio::Decodable, prelude::*, time::TimeUpdateStrategy};
@@ -23,7 +26,7 @@ use orbifrag_core::{
 };
 
 use crate::{
-    music::Conductor,
+    music::{Conductor, Rules, State},
     play::{Mode, Play},
     settings::LocalSettings,
     sound,
@@ -31,6 +34,15 @@ use crate::{
     synth,
     voice::{Desk, Mixing},
 };
+
+/// Each way to follow the match: its letter, its rules, what it hears, and whether low
+/// health in a fight has a sound of its own.
+type Hears = fn(&Heard) -> (f32, f32);
+const WAYS: [(&str, Rules, Hears, bool); 3] = [
+    ("c", Rules::STICKY, Heard::hurt_muffles, false),
+    ("d", Rules::STICKY, Heard::today_earned, true),
+    ("e", Rules::CROSSFADE, Heard::today_earned, true),
+];
 
 /// Your keys are whatever the bot in your place would press.
 fn autopilot(me: Single<&Bot, With<LocalPlayer>>, mut controls: ResMut<Controls>) {
@@ -87,25 +99,39 @@ fn record_rounds_with_bots() {
     app.cleanup();
     app.world_mut()
         .spawn((Camera3d::default(), Transform::default()));
-    app.world()
-        .resource::<Desk>()
-        .start_music(Conductor::new(soundtrack::CALM));
     let mut ears: Mixing = app.world().resource::<Desk>().decoder();
+    let music_volume = LocalSettings::default().music.powi(2);
+    let mut bands = WAYS.map(|(_, rules, ..)| Conductor::new(soundtrack::CALM).with_rules(rules));
 
     let mut seconds = 0.0_f64;
     // A tick of the game, and the sound of it.
-    let step = |app: &mut App, ears: &mut Mixing, heard: &mut Vec<f32>, seconds: &mut f64| {
+    let mut step = |app: &mut App, heard: &mut [Vec<f32>; 3], seconds: &mut f64| {
         app.update();
         *seconds += tick.as_secs_f64();
         let wanted = (*seconds * f64::from(synth::RATE)).round() as usize * 2;
-        while heard.len() < wanted {
-            heard.extend(ears.both_ears());
+        let now = app.world().resource::<Heard>();
+        let hears = WAYS.map(|(_, _, hears, _)| hears(now));
+        let danger = now.in_danger();
+        for (band, (.., has_danger)) in bands.iter_mut().zip(WAYS) {
+            band.in_danger(has_danger && danger);
         }
+        while heard[0].len() < wanted {
+            let mut i = 0;
+            let musics = bands.each_mut().map(|band| {
+                let (wanted, muffled) = hears[i];
+                i += 1;
+                band.next(wanted, muffled).map(|it| it * music_volume)
+            });
+            for (heard, mixed) in heard.iter_mut().zip(ears.mix(musics)) {
+                heard.extend(mixed);
+            }
+        }
+        bands.each_ref().map(Conductor::state)
     };
-    let mut heard = Vec::new();
+    let mut heard = [Vec::new(), Vec::new(), Vec::new()];
     // The host and you.
     for _ in 0..(5.0 * STEPS as f32) as usize {
-        step(&mut app, &mut ears, &mut heard, &mut seconds);
+        step(&mut app, &mut heard, &mut seconds);
         let world = app.world_mut();
         if world
             .query_filtered::<(), With<LocalPlayer>>()
@@ -129,12 +155,24 @@ fn record_rounds_with_bots() {
 
     let mut log = String::new();
     let mut list = String::new();
-    let (mut phase, mut state, mut dead) = (String::new(), None, false);
+    let (mut phase, mut states, mut dead) = (String::new(), [State::Calm; 3], false);
+    // How long each stayed in each state, in seconds.
+    let mut stays: [Vec<(State, f64)>; 3] = Default::default();
+    let mut since = [0.0; 3];
     let mut results = 0;
     let longest = f64::from(tuning.match_minutes + 1.0) * 60.0 * rounds as f64 + 120.0;
     let started = std::time::Instant::now();
     while seconds < longest {
-        step(&mut app, &mut ears, &mut heard, &mut seconds);
+        let now_states = step(&mut app, &mut heard, &mut seconds);
+        for (i, (now, was)) in now_states.iter().zip(&mut states).enumerate() {
+            if now != was {
+                let letter = WAYS[i].0;
+                list += &format!("{seconds:7.1} s    {letter}: {now:?}\n");
+                stays[i].push((*was, seconds - since[i]));
+                since[i] = seconds;
+                *was = *now;
+            }
+        }
         let world = app.world_mut();
         let now = world
             .query::<&Phase>()
@@ -172,12 +210,31 @@ fn record_rounds_with_bots() {
         }
         log += &world.resource::<Heard>().line(seconds as f32);
         log.push('\n');
-        let music = ears.music_state();
-        if music.is_some() && music != state {
-            state = music;
-            list += &format!("{seconds:7.1} s    music: {:?}\n", state.unwrap());
+    }
+    let mut summary = String::new();
+    for (i, stays) in stays.iter_mut().enumerate() {
+        stays.push((states[i], seconds - since[i]));
+        summary += &format!("{}: {} changes\n", WAYS[i].0, stays.len() - 1);
+        for state in [State::Calm, State::Fight, State::Peak] {
+            let mut each: Vec<f64> = (stays.iter())
+                .filter(|it| it.0 == state)
+                .map(|it| it.1)
+                .collect();
+            each.sort_by(f64::total_cmp);
+            let Some(shortest) = each.first() else {
+                continue;
+            };
+            summary += &format!(
+                "  {:5} {:5.0} s in all, {:3} times, half of them under {:5.1} s, shortest {:4.1} s\n",
+                format!("{state:?}"),
+                each.iter().sum::<f64>(),
+                each.len(),
+                each[each.len() / 2],
+                shortest,
+            );
         }
     }
+    list = summary + "\n" + &list;
     println!(
         "{:.0} s of play in {:.0} s",
         seconds,
@@ -187,6 +244,9 @@ fn record_rounds_with_bots() {
     std::fs::create_dir_all(folder).unwrap();
     std::fs::write(folder.join("match.log"), log).unwrap();
     std::fs::write(folder.join("bot-match.txt"), &list).unwrap();
-    std::fs::write(folder.join("bot-match.wav"), synth::wave_file(&heard, 2)).unwrap();
+    for ((letter, ..), heard) in WAYS.iter().zip(&heard) {
+        let file = folder.join(format!("bot-match-{letter}.wav"));
+        std::fs::write(file, synth::wave_file(heard, 2)).unwrap();
+    }
     print!("{list}");
 }
