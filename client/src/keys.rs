@@ -311,19 +311,26 @@ impl Bindings {
         self.0.get(&action).map_or(&[], Vec::as_slice)
     }
 
-    /// Puts a button in an action's slot, and takes it from any other action, so that one
-    /// button never does two things.
+    /// Puts a button in an action's slot. Other actions keep it too: one button can do several
+    /// things. In the same action it's only kept once.
     pub fn set(&mut self, action: Action, slot: usize, button: Button) {
-        for buttons in self.0.values_mut() {
-            buttons.retain(|it| *it != button);
-        }
         let buttons = self.0.entry(action).or_default();
-        if slot < buttons.len() {
-            buttons[slot] = button;
-        } else {
-            buttons.push(button);
+        let mut slots: [Option<Button>; SLOTS] = std::array::from_fn(|i| buttons.get(i).copied());
+        for it in &mut slots {
+            if *it == Some(button) {
+                *it = None;
+            }
         }
-        buttons.truncate(SLOTS);
+        slots[slot.min(SLOTS - 1)] = Some(button);
+        *buttons = slots.into_iter().flatten().collect();
+    }
+
+    /// The other actions that the button does too.
+    pub fn also(&self, action: Action, button: Button) -> Vec<Action> {
+        (self.0.iter())
+            .filter(|(other, buttons)| **other != action && buttons.contains(&button))
+            .map(|(other, _)| *other)
+            .collect()
     }
 
     pub fn clear(&mut self, action: Action, slot: usize) {
@@ -462,17 +469,36 @@ mod tests {
     }
 
     #[test]
-    fn a_button_does_one_thing() {
+    fn a_button_can_do_several_things_but_is_kept_once_for_each() {
+        let c = Button::Key(KeyCode::KeyC);
         let mut bindings = Bindings::default();
-        bindings.set(Action::Jump, 0, Button::Key(KeyCode::KeyC));
-        assert_eq!(bindings.buttons(Action::Jump), [Button::Key(KeyCode::KeyC)]);
+        bindings.set(Action::Jump, 0, c);
+        assert_eq!(bindings.buttons(Action::Jump), [c]);
         assert_eq!(
             bindings.buttons(Action::Grapple),
-            [Button::Mouse(MouseButton::Middle)]
+            [Button::Mouse(MouseButton::Middle), c]
         );
+        assert_eq!(bindings.also(Action::Jump, c), [Action::Grapple]);
+
+        // Into the other slot of the same action: moves there.
+        bindings.set(Action::Grapple, 0, c);
+        assert_eq!(bindings.buttons(Action::Grapple), [c]);
+        // Into an empty second slot, and over a full one.
+        let f = Button::Key(KeyCode::KeyF);
+        bindings.set(Action::Grapple, 1, f);
+        assert_eq!(bindings.buttons(Action::Grapple), [c, f]);
+        let g = Button::Key(KeyCode::KeyG);
+        bindings.set(Action::Grapple, 0, g);
+        assert_eq!(bindings.buttons(Action::Grapple), [g, f]);
+        bindings.set(Action::Grapple, 1, g);
+        assert_eq!(bindings.buttons(Action::Grapple), [g]);
+        assert_eq!(
+            bindings.buttons(Action::Boots),
+            [Button::Mouse(MouseButton::Right), f]
+        );
+
         bindings.clear(Action::Jump, 0);
         assert!(bindings.buttons(Action::Jump).is_empty());
-        assert_eq!(bindings.names(Action::Grapple), "Middle click");
     }
 
     #[test]

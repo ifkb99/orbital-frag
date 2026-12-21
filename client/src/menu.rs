@@ -43,6 +43,9 @@ const TITLE: f32 = 640.0;
 /// Between the title and the menu.
 const UNDER_TITLE: f32 = 12.0;
 
+/// A key on the keys screen that another action has too.
+const SHARED: Color32 = Color32::from_rgb(240, 170, 80);
+
 /// The keys screen is wider, for two buttons beside each action.
 const KEYS_WIDTH: f32 = 470.0;
 
@@ -538,7 +541,9 @@ fn show_keys(
     let slot_size = [130.0, 24.0];
     let hint = match waiting.0 {
         Some(_) => "Press a key, or click the box for a mouse button. Esc to stop.",
-        None => "Click a box, then press the key for it. Right click empties it.",
+        None => {
+            "Click a box, then press the key for it. Right click empties it. Orange keys do more than one thing."
+        }
     };
     ui.vertical_centered(|ui| ui.label(RichText::new(hint).weak()));
     egui::Grid::new("bindings")
@@ -573,7 +578,19 @@ fn show_keys(
                             None => {}
                         }
                     } else {
-                        let response = ui.add_sized(slot_size, Button::new(name));
+                        let also = (bindings.buttons(action).get(slot))
+                            .map(|it| bindings.also(action, *it))
+                            .unwrap_or_default();
+                        let mut text = RichText::new(name);
+                        if !also.is_empty() {
+                            text = text.color(SHARED);
+                        }
+                        let mut response = ui.add_sized(slot_size, Button::new(text));
+                        if !also.is_empty() {
+                            let others: Vec<_> = also.iter().map(|it| it.describe()).collect();
+                            response =
+                                response.on_hover_text(format!("Also: {}", others.join(", ")));
+                        }
                         if response.clicked() {
                             waiting.0 = Some((action, slot));
                         }

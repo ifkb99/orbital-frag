@@ -310,6 +310,35 @@ mod tests {
     }
 
     #[test]
+    fn a_key_on_two_actions_does_both() {
+        use crate::keys::Button;
+        let mut settings = LocalSettings::default();
+        // F is also the mag boots' key.
+        settings
+            .keys
+            .set(Action::Fire, 1, Button::Key(KeyCode::KeyF));
+        let mut app = App::new();
+        app.init_resource::<Controls>()
+            .insert_resource(settings)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_systems(Update, read_keys);
+        let mut cursor = CursorOptions::default();
+        set_captured(&mut cursor, true);
+        app.world_mut().spawn((PrimaryWindow, cursor));
+        app.update();
+        let boots = app.world().resource::<Controls>().boots;
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyF);
+        app.update();
+        let controls = app.world().resource::<Controls>();
+        assert!(controls.fire);
+        assert_eq!(controls.boots, !boots);
+    }
+
+    #[test]
     fn players_come_back_with_their_boots_on() {
         let mut app = App::new();
         app.init_resource::<Controls>()
