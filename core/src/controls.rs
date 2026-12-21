@@ -148,24 +148,30 @@ pub(crate) fn scrambled(state: &mut u64) -> u64 {
 }
 
 impl From<Packed> for PlayerInput {
-    /// Whatever anyone sends becomes something a player could do.
+    /// Whatever anyone sends becomes something a player could do. Packed again, it stays the
+    /// same, even when what came was nonsense that our own game never sends: the host passes
+    /// on what it understood, and everyone has to simulate the same.
     fn from(packed: Packed) -> Self {
-        let packed = u64::from_le_bytes(packed.0);
-        let direction = |at: u32| {
-            ((packed >> at & 15) as f32 - MOVEMENT_STEPS).min(MOVEMENT_STEPS) / MOVEMENT_STEPS
-        };
-        let key = |i: u32| packed >> (55 + i) & 1 == 1;
-        Self {
-            look: unpack_look(packed),
-            movement: Vec2::new(direction(47), direction(51)),
-            jump: key(0),
-            pak: key(1),
-            grapple: key(2),
-            boots: key(3),
-            fire: key(4),
-            reload: key(5),
-            weapon: (Weapon::ALL.get((packed >> 61) as usize)).map_or_else(default, |it| *it),
-        }
+        unpack(Packed::from(unpack(packed)))
+    }
+}
+
+fn unpack(packed: Packed) -> PlayerInput {
+    let packed = u64::from_le_bytes(packed.0);
+    let direction = |at: u32| {
+        ((packed >> at & 15) as f32 - MOVEMENT_STEPS).min(MOVEMENT_STEPS) / MOVEMENT_STEPS
+    };
+    let key = |i: u32| packed >> (55 + i) & 1 == 1;
+    PlayerInput {
+        look: unpack_look(packed),
+        movement: Vec2::new(direction(47), direction(51)),
+        jump: key(0),
+        pak: key(1),
+        grapple: key(2),
+        boots: key(3),
+        fire: key(4),
+        reload: key(5),
+        weapon: (Weapon::ALL.get((packed >> 61) as usize)).map_or_else(default, |it| *it),
     }
 }
 
@@ -249,6 +255,8 @@ mod tests {
                 "{input:?}"
             );
             assert!(input.movement.is_finite() && input.movement.abs().max_element() <= 1.0);
+            // Passed on, it's the same.
+            assert_eq!(input.rounded(), input);
         }
     }
 }
