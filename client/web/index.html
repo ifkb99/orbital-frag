@@ -25,11 +25,13 @@
       .logo { display: block; width: min(640px, 92vw); height: auto; margin-bottom: 4px; }
       .pitch { margin: -6px 0 8px; color: #a9b8dc; font-size: 16px; }
       p { margin: 0; min-height: 1.4em; color: #e0b080; font-size: 15px; }
-      button {
-        width: 240px; padding: 12px; border: 1px solid #56607a; border-radius: 6px;
-        background: #141a28; color: inherit; font: inherit; cursor: pointer;
+      button, .button {
+        box-sizing: border-box; width: 240px; padding: 12px; border: 1px solid #56607a; border-radius: 6px;
+        background: #141a28; color: inherit; font: inherit; cursor: pointer; text-decoration: none;
       }
-      button:hover, button:focus-visible { background: #24304a; }
+      button:hover, button:focus-visible, .button:hover, .button:focus-visible { background: #24304a; }
+      .button.download { margin-top: 6px; border-color: #2f7f9c; background: #0e1e28; }
+      .button.download:hover, .button.download:focus-visible { background: #16303e; }
       button:disabled { opacity: 0.5; cursor: default; }
       input {
         box-sizing: border-box; width: 240px; padding: 11px; border: 1px solid #56607a; border-radius: 6px;
@@ -50,9 +52,10 @@
       <button id="online" disabled>Play online</button>
       <button id="alone" disabled>Practice alone</button>
       <p id="problem"></p>
-      <!-- The deploy workflow puts these there. -->
-      <small>Runs better as a program:
-        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-windows.zip">Windows</a> ·
+      <!-- The deploy workflow puts these there. The button gets the one for this computer, below. -->
+      <a id="desktop" class="button download" href="https://github.com/ifkb99/orbital-frag/releases/tag/newest">Download the game</a>
+      <small>Runs smoother as a program, for
+        <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-windows.zip">Windows</a> and
         <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a>
       </small>
     </div>
@@ -158,6 +161,18 @@
         if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
         return (await answer.text()).trim();
       };
+
+      // Phones and Macs keep the link to the release, which lists what there is.
+      const desktop = document.getElementById("desktop");
+      const system = navigator.userAgentData?.platform ?? navigator.userAgent;
+      const NEWEST = "https://github.com/ifkb99/orbital-frag/releases/download/newest/";
+      if (/Windows/i.test(system)) {
+        desktop.href = NEWEST + "orbifrag-windows.zip";
+        desktop.textContent = "Download for Windows";
+      } else if (/Linux/i.test(system) && !/Android/i.test(system)) {
+        desktop.href = NEWEST + "orbifrag-linux.tar.gz";
+        desktop.textContent = "Download for Linux";
+      }
 
       alone.onclick = play;
       online.onclick = async () => {
