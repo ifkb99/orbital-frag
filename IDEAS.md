@@ -20,7 +20,7 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 |---|---|---|---|---|
 | 1 | Scroll wheel for boot strength | 1 | Medium | |
 | 2 | Health from kills or over time | 1 | Medium | A playtest. Kills give 50 since 20 December; over time is still off |
-| 3 | Title screen with logo and floating level | 2 | Low | |
+| 3 | Title screen with logo and floating level (built) | 2 | Low | |
 | 4 | A nearby sun, dark sides of asteroids | 2 | Low | Best as part of a new map |
 | 5 | Find LAN games automatically | 2 | Low | |
 | 6 | Jump pak (built) | 2 | Medium | |
@@ -121,7 +121,7 @@ These three and the boots are the core loop. Everything else is tuned around the
 
 **19. Music.** Playing it is a 1. Making it is the difficulty: either you compose it, we license it, or the game makes it itself, as it does with the sounds. The last one fits the project and the download size, but generated breakcore that's actually good is a gamble. A file adds a few MB to a 7.8 MB download.
 
-**3. Title screen.** The menu already floats above the asteroids. Mostly a logo.
+**3. Title screen (built).** The menu already floats above the asteroids. The logo is in `client/src/logo.rs`.
 
 ## Servers
 

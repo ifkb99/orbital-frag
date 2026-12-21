@@ -4,6 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Orbifrag</title>
+    <meta name="description" content="Deathmatch on asteroids, in the browser. Mag boots, a grapple and rocket jumps." />
+    <meta property="og:title" content="Orbifrag" />
+    <meta property="og:description" content="Deathmatch on asteroids, in the browser. Mag boots, a grapple and rocket jumps." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://orbifrag.nyaaa.fun/" />
+    <meta name="theme-color" content="#010103" />
+    <!-- logo.svg and icon.svg are made by src/logo/tests.rs, from the shapes the game draws. -->
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <style>
       html, body { margin: 0; height: 100%; background: #010103; overflow: hidden; }
       #screen { width: 100%; height: 100%; transform-origin: 0 0; }
@@ -14,7 +22,8 @@
       }
       #status { pointer-events: none; }
       [hidden] { display: none !important; }
-      h1 { margin: 0 0 10px; font-size: 40px; font-weight: 600; }
+      .logo { display: block; width: min(640px, 92vw); height: auto; margin-bottom: 4px; }
+      .pitch { margin: -6px 0 8px; color: #a9b8dc; font-size: 16px; }
       p { margin: 0; min-height: 1.4em; color: #e0b080; font-size: 15px; }
       button {
         width: 240px; padding: 12px; border: 1px solid #56607a; border-radius: 6px;
@@ -34,7 +43,8 @@
     <!-- src/web_page.rs makes this smaller and stretches it, for slow computers. -->
     <div id="screen"><canvas id="game"></canvas></div>
     <div id="start">
-      <h1>Orbifrag</h1>
+      <img class="logo" src="logo.svg" alt="Orbifrag" width="640" height="90" />
+      <div class="pitch">Deathmatch on asteroids. Mag boots, a grapple and rocket jumps.</div>
       <input id="name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="nickname" />
       <small id="verdict"></small>
       <button id="online" disabled>Play online</button>
@@ -46,11 +56,15 @@
         <a href="https://github.com/ifkb99/orbital-frag/releases/download/newest/orbifrag-linux.tar.gz">Linux</a>
       </small>
     </div>
-    <div id="status" hidden>Loading…</div>
+    <!-- The black hole keeps turning while the game loads. -->
+    <div id="status" hidden>
+      <img class="logo" src="logo.svg" alt="Orbifrag" width="640" height="90" />
+      <span id="loading">Loading…</span>
+    </div>
     <script type="module">
       import init from "./pkg/orbifrag.js";
-      const [game, start, problem, status, online, alone, name, verdict] =
-        ["game", "start", "problem", "status", "online", "alone", "name", "verdict"]
+      const [game, start, problem, status, loading, online, alone, name, verdict] =
+        ["game", "start", "problem", "status", "loading", "online", "alone", "name", "verdict"]
           .map((id) => document.getElementById(id));
       // The game saves it here too, when it's changed in its menu. src/web_page.rs reads it from the canvas.
       const NAME = "orbifrag-name";
@@ -87,7 +101,7 @@
           if (String(error).includes("Using exceptions for control flow")) {
             status.remove();
           } else {
-            status.textContent = "The game failed to start. The browser console has details.";
+            loading.textContent = "The game failed to start. The browser console has details.";
             throw error;
           }
         }

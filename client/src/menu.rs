@@ -6,7 +6,7 @@ use bevy::{
 };
 use bevy_egui::{
     EguiContexts, EguiPrimaryContextPass,
-    egui::{self, Align2, Button, Color32, RichText, Slider, Ui},
+    egui::{self, Align2, Button, Color32, Id, LayerId, Order, Rect, RichText, Slider, Ui, Vec2},
 };
 use lightyear::prelude::client::Connecting;
 #[cfg(not(target_family = "wasm"))]
@@ -26,7 +26,7 @@ use crate::web_page::find_server;
 use crate::{
     dummies,
     input::{is_captured, set_captured},
-    panel,
+    logo, panel,
     play::{Mode, Switch},
     settings::{
         FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES, SHARPNESSES,
@@ -36,6 +36,11 @@ use crate::{
 };
 
 const WIDTH: f32 = 300.0;
+
+/// The title above the menu, at most this wide.
+const TITLE: f32 = 640.0;
+/// Between the title and the menu.
+const UNDER_TITLE: f32 = 12.0;
 
 const KEYS: [(&str, &str); 12] = [
     ("WASD", "move"),
@@ -134,6 +139,7 @@ fn show(
     mut exit: MessageWriter<AppExit>,
     #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
     mut updates: ResMut<Updates>,
+    time: Res<Time<Real>>,
     mut commands: Commands,
 ) -> Result {
     if is_captured(&cursor) {
@@ -149,24 +155,28 @@ fn show(
     let playing = playing.is_some();
     let aside = if playing { -panel::WIDTH / 2.0 } else { 0.0 };
     let context = contexts.ctx_mut()?;
+    // During a match the tuning panel is beside the menu, so the title is only as wide as
+    // the menu.
+    let widest = if playing { WIDTH + 32.0 } else { TITLE };
+    let title = title_size(context.content_rect(), widest);
+    let taken = title.y + UNDER_TITLE;
     let frame = egui::Frame::window(&context.global_style()).inner_margin(16.0);
-    egui::Window::new("Menu")
+    let shown = egui::Window::new("Menu")
         .title_bar(false)
         .auto_sized()
         .frame(frame)
-        .anchor(Align2::CENTER_CENTER, [aside, 0.0])
+        .anchor(Align2::CENTER_CENTER, [aside, taken / 2.0])
         .show(context, |ui| {
-            panel::scroll_if_needed(ui, |ui| {
+            panel::scroll_if_needed(ui, taken, |ui| {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing.y = 8.0;
-                ui.vertical_centered(|ui| {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("ORBIFRAG").size(30.0).strong());
-                    if !status.0.is_empty() {
-                        ui.label(RichText::new(&status.0).color(Color32::from_rgb(224, 176, 128)));
-                    }
-                    ui.add_space(4.0);
-                });
+                if !status.0.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        let text = RichText::new(&status.0).color(Color32::from_rgb(224, 176, 128));
+                        ui.label(text);
+                        ui.add_space(4.0);
+                    });
+                }
                 // Only a real change should be saved.
                 let mut edited = settings.clone();
                 wish = match *screen {
@@ -180,6 +190,16 @@ fn show(
                 settings.set_if_neq(edited);
             });
         });
+    if let Some(shown) = shown {
+        let menu = shown.response.rect;
+        let middle = egui::pos2(menu.center().x, menu.top() - UNDER_TITLE - title.y / 2.0);
+        let painter = context.layer_painter(LayerId::new(Order::Background, Id::new("title")));
+        logo::paint(
+            &painter,
+            Rect::from_center_size(middle, title),
+            time.elapsed_secs(),
+        );
+    }
     // Something else was chosen in the meantime.
     #[cfg(target_family = "wasm")]
     if matches!(wish, Some(Wish::Switch(_) | Wish::Leave)) {
@@ -214,6 +234,13 @@ fn show(
     #[cfg(target_family = "wasm")]
     let _ = &mut exit;
     Ok(())
+}
+
+/// As wide as there's room for, and not too tall for a small window.
+fn title_size(screen: Rect, widest: f32) -> Vec2 {
+    let width = widest.min(screen.width() - 32.0);
+    let height = (width / logo::ASPECT).min(screen.height() * 0.15);
+    Vec2::new(height * logo::ASPECT, height)
 }
 
 fn button(ui: &mut Ui, text: &str) -> bool {

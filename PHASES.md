@@ -647,6 +647,13 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - Bots do exactly what they did, as the fingerprint of their keys shows: asking which asteroid pulls normalizes only the nearest one's direction, and looking ahead checks the balls around structures before the structures.
 - Left: a bot that makes a plan takes about 1.5 ms, which is what remains of a host's slow frames. When all eight plan in the same tick it's 8 to 12 ms on the server. Less would mean fewer plans tried or a shorter look ahead, which changes how bots move.
 
+## Phase 18: Title (built, needs a look)
+
+- ORBIFRAG in neon tubes, with a black hole for the O: its disk turns, and specks of light spiral in. `client/src/logo.rs` draws it with egui above the menu, as wide as the menu during a match.
+- The web page shows the same shapes as `web/logo.svg`, which the browser animates by itself, also while the game loads. `web/icon.svg` is the tab's icon. Tests write both from `logo.rs` (`ORBIFRAG_WRITE_LOGO=1 cargo test -p orbifrag logo`) and fail when they're out of date.
+- The page has a line about the game and tags for link previews, without a picture yet.
+- egui blends faint colours darker than a browser does, so the game makes the glow stronger. That was tuned on a software renderer.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
