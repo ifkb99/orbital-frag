@@ -12,6 +12,7 @@ use bevy::{prelude::*, time::common_conditions::on_real_timer};
 use crate::{
     map::{Map, MapTrouble},
     rules,
+    trial::Trial,
     tuning::Tuning,
 };
 
@@ -50,7 +51,9 @@ pub fn plugin(app: &mut App) {
             load_map
                 .run_if(on_real_timer(Duration::from_millis(500)))
                 // In someone else's match, their map counts.
-                .run_if(rules::decides),
+                .run_if(rules::decides)
+                // And everyone runs the same time trial.
+                .run_if(not(resource_exists::<Trial>)),
         );
 }
 
@@ -242,7 +245,7 @@ mod tests {
         let Ok(text) = fs::read_to_string(path) else {
             return;
         };
-        let prefixes = ["rocket", "shotgun", "machine_gun"];
+        let prefixes = ["rocket", "shotgun", "revolver"];
         for setting in Tuning::default().settings() {
             let named = text.contains(&format!("`{}`", setting.name))
                 || prefixes.iter().any(|prefix| {

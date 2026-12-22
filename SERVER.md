@@ -135,15 +135,16 @@ The mag boots pull you towards the nearest asteroid. With them off, you keep you
 
 - `weapon_switch`: seconds before you can shoot after switching.
 
-Each weapon has the same kinds of settings, with the prefix `rocket_`, `shotgun_` or `machine_gun_`:
+Each weapon has the same kinds of settings, with the prefix `rocket_`, `shotgun_` or `revolver_`:
 
-- `_speed`: how fast its shots fly. 0 is instant (shotgun and machine gun only).
+- `_speed`: how fast its shots fly. 0 is instant (shotgun and revolver only).
 - `_delay`: seconds between shots.
 - `_damage`: per rocket, pellet or bullet. Players have 100 health.
 - `_knockback`: the speed a hit gives whoever it hits. A rocket at your feet is the rocket jump.
-- `_recoil`: the speed firing pushes you back by.
+- `_recoil`: the speed firing pushes you back by (not for rockets).
 - `_magazine`: shots before reloading. 0 never has to.
 - `_reload`: seconds to reload. Rockets go in one at a time.
+- `rocket_backblast` and `rocket_backblast_reach`: damage right behind the rocket launcher when it fires, and how far that reaches.
 
 The sledgehammer works differently:
 
@@ -181,7 +182,7 @@ And some of their own:
 - `bot_level`: how good bots are. 1 is **easy**: slow and unsteady, and keeps fighting when hurt. 2 is **middle**:
   shoots rockets at your feet, and backs off when hurt. 3 is **hard**: quicker and steadier, and hides to reload when hurt. Bots already
   playing change at once. Each bot also has a habit, which is in its name: the **Grudge Bot** goes for whoever killed
-  it last, the **Brawler** likes the shotgun and being close, the **Marksman** the machine gun and keeping its
+  it last, the **Brawler** likes the shotgun and being close, the **Marksman** the revolver and keeping its
   distance, the **Careful** one heals early, and the **Rocket Bot** likes rockets.
 - `match_minutes`: the longest a match lasts (next match). Then most lives wins, then most kills. 0 is no limit.
 - `countdown`: seconds to warm up once there are two players.

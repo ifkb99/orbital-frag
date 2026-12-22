@@ -40,7 +40,8 @@ pub struct Tuning {
     pub rocket_self_damage: f32,
     pub rocket_blast_radius: f32,
     pub rocket_knockback: f32,
-    pub rocket_recoil: f32,
+    pub rocket_backblast: f32,
+    pub rocket_backblast_reach: f32,
     pub rocket_magazine: f32,
     pub rocket_reload: f32,
     pub shotgun_speed: f32,
@@ -51,13 +52,13 @@ pub struct Tuning {
     pub shotgun_recoil: f32,
     pub shotgun_magazine: f32,
     pub shotgun_reload: f32,
-    pub machine_gun_speed: f32,
-    pub machine_gun_delay: f32,
-    pub machine_gun_damage: f32,
-    pub machine_gun_knockback: f32,
-    pub machine_gun_recoil: f32,
-    pub machine_gun_magazine: f32,
-    pub machine_gun_reload: f32,
+    pub revolver_speed: f32,
+    pub revolver_delay: f32,
+    pub revolver_damage: f32,
+    pub revolver_knockback: f32,
+    pub revolver_recoil: f32,
+    pub revolver_magazine: f32,
+    pub revolver_reload: f32,
     pub hammer_damage: f32,
     pub hammer_swing: f32,
     pub hammer_knockback: f32,
@@ -107,13 +108,14 @@ impl Default for Tuning {
             grapple_range: 25.0,
             grapple_delay: 1.0,
             weapon_switch: 0.5,
-            rocket_speed: 50.0,
+            rocket_speed: 75.0,
             rocket_delay: 0.8,
             rocket_damage: 90.0,
             rocket_self_damage: 0.3,
             rocket_blast_radius: 5.0,
             rocket_knockback: 18.0,
-            rocket_recoil: 3.0,
+            rocket_backblast: 40.0,
+            rocket_backblast_reach: 4.0,
             rocket_magazine: 4.0,
             rocket_reload: 1.0,
             shotgun_speed: 180.0,
@@ -124,13 +126,13 @@ impl Default for Tuning {
             shotgun_recoil: 9.0,
             shotgun_magazine: 2.0,
             shotgun_reload: 1.0,
-            machine_gun_speed: 180.0,
-            machine_gun_delay: 0.333,
-            machine_gun_damage: 20.0,
-            machine_gun_knockback: 1.8,
-            machine_gun_recoil: 2.0,
-            machine_gun_magazine: 12.0,
-            machine_gun_reload: 1.33,
+            revolver_speed: 180.0,
+            revolver_delay: 0.5,
+            revolver_damage: 20.0,
+            revolver_knockback: 1.8,
+            revolver_recoil: 2.0,
+            revolver_magazine: 6.0,
+            revolver_reload: 1.33,
             hammer_damage: 2.5,
             hammer_swing: 10.0,
             hammer_knockback: 1.2,
@@ -168,6 +170,21 @@ pub struct Setting<'a> {
     pub value: &'a mut f32,
 }
 
+impl Setting<'_> {
+    /// Whether someone could get around the map faster or slower because of it.
+    pub fn changes_movement(&self) -> bool {
+        let is = |endings: &[&str]| endings.iter().any(|it| self.name.ends_with(it));
+        match self.section {
+            HAMMER | HEALTH | MATCH | NETWORK => false,
+            // It only hurts others.
+            _ if self.name.contains("backblast") => false,
+            // Their recoil pushes whoever fires, but what they do to others doesn't matter.
+            SHOTGUN | REVOLVER => is(&["_recoil", "_delay", "_magazine", "_reload"]),
+            _ => true,
+        }
+    }
+}
+
 const MAP: &str = "Map";
 const MOVEMENT: &str = "Movement";
 const PAK: &str = "Jump pak";
@@ -175,7 +192,7 @@ const GRAPPLE: &str = "Grapple";
 const WEAPONS: &str = "All weapons";
 const ROCKETS: &str = "Rocket launcher";
 const SHOTGUN: &str = "Shotgun";
-const MACHINE_GUN: &str = "Machine gun";
+const REVOLVER: &str = "Revolver";
 const HAMMER: &str = "Sledgehammer";
 const HEALTH: &str = "Health";
 const MATCH: &str = "Match";
@@ -263,8 +280,11 @@ impl Tuning {
                 "How far the blast reaches, in m."),
             setting(ROCKETS, "rocket_knockback", 0.0..=60.0, &mut self.rocket_knockback,
                 "Speed a direct hit gives, in m/s. This is also your rocket jump."),
-            setting(ROCKETS, "rocket_recoil", 0.0..=30.0, &mut self.rocket_recoil,
-                "Speed that firing pushes you back by, in m/s."),
+            setting(ROCKETS, "rocket_backblast", 0.0..=200.0, &mut self.rocket_backblast,
+                "Damage to whoever stands right behind the launcher when it fires. Fades to nothing\n\
+                 with distance. That's also why it doesn't push you back."),
+            setting(ROCKETS, "rocket_backblast_reach", 0.0..=15.0, &mut self.rocket_backblast_reach,
+                "How far the fire out of the back reaches, in m."),
             setting(ROCKETS, "rocket_magazine", 0.0..=20.0, &mut self.rocket_magazine,
                 "How many rockets you can fire before you have to reload. 0 never has to."),
             setting(ROCKETS, "rocket_reload", 0.1..=5.0, &mut self.rocket_reload,
@@ -287,20 +307,20 @@ impl Tuning {
                 "How many times you can fire before you have to reload. 0 never has to."),
             setting(SHOTGUN, "shotgun_reload", 0.1..=5.0, &mut self.shotgun_reload,
                 "Seconds that reloading takes."),
-            setting(MACHINE_GUN, "machine_gun_speed", 0.0..=400.0, &mut self.machine_gun_speed,
+            setting(REVOLVER, "revolver_speed", 0.0..=400.0, &mut self.revolver_speed,
                 "How fast bullets fly, in m/s. The slower, the further ahead of someone you have\n\
                  to aim. 0 is instant."),
-            setting(MACHINE_GUN, "machine_gun_delay", 0.05..=1.0, &mut self.machine_gun_delay,
+            setting(REVOLVER, "revolver_delay", 0.05..=1.0, &mut self.revolver_delay,
                 "Seconds between bullets."),
-            setting(MACHINE_GUN, "machine_gun_damage", 0.0..=50.0, &mut self.machine_gun_damage,
+            setting(REVOLVER, "revolver_damage", 0.0..=50.0, &mut self.revolver_damage,
                 "Damage from each bullet."),
-            setting(MACHINE_GUN, "machine_gun_knockback", 0.0..=5.0, &mut self.machine_gun_knockback,
+            setting(REVOLVER, "revolver_knockback", 0.0..=5.0, &mut self.revolver_knockback,
                 "Speed each bullet gives whoever it hits, in m/s."),
-            setting(MACHINE_GUN, "machine_gun_recoil", 0.0..=5.0, &mut self.machine_gun_recoil,
+            setting(REVOLVER, "revolver_recoil", 0.0..=5.0, &mut self.revolver_recoil,
                 "Speed that each bullet pushes you back by, in m/s. Holding the trigger adds up."),
-            setting(MACHINE_GUN, "machine_gun_magazine", 0.0..=100.0, &mut self.machine_gun_magazine,
+            setting(REVOLVER, "revolver_magazine", 0.0..=100.0, &mut self.revolver_magazine,
                 "How many bullets you can fire before you have to reload. 0 never has to."),
-            setting(MACHINE_GUN, "machine_gun_reload", 0.1..=5.0, &mut self.machine_gun_reload,
+            setting(REVOLVER, "revolver_reload", 0.1..=5.0, &mut self.revolver_reload,
                 "Seconds that reloading takes."),
             setting(HAMMER, "hammer_damage", 0.0..=10.0, &mut self.hammer_damage,
                 "Damage for each m/s that it hits with: as fast as you and the other pass each\n\

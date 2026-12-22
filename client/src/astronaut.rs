@@ -19,6 +19,8 @@ use orbifrag_core::{
     weapons::Weapon,
 };
 
+use crate::{gun_models::GunModels, trial::Ghost};
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<Glows>()
         .init_resource::<Paints>()
@@ -139,6 +141,8 @@ fn glow(
 pub struct Paint {
     pub trim: LinearRgba,
     pub boots: LinearRgba,
+    /// Whether it's only a ghost, made of light.
+    pub ghost: bool,
 }
 
 impl Paint {
@@ -146,6 +150,13 @@ impl Paint {
     pub const ALONE: Self = Self {
         trim: LinearRgba::rgb(0.25, 0.9, 0.05),
         boots: LinearRgba::rgb(0.1, 0.65, 1.0),
+        ghost: false,
+    };
+
+    pub const GHOST: Self = Self {
+        trim: LinearRgba::rgb(0.55, 0.4, 1.0),
+        boots: LinearRgba::rgb(0.6, 0.45, 1.0),
+        ghost: true,
     };
 
     /// For teams, in this order. Each one far from the others, from the asteroids, and from
@@ -154,18 +165,22 @@ impl Paint {
         Self {
             trim: LinearRgba::rgb(0.95, 0.3, 0.02),
             boots: LinearRgba::rgb(1.0, 0.45, 0.05),
+            ghost: false,
         },
         Self {
             trim: LinearRgba::rgb(0.05, 0.3, 0.95),
             boots: LinearRgba::rgb(0.1, 0.65, 1.0),
+            ghost: false,
         },
         Self {
             trim: LinearRgba::rgb(0.9, 0.8, 0.05),
             boots: LinearRgba::rgb(1.0, 0.9, 0.2),
+            ghost: false,
         },
         Self {
             trim: LinearRgba::rgb(0.6, 0.1, 0.9),
             boots: LinearRgba::rgb(0.8, 0.3, 1.0),
+            ghost: false,
         },
     ];
 }
@@ -183,6 +198,8 @@ struct Coats {
     /// The soles of boots that are on.
     lit: Handle<StandardMaterial>,
     halo: Handle<StandardMaterial>,
+    /// Everything else, for a ghost. Players wear what's in the [`Wardrobe`].
+    rest: Option<Handle<StandardMaterial>>,
 }
 
 /// Which of the [`Coats`] something wears.
@@ -201,11 +218,24 @@ impl Paints {
         if let Some((_, coats)) = self.0.iter().find(|(it, _)| *it == paint) {
             return coats.clone();
         }
-        let coats = Coats {
-            trim: materials.add(StandardMaterial {
-                base_color: paint.trim.into(),
-                perceptual_roughness: 0.6,
+        let mut light = |color: LinearRgba| {
+            materials.add(StandardMaterial {
+                base_color: color.into(),
+                unlit: true,
+                alpha_mode: AlphaMode::Add,
                 ..default()
+            })
+        };
+        let rest = paint.ghost.then(|| light(paint.trim * 0.14));
+        let bright = paint.ghost.then(|| light(paint.trim * 0.4));
+        let coats = Coats {
+            rest,
+            trim: bright.unwrap_or_else(|| {
+                materials.add(StandardMaterial {
+                    base_color: paint.trim.into(),
+                    perceptual_roughness: 0.6,
+                    ..default()
+                })
             }),
             lit: materials.add(StandardMaterial {
                 base_color: (paint.boots * 1.5).into(),
@@ -227,16 +257,14 @@ impl Paints {
 
 /// When a figure is new, or its player's [`Paint`] changes.
 fn repaint(
+    mut commands: Commands,
     players: Query<Ref<Paint>>,
     mut figures: Query<(Entity, &mut Figure, &ChildOf)>,
-    mut parts: Query<
-        (
-            Option<&Painted>,
-            Option<&Limb>,
-            &mut MeshMaterial3d<StandardMaterial>,
-        ),
-        Or<(With<Painted>, With<Limb>)>,
-    >,
+    mut parts: Query<(
+        Option<&Painted>,
+        Option<&Limb>,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
     children: Query<&Children>,
     mut paints: ResMut<Paints>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -256,8 +284,14 @@ fn repaint(
             let wanted = match (painted, limb) {
                 (Some(Painted::Halo), _) => &coats.halo,
                 (Some(Painted::Trim), _) | (_, Some(Limb::Knee(_))) => &coats.trim,
-                _ => continue,
+                _ => match &coats.rest {
+                    Some(rest) => rest,
+                    None => continue,
+                },
             };
+            if paint.ghost {
+                commands.entity(part).insert(NotShadowCaster);
+            }
             material.0 = wanted.clone();
         }
         dressed.coats = Some(coats);
@@ -276,9 +310,6 @@ struct Wardrobe {
     suit: Handle<StandardMaterial>,
     visor: Handle<StandardMaterial>,
     dark: Handle<StandardMaterial>,
-    wood: Handle<StandardMaterial>,
-    orange: Handle<StandardMaterial>,
-    yellow: Handle<StandardMaterial>,
 }
 
 impl FromWorld for Wardrobe {
@@ -302,9 +333,6 @@ impl FromWorld for Wardrobe {
             suit: paint(0.78, 0.8, 0.84, 0.7),
             visor: paint(0.02, 0.03, 0.05, 0.15),
             dark: paint(0.06, 0.065, 0.08, 0.5),
-            wood: paint(0.35, 0.14, 0.05, 0.7),
-            orange: paint(0.95, 0.2, 0.03, 0.5),
-            yellow: paint(0.9, 0.6, 0.05, 0.5),
         }
     }
 }
@@ -368,8 +396,9 @@ const LEG_WIDTH: f32 = 0.115;
 
 fn dress_players(
     mut commands: Commands,
-    new: Query<Entity, Added<Player>>,
+    new: Query<Entity, Or<(Added<Player>, Added<Ghost>)>>,
     looks: Res<Wardrobe>,
+    guns: Res<GunModels>,
     glows: Res<Glows>,
 ) {
     let part = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, at: Vec3, size: Vec3| {
@@ -501,11 +530,7 @@ fn dress_players(
                     Transform::default(),
                     Visibility::default(),
                 ))
-                .with_children(|gun| {
-                    for (mesh, material, at, size) in gun_parts(weapon, &looks) {
-                        gun.spawn(part(mesh, material, at, size));
-                    }
-                });
+                .with_child(guns.look(weapon));
             }
             body.spawn((
                 Halo,
@@ -517,66 +542,6 @@ fn dress_players(
                 NotShadowCaster,
             ));
         });
-    }
-}
-
-/// Larger than they would be, and each with a shape and a colour of its own, because you
-/// should see from far away what's about to hit you. The barrel points towards -Z.
-fn gun_parts(
-    weapon: Weapon,
-    looks: &Wardrobe,
-) -> Vec<(&Handle<Mesh>, &Handle<StandardMaterial>, Vec3, Vec3)> {
-    let v = Vec3::new;
-    let block = &looks.block;
-    match weapon {
-        // A thick tube with something orange in it.
-        Weapon::RocketLauncher => vec![
-            (block, &looks.dark, v(0.0, 0.0, 0.05), v(0.2, 0.2, 1.0)),
-            (
-                block,
-                &looks.orange,
-                v(0.0, 0.0, -0.46),
-                v(0.27, 0.27, 0.16),
-            ),
-            (block, &looks.orange, v(0.0, 0.0, 0.52), v(0.25, 0.25, 0.1)),
-            (block, &looks.dark, v(-0.13, 0.12, -0.1), v(0.06, 0.1, 0.16)),
-        ],
-        // Two barrels side by side, with wood.
-        Weapon::Shotgun => vec![
-            (
-                block,
-                &looks.dark,
-                v(-0.045, 0.03, -0.22),
-                v(0.075, 0.075, 0.68),
-            ),
-            (
-                block,
-                &looks.dark,
-                v(0.045, 0.03, -0.22),
-                v(0.075, 0.075, 0.68),
-            ),
-            (block, &looks.wood, v(0.0, -0.04, -0.2), v(0.19, 0.09, 0.3)),
-            (block, &looks.dark, v(0.0, 0.0, 0.15), v(0.14, 0.15, 0.22)),
-            (block, &looks.wood, v(0.0, -0.05, 0.36), v(0.1, 0.16, 0.26)),
-        ],
-        // A thin barrel, and a large box of bullets below.
-        Weapon::MachineGun => vec![
-            (block, &looks.dark, v(0.0, 0.03, -0.38), v(0.06, 0.06, 0.5)),
-            (block, &looks.dark, v(0.0, 0.0, 0.05), v(0.14, 0.19, 0.5)),
-            (
-                block,
-                &looks.yellow,
-                v(0.0, -0.2, -0.02),
-                v(0.17, 0.24, 0.2),
-            ),
-            (block, &looks.dark, v(0.0, 0.14, 0.02), v(0.04, 0.06, 0.2)),
-        ],
-        // A long handle with a heavy head across it.
-        Weapon::Hammer => vec![
-            (block, &looks.wood, v(0.0, 0.0, -0.35), v(0.07, 0.07, 1.4)),
-            (block, &looks.dark, v(0.0, 0.0, -1.05), v(0.24, 0.5, 0.24)),
-            (block, &looks.yellow, v(0.0, 0.0, -1.05), v(0.26, 0.1, 0.26)),
-        ],
     }
 }
 
@@ -641,13 +606,15 @@ fn bend(from: Vec3, to: Vec3, half: f32, towards: Vec3) -> Vec3 {
             * out
 }
 
-fn pose(look: Quat, tilt: f32, feet: [Vec3; 2]) -> Pose {
+fn pose(look: Quat, tilt: f32, feet: [Vec3; 2], weapon: Weapon) -> Pose {
     let grip = look * Quat::from_rotation_x(tilt);
     let gun = SHOULDER + look * Vec3::NEG_Z * REACH;
-    let hands = [
-        gun + grip * Vec3::new(-0.04, -0.1, -0.22),
-        gun + grip * Vec3::new(0.04, -0.12, 0.2),
-    ];
+    let hands = match weapon {
+        // Both around its only handle.
+        Weapon::Revolver => [Vec3::new(-0.05, -0.24, 0.14), Vec3::new(0.04, -0.21, 0.2)],
+        _ => [Vec3::new(-0.04, -0.1, -0.22), Vec3::new(0.04, -0.12, 0.2)],
+    }
+    .map(|hand| gun + grip * hand);
     Pose {
         look,
         gun,
@@ -729,7 +696,7 @@ fn move_figures(
         } else {
             0.0
         };
-        figure.pose = pose(turned_back * look, tilt, figure.feet);
+        figure.pose = pose(turned_back * look, tilt, figure.feet, input.weapon);
     }
 }
 
@@ -773,6 +740,9 @@ fn move_limbs(
                 transform.translation = pose.legs[side][2];
                 let wanted = match coats {
                     Some(coats) if input.boots => &coats.lit,
+                    Some(Coats {
+                        rest: Some(rest), ..
+                    }) => rest,
                     _ => &looks.dark,
                 };
                 for child in children {
@@ -847,6 +817,7 @@ mod tests {
             .init_resource::<Glows>()
             .init_resource::<Paints>()
             .init_resource::<Wardrobe>()
+            .init_resource::<GunModels>()
             .add_systems(Update, (dress_players, repaint).chain());
         app
     }

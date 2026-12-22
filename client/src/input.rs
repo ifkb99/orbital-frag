@@ -143,7 +143,7 @@ pub fn read_keys(
     for (action, weapon) in [
         (Action::RocketLauncher, Weapon::RocketLauncher),
         (Action::Shotgun, Weapon::Shotgun),
-        (Action::MachineGun, Weapon::MachineGun),
+        (Action::Revolver, Weapon::Revolver),
         (Action::Hammer, Weapon::Hammer),
     ] {
         if actions.just_pressed(action) {

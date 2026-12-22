@@ -12,9 +12,10 @@ use crate::{
     map::Built,
     movement,
     pak::Pak,
-    player::{EYE_OFFSET, RADIUS},
+    player::{EYE_OFFSET, Hitbox, RADIUS},
     simulation::{CurrentTick, TickRate},
     tuning::Tuning,
+    weapons::{Gun, InFlight, Weapon},
 };
 
 /// Everything solid, where it can be asked quickly.
@@ -154,7 +155,12 @@ impl Terrain {
     }
 
     /// The first thing a line meets, and where.
-    fn first_hit(&self, from: Vec3, direction: Vec3, range: f32) -> Option<(f32, Option<usize>)> {
+    pub fn first_hit(
+        &self,
+        from: Vec3,
+        direction: Vec3,
+        range: f32,
+    ) -> Option<(f32, Option<usize>)> {
         let asteroids = (self.asteroids.iter())
             .filter_map(|(_, middle, ground)| ground.meets(from - *middle, direction))
             .map(|distance| (distance, None));
@@ -196,11 +202,26 @@ pub struct Body {
     pub velocity: Vec3,
     pub pak: Pak,
     pub grapple: Grapple,
+    pub gun: Gun,
+    /// Of their own rocket, if it goes off close by.
+    pub blast: Option<Blast>,
+    /// How much their own rockets hurt them on the way.
+    pub hurt: f32,
+    /// How often they fired the shotgun on the way.
+    pub shells: u32,
     /// Only for whoever decides on the keys.
     pub look: Quat,
     /// What pulls it where it is, and the way the ground faces if it stands on any. Asking
     /// takes the most time of all, so everyone shares the answer.
     ground: Option<(Attraction, Option<Vec3>)>,
+}
+
+/// Where and when a rocket goes off, and which way it was going.
+#[derive(Debug, Clone, Copy)]
+pub struct Blast {
+    at: Vec3,
+    direction: Vec3,
+    tick: u32,
 }
 
 impl Body {
@@ -210,6 +231,10 @@ impl Body {
             velocity,
             pak,
             grapple,
+            gun: Gun::default(),
+            blast: None,
+            hurt: 0.0,
+            shells: 0,
             look: Quat::IDENTITY,
             ground: None,
         }
@@ -221,6 +246,11 @@ impl Body {
         let body = Self {
             pak: self.pak.in_steps(now.1),
             grapple: self.grapple.in_steps(now.1),
+            gun: self.gun.in_steps(now.1),
+            blast: self.blast.map(|it| Blast {
+                tick: now.1.step(it.tick),
+                ..it
+            }),
             ..self
         };
         (body, CurrentTick(now.1.step(now.0), TickRate::default()))
@@ -247,6 +277,64 @@ impl Foresight<'_> {
             self.bump(body, false);
         }
         body.ground
+    }
+
+    /// What someone's rocket from here does to themselves, if it does anything.
+    fn blast(&self, from: Vec3, direction: Vec3, now: CurrentTick) -> Option<Blast> {
+        /// In m. Nobody catches up with one that goes off further away.
+        const CLOSE: f32 = 15.0;
+
+        let (distance, _) = self.terrain.first_hit(from, direction, CLOSE)?;
+        let step = self.tuning.rocket_speed / now.1.per_second() as f32;
+        Some(Blast {
+            at: from + direction * distance,
+            direction,
+            tick: now.0 + (distance / step.max(0.01)) as u32,
+        })
+    }
+
+    /// Takes the gun in hand as it is, with the rocket that's on its way.
+    pub fn arm(&self, body: &mut Body, gun: Gun, in_flight: &InFlight, now: CurrentTick) {
+        body.gun = gun;
+        let rockets = in_flight.0.iter().rev();
+        body.blast = rockets
+            .filter(|it| it.weapon == Weapon::RocketLauncher)
+            // The others are far away already.
+            .take_while(|it| now.0.saturating_sub(it.fired_at) < now.count(0.5))
+            .filter_map(|it| {
+                let fired = CurrentTick(it.fired_at, now.1);
+                self.blast(it.start, it.aim * Vec3::NEG_Z, fired)
+            })
+            .find(|it| it.tick >= now.0);
+    }
+
+    /// Shoots, and gets pushed by the rocket when it goes off, as in
+    /// [`weapons`](crate::weapons). Everything else it fires matters only to others.
+    fn shoot(&self, body: &mut Body, input: &PlayerInput, up: Vec3, now: CurrentTick, dt: f32) {
+        let (gun, shoots) = body.gun.after(input, now, dt, self.tuning);
+        body.gun = gun;
+        if shoots {
+            let direction = input.look * Vec3::NEG_Z;
+            body.velocity -= direction * input.weapon.recoil(self.tuning);
+            body.shells += u32::from(input.weapon == Weapon::Shotgun);
+            if input.weapon == Weapon::RocketLauncher {
+                let eye = body.position + up * EYE_OFFSET;
+                body.blast = self.blast(eye, direction, now).or(body.blast);
+            }
+        }
+        let Some(blast) = body.blast.filter(|it| it.tick <= now.0) else {
+            return;
+        };
+        body.blast = None;
+        let upright = Quat::from_rotation_arc(Vec3::Y, up);
+        let hitbox = Hitbox::new(body.position, upright, input.look);
+        let gap = hitbox.closest(blast.at).distance(blast.at);
+        let strength = 1.0 - gap / self.tuning.rocket_blast_radius.max(0.01);
+        if strength > 0.0 {
+            let away = (hitbox.middle - blast.at).normalize_or(-blast.direction);
+            body.velocity += away * self.tuning.rocket_knockback * strength;
+            body.hurt += self.tuning.rocket_damage * self.tuning.rocket_self_damage * strength;
+        }
     }
 
     /// One tick, in the same order as the simulation. `now` is the tick that's simulated.
@@ -297,6 +385,8 @@ impl Foresight<'_> {
                 dt,
             );
         }
+
+        self.shoot(body, input, attraction.up, now, dt);
 
         body.position += body.velocity * dt;
         self.bump(body, true);

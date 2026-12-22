@@ -22,7 +22,7 @@ use crate::{
     simulation::{CurrentTick, TickRate},
     simulation_tests::windowless_at,
     tuning::Tuning,
-    weapons::{InFlight, Weapon},
+    weapons::{Gun, InFlight, Weapon},
 };
 
 /// The map that people play on, because that's where bots have to find their way.
@@ -30,7 +30,7 @@ fn the_map() -> Map {
     Map::read(include_str!("../../../map.toml")).unwrap()
 }
 
-fn arena(rate: TickRate) -> App {
+pub(super) fn arena(rate: TickRate) -> App {
     let mut app = windowless_at(rate);
     app.insert_resource(the_map())
         .init_resource::<Terrain>()
@@ -110,6 +110,73 @@ fn bots_foresee_what_the_game_does() {
     }
 }
 
+/// Rocket jumps from many places, straight up and flatter. Bots have to know beforehand where
+/// they take them, and what they cost.
+#[test]
+fn bots_foresee_rocket_jumps() {
+    for rate in [64.0, 128.0].map(TickRate::closest_to) {
+        let mut app = arena(rate);
+        let player = app.world_mut().spawn(player::body(Vec3::ZERO)).id();
+        app.update();
+        let (mut off, mut highest) = (Vec::new(), 0.0_f32);
+        for round in 0..24 {
+            let start = the_map().start(round);
+            let full = (Health(100.0), Gun::default(), LinearVelocity::ZERO);
+            (app.world_mut().entity_mut(player)).insert((Position(start), full));
+            // Every fifth time only the recoil of the shotgun.
+            let weapon = match round % 5 {
+                4 => Weapon::Shotgun,
+                _ => Weapon::RocketLauncher,
+            };
+            app.world_mut().entity_mut(player).insert(PlayerInput {
+                weapon,
+                ..default()
+            });
+            for _ in 0..rate.per_second() as u32 / 4 {
+                app.update();
+            }
+            let mut foreseen = body_of(&app, player);
+            let terrain = app.world().resource::<Terrain>().clone();
+            let tuning = app.world().resource::<Tuning>().clone();
+            let foresight = Foresight {
+                terrain: &terrain,
+                tuning: &tuning,
+            };
+            let up = terrain.attraction(start).unwrap().up;
+            let lean = (round % 4) as f32 * 0.3;
+            let down = -up * lean.cos() + up.any_orthonormal_vector() * lean.sin();
+            for tick in 0..rate.per_second() as u32 {
+                let keys = PlayerInput {
+                    look: Transform::default()
+                        .looking_to(down, down.any_orthonormal_vector())
+                        .rotation,
+                    jump: tick < 8,
+                    fire: tick < 8,
+                    boots: tick < 8,
+                    weapon,
+                    ..default()
+                };
+                app.world_mut().entity_mut(player).insert(keys.clone());
+                app.update();
+                let now = *app.world().resource::<CurrentTick>();
+                foresight.step(&mut foreseen, &keys, now);
+            }
+            let real = body_of(&app, player);
+            let hurt = 100.0 - app.world().get::<Health>(player).unwrap().0;
+            assert!(
+                (hurt - foreseen.hurt).abs() < 3.0,
+                "{hurt}, not {}",
+                foreseen.hurt
+            );
+            off.push(real.position.distance(foreseen.position));
+            highest = highest.max(real.position.distance(start));
+        }
+        off.sort_by(f32::total_cmp);
+        println!("m off 1 s after a rocket jump at {rate:?}: {off:.2?}, {highest:.0} m at most");
+        assert!(off[off.len() * 8 / 10] < 1.0 && highest > 12.0);
+    }
+}
+
 /// How a bot did on the way from one place to another.
 #[derive(Debug, Clone, Copy)]
 struct Trip {
@@ -131,7 +198,7 @@ struct Stopwatch {
     took: Vec<f32>,
 }
 
-fn add_minds(app: &mut App, systems: ScheduleConfigs<ScheduleSystem>) {
+pub(super) fn add_minds(app: &mut App, systems: ScheduleConfigs<ScheduleSystem>) {
     app.insert_resource(Stopwatch {
         since: std::time::Instant::now(),
         took: vec![],
@@ -311,6 +378,65 @@ fn bots_get_everywhere() {
 }
 
 /// From place to place without a rest, with whatever is left in the pak.
+/// From asteroid to asteroid with full health. Rocket jumps and the recoil of the shotgun have
+/// to get them there sooner, and leave them the health they want to keep.
+#[test]
+fn bots_shoot_to_get_somewhere_when_it_is_worth_it() {
+    let go = |seed: u64, spare: f32, recoil: f32| {
+        let mut app = arena(default());
+        app.world_mut().resource_mut::<Tuning>().shotgun_recoil = recoil;
+        let mut random = Random(seed);
+        let terrain = app.world().resource::<Terrain>().clone();
+        let (from, to) = (
+            seed as usize % 5,
+            (seed as usize + 1 + seed as usize / 5) % 5,
+        );
+        let start = somewhere_on(&the_map(), &terrain, from, &mut random);
+        let mut planner = Planner::new(seed);
+        planner.goal = Some(somewhere_on(&the_map(), &terrain, to, &mut random));
+        planner.tricks.spare = spare;
+        planner.weapon = Weapon::Revolver;
+        add_minds(&mut app, planner::think.into_configs());
+        let bot = (Bot::default(), planner, Number(0), player::body(start));
+        let bot = app.world_mut().spawn(bot).id();
+        let (mut ticks, mut shots, mut last) = (0, [0; 4], 0);
+        while !app.world().get::<Planner>(bot).unwrap().arrived() || ticks < 10 {
+            app.update();
+            ticks += 1;
+            assert!(ticks < 64 * 30, "never got there");
+            for volley in &app.world().get::<InFlight>(bot).unwrap().0 {
+                shots[volley.weapon as usize] += u32::from(volley.fired_at > last);
+                last = last.max(volley.fired_at);
+            }
+        }
+        let health = app.world().get::<Health>(bot).unwrap().0;
+        (ticks as f32 / 64.0, shots, health)
+    };
+    let usual = Tuning::default().shotgun_recoil;
+    let ways = [
+        ("both", 45.0, usual),
+        ("rockets", 45.0, 0.0),
+        ("recoil", f32::INFINITY, usual),
+        ("neither", f32::INFINITY, 0.0),
+    ];
+    let went = ways.map(|(name, spare, recoil)| {
+        let (mut all, mut rockets, mut shells) = (0.0, 0, 0);
+        for seed in 0..20 {
+            let (seconds, shots, health) = go(seed, spare, recoil);
+            assert!(health > 40.0, "{health} left after {shots:?}");
+            all += seconds;
+            rockets += shots[Weapon::RocketLauncher as usize];
+            shells += shots[Weapon::Shotgun as usize];
+        }
+        println!("With {name}: {all:.0} s for all trips, {rockets} rockets, {shells} shells");
+        (all, rockets, shells)
+    });
+    let [both, rockets, recoil, neither] = went;
+    assert!(both.0 < neither.0 && rockets.0 < neither.0 && recoil.0 < neither.0);
+    assert!(rockets.1 >= 5 && recoil.2 >= 5);
+    assert_eq!((rockets.2, recoil.1, neither.1 + neither.2), (0, 0, 0));
+}
+
 #[test]
 fn bots_keep_going() {
     const MINUTES: f32 = 1.0;
@@ -596,7 +722,7 @@ fn how_good_bots_are() {
             let most = [
                 tuning.rocket_damage,
                 tuning.shotgun_damage * 12.0,
-                tuning.machine_gun_damage,
+                tuning.revolver_damage,
             ];
             let weapons = [0, 1, 2].map(|i| {
                 let shots = sum(&|it| it.shots[i]);
@@ -605,7 +731,7 @@ fn how_good_bots_are() {
             });
             println!(
                 "{distance} m, {what:>17}: {:4.1} s ({:4.1} to {:4.1}), won {:2}/16, sees {:3.0}%, fires \
-                 {:3.0}% of that, switches every {:4.1} s, rockets {}, shotgun {}, machine gun {}",
+                 {:3.0}% of that, switches every {:4.1} s, rockets {}, shotgun {}, revolver {}",
                 times[8],
                 times[1],
                 times[14],

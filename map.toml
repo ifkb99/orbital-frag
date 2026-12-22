@@ -166,6 +166,20 @@ pak_charge = [{ on = "Big asteroid", at = [20, 100], height = 5 }]
 # A faster refill.
 pak_refill = [{ on = "Small asteroid", at = [8, 55], height = 4.5 }]
 
+# Checkpoints for the time trial, to touch in any order. The start is the first of the starts.
+# One on each asteroid, mostly on the far side of it, and a second one on the big asteroid, on
+# top of the arch that faces away from all the others. None in open space: bots hardly ever hit
+# one there, and it would be fiddly for people too.
+# When you move one, or anything else here, the bots have to run again: core/src/trial.rs.
+checkpoints = [
+    { on = "Big asteroid",    at = [-85, 120] },
+    { on = "Medium asteroid", at = [5, 120] },
+    { on = "Small asteroid",  at = [35, -165] },
+    { on = "Boulder",         at = [-15, -25], height = 3.2 },
+    { on = "Pebble",          at = [25, 100] },
+    { on = "Big asteroid",    at = [10, -20],   height = 5 },
+]
+
 # For practising alone.
 dummies = [
     { on = "Big asteroid",    at = [75, 157] },

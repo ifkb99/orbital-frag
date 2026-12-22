@@ -132,7 +132,7 @@ a bot without it never misses you. With it, the pak and the grapple are how you 
 also the lesson we want it to teach.
 
 **2. Move by planning,** as in the satellite paper. No map of paths. Eight times a second the bot
-imagines a few dozen things it could do: run left, jump, let go, pak that way, grapple there. It
+imagines a few dozen things it could do: run left, jump, let go, pak that way, grapple there, a rocket at the ground, the shotgun the other way. It
 works out roughly where each ends up in a second or two, with the game's own formula for the
 pull, and takes the best: nearer to the range its weapon likes, behind cover when hurt, never out
 of the arena. Three things to copy:
@@ -162,13 +162,13 @@ tuned by playing:
 The first one that was built is the middle one, with three differences. It follows runners along
 the ground, because without that it almost never hit them. It shoots rockets at the ground next to
 your feet. And it looks 2.5 s ahead and can use the grapple, as one way of planning has to do for every
-level. Its aim starts 5° off and settles at 0.8°. With that, about one in five machine gun bullets
+level. Its aim starts 5° off and settles at 0.8°. With that, about one in five bullets
 hits someone who moves like a bot, and more than half hit someone who stands still.
 
-Since the machine gun fires 3 times a second (21 December), they fight with it from 10 to 32 m, where
-it was 12 to 45: with fewer bullets, each one has to hit. They also know the sledgehammer. They take it
+They fight with the revolver from 10 to 32 m. That was 12 to 45 with the machine gun it replaced: with
+fewer bullets, each one has to hit. They also know the sledgehammer. They take it
 when they're already closing in at 14 m/s or more, and the Brawler Bot also uses its jump pak to
-charge at anyone within 18 m. It gets about one kill in twenty.
+charge at anyone within 18 m. It gets about one kill in twelve.
 
 **4. It knows what a player could know.** It sees within a field of view and not through
 asteroids, hears shots and remembers where you were. Same keys, same cooldowns.

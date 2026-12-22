@@ -53,7 +53,9 @@ pub fn show(
     screen: Res<crate::menu::Screen>,
 ) -> Result {
     // The keys screen needs the room.
-    if is_captured(&cursor) || playing.is_none() || *screen == crate::menu::Screen::Keys {
+    // And in the time trial everyone plays by the same ones.
+    let playing = playing.is_some() && *mode != Mode::Trial;
+    if is_captured(&cursor) || !playing || *screen == crate::menu::Screen::Keys {
         message.clear();
         return Ok(());
     }

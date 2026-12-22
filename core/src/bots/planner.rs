@@ -12,7 +12,7 @@ use super::{
     foresight::{Body, Foresight, Terrain, meets},
 };
 use crate::{
-    combat::Dead,
+    combat::{Armor, Dead, Health},
     controls::{MOVEMENT_STEPS, PlayerInput},
     grapple::Grapple,
     map::Map,
@@ -21,6 +21,7 @@ use crate::{
     player::{EYE_OFFSET, Number, RADIUS},
     simulation::CurrentTick,
     tuning::Tuning,
+    weapons::{Gun, InFlight, Weapon},
 };
 
 /// How many [steps](crate::simulation::STEPS) pass from one plan to the next.
@@ -35,6 +36,8 @@ const MOMENTS: u32 = 10;
 const CLEARLY: f32 = 1.5;
 /// What a charge of the pak is worth, in seconds. Having one left gets you out of trouble.
 const CHARGE: f32 = 0.3;
+/// The same for a shot with the shotgun into the void.
+const SHELL: f32 = 0.3;
 /// Closer than this to where it wants to be, in m, it's there.
 pub const THERE: f32 = 3.0;
 
@@ -66,6 +69,11 @@ pub struct Planner {
     pub foreseen: Vec3,
     /// And how fast.
     pub speeding: Vec3,
+    /// What it holds unless it needs another one to get somewhere.
+    pub weapon: Weapon,
+    pub tricks: Tricks,
+    /// Whether it's about to fire at nobody, only to get somewhere.
+    pub shooting: bool,
     plan: Option<Plan>,
     /// Ticks since the plan was made.
     age: u32,
@@ -83,6 +91,9 @@ impl Planner {
             fight: None,
             foreseen: Vec3::ZERO,
             speeding: Vec3::ZERO,
+            weapon: Weapon::default(),
+            tricks: Tricks::default(),
+            shooting: false,
             plan: None,
             age: 0,
             stayed: (Vec3::ZERO, 0),
@@ -97,6 +108,27 @@ impl Planner {
 
     pub fn forget(&mut self) {
         *self = Self::new(self.random.0);
+    }
+}
+
+/// What a bot thinks of shooting to get somewhere.
+#[derive(Debug, Clone, Copy)]
+pub struct Tricks {
+    /// Seconds a rocket jump has to win for each point of health.
+    pub price: f32,
+    /// Health and armor that it wants to have left after one.
+    pub spare: f32,
+    /// Whether it uses the recoil of the shotgun.
+    pub recoil: bool,
+}
+
+impl Default for Tricks {
+    fn default() -> Self {
+        Self {
+            price: 0.04,
+            spare: 45.0,
+            recoil: true,
+        }
     }
 }
 
@@ -123,6 +155,8 @@ struct Part {
     jump: bool,
     pak: bool,
     grapple: bool,
+    /// Fires this as soon as it looks where it has to.
+    fire: Option<Weapon>,
 }
 
 /// Where to look, and so also where to run and where the pak pushes.
@@ -132,6 +166,11 @@ enum Aim {
     Along(Vec3),
     /// Whichever way makes the pak change your course towards there.
     Course(Vec3),
+    /// Runs there and looks at the ground, so that a rocket throws it there. 0 is straight
+    /// down, and the further from that, in radians, the flatter it flies.
+    Blast(Vec3, f32),
+    /// Whichever way makes the shotgun's recoil change your course towards there.
+    Recoil(Vec3),
 }
 
 /// The last part goes on until there's a new plan.
@@ -146,7 +185,8 @@ impl Plan {
         body: &Body,
         up: Vec3,
         watched: Option<Vec3>,
-        push: f32,
+        weapon: Weapon,
+        tuning: &Tuning,
         dt: f32,
     ) -> PlayerInput {
         let mut part = &self.0[2];
@@ -159,13 +199,25 @@ impl Plan {
         }
         let way = match part.aim {
             Aim::Along(direction) => direction,
-            Aim::At(place) => place - body.position,
-            Aim::Course(place) => correction(body.velocity, place - body.position, push),
+            Aim::At(place) | Aim::Blast(place, _) | Aim::Recoil(place) => place - body.position,
+            Aim::Course(place) => correction(body.velocity, place - body.position, tuning.pak_push),
         };
         let way = way.try_normalize().unwrap_or(Vec3::NEG_Z);
         // The rope goes where you look.
         let throwing = part.grapple && body.grapple.hook.is_none();
+        let shoots_at = match part.aim {
+            Aim::Blast(_, lean) => {
+                let (sin, cos) = lean.sin_cos();
+                Some(-up * cos - way.reject_from(up).normalize_or_zero() * sin)
+            }
+            Aim::Recoil(place) => {
+                let push = correction(body.velocity, place - body.position, tuning.shotgun_recoil);
+                push.try_normalize().map(|it| -it)
+            }
+            _ => None,
+        };
         let facing = match watched {
+            _ if let Some(way) = shoots_at => way,
             Some(place) if !throwing => {
                 let eye = body.position + up * EYE_OFFSET;
                 (place - eye).normalize_or(way)
@@ -188,14 +240,29 @@ impl Plan {
             pak: part.pak && fits > 0.85,
             grapple: part.grapple && (!throwing || look.mul_vec3(Vec3::NEG_Z).dot(way) > 0.999),
             boots: part.boots,
+            fire: part.fire.is_some()
+                && shoots_at
+                    .is_some_and(|it| look.mul_vec3(Vec3::NEG_Z).dot(it) > 0.99 * it.length()),
+            weapon,
             ..default()
         }
+    }
+
+    /// What it still wants to fire after this time, to get somewhere.
+    fn fires(&self, time: f32) -> Option<Weapon> {
+        let ends = [
+            self.0[0].seconds,
+            self.0[0].seconds + self.0[1].seconds,
+            f32::INFINITY,
+        ];
+        let left = (self.0.iter().zip(ends)).filter(|(_, end)| time < *end);
+        left.filter_map(|(part, _)| part.fire).next()
     }
 
     /// The seconds after which nothing pulls or pushes any more. Infinite if something does.
     fn drifts_after(&self) -> f32 {
         let last = &self.0[2];
-        if last.boots || last.grapple || last.pak {
+        if last.boots || last.grapple || last.pak || last.fire.is_some() {
             return f32::INFINITY;
         }
         self.0[0].seconds + self.0[1].seconds
@@ -410,6 +477,7 @@ pub fn think(
             &LinearVelocity,
             &Pak,
             &Grapple,
+            (&Gun, &InFlight, &Health, &Armor),
         ),
         Without<Dead>,
     >,
@@ -419,7 +487,8 @@ pub fn think(
     tick: Res<CurrentTick>,
 ) {
     let arena = (map.middle, tuning.arena_radius);
-    for (mut bot, mut planner, number, position, velocity, pak, grapple) in &mut bots {
+    for (mut bot, mut planner, number, position, velocity, pak, grapple, armed) in &mut bots {
+        let (gun, in_flight, health, armor) = armed;
         let mut body = Body::new(position.0, velocity.0, *pak, *grapple);
         body.look = bot.keys.look;
         // What it already decided can't be changed any more. So it thinks about where that
@@ -429,6 +498,7 @@ pub fn think(
             tuning: &tuning,
         };
         let mut now = *tick;
+        everything.arm(&mut body, *gun, in_flight, now);
         for keys in &bot.decided {
             everything.step(&mut body, keys, now);
             now.0 += 1;
@@ -461,16 +531,21 @@ pub fn think(
             let goal = planner.goal.unwrap_or(body.position);
             let route = Route::new(&nearby, &tuning, goal, planner.there);
             let old = planner.plan.map(|plan| plan.after(seconds));
-            let (body, now) = body.in_steps(now);
+            let (mut body, now) = body.in_steps(now);
             let thought = Thought {
                 foresight,
                 arena,
                 route,
                 watched: planner.watched,
                 fight: planner.fight,
+                weapon: planner.weapon,
+                tricks: planner.tricks,
+                // What it can lose from here on.
+                health: health.0 + armor.0 - body.hurt,
                 now,
                 restless: planner.stayed.1 as f32 / tick.1.per_second() as f32,
             };
+            (body.hurt, body.shells) = (0.0, 0);
             planner.plan = Some(thought.best(&body, old, &mut planner.random));
             planner.age = 0;
         }
@@ -484,9 +559,13 @@ pub fn think(
             &body,
             attraction.up,
             planner.watched,
-            tuning.pak_push,
+            plan.fires(seconds).unwrap_or(planner.weapon),
+            &tuning,
             dt,
         );
+        planner.shooting = plan.fires(seconds).is_some();
+        // Whoever fights decides on that later.
+        bot.keys.reload = !planner.shooting;
         planner.age += 1;
     }
 }
@@ -497,6 +576,9 @@ struct Thought<'a> {
     route: Route,
     watched: Option<Vec3>,
     fight: Option<Fight>,
+    weapon: Weapon,
+    tricks: Tricks,
+    health: f32,
     now: CurrentTick,
     /// Seconds since it got anywhere. The longer, the less it likes to stay, whatever it
     /// thinks that is good for.
@@ -504,6 +586,14 @@ struct Thought<'a> {
 }
 
 impl Thought<'_> {
+    /// What it takes for shooting to get somewhere, in seconds.
+    fn pain(&self, body: &Body) -> f32 {
+        let deadly = body.hurt > 0.0 && self.health - body.hurt < self.tricks.spare;
+        body.hurt * self.tricks.price
+            + if deadly { 1000.0 } else { 0.0 }
+            + body.shells as f32 * SHELL
+    }
+
     /// Seconds until it's there, with everything that speaks against it. Doesn't look closer
     /// at what's clearly worse than the best so far.
     fn cost(&self, plan: &Plan, body: &Body, best: f32) -> f32 {
@@ -537,7 +627,7 @@ impl Thought<'_> {
                 let guess = match self.fight {
                     Some(_) => trouble / moments * HORIZON + used * CHARGE,
                     None => seconds + self.route.estimate(&self.foresight, self.arena, &body),
-                };
+                } + self.pain(&body);
                 if guess > best + CLEARLY {
                     return guess;
                 }
@@ -545,10 +635,11 @@ impl Thought<'_> {
             if self.fight.is_none()
                 && seconds > drifts_after
                 && body.pak.pushing(now, tuning).is_none()
+                && body.blast.is_none()
                 && let Some(arrives) = self.drift(&mut body, HORIZON - seconds)
             {
                 if let Some(arrives) = arrives {
-                    return seconds + arrives + used * CHARGE;
+                    return seconds + arrives + used * CHARGE + self.pain(&body);
                 }
                 break;
             }
@@ -560,7 +651,8 @@ impl Thought<'_> {
                 &body,
                 attraction.up,
                 self.watched,
-                tuning.pak_push,
+                plan.fires(seconds).unwrap_or(self.weapon),
+                tuning,
                 1.0 / rate,
             );
             body.look = keys.look;
@@ -571,14 +663,14 @@ impl Thought<'_> {
             }
             now.0 += 1;
             if self.fight.is_none() && body.position.distance(self.route.goal) < self.route.there {
-                return seconds + 1.0 / rate + used * CHARGE;
+                return seconds + 1.0 / rate + used * CHARGE + self.pain(&body);
             }
         }
         // The last charge is worth the most.
         let price = if used >= before { 2.0 } else { 1.0 };
         let staying = (1.0 - body.position.distance(start) / (2.0 * SAME_PLACE)).max(0.0);
         let rest = self.route.estimate(&self.foresight, self.arena, &body);
-        let common = self.restless * staying + used * CHARGE * price;
+        let common = self.restless * staying + used * CHARGE * price + self.pain(&body);
         let Some(fight) = &self.fight else {
             return HORIZON + common + rest;
         };
@@ -637,6 +729,12 @@ impl Thought<'_> {
         for plan in self.obvious(body) {
             try_out(plan, &mut tried);
         }
+        for plan in self.rocket_jumps(body, random) {
+            try_out(plan, &mut tried);
+        }
+        for plan in self.recoils(body, random) {
+            try_out(plan, &mut tried);
+        }
         for _ in 0..16 {
             try_out(self.anything(body, random), &mut tried);
         }
@@ -692,6 +790,7 @@ impl Thought<'_> {
             jump: false,
             pak: false,
             grapple: false,
+            fire: None,
         };
         let mut plans = vec![
             Plan([part; 3]),
@@ -781,11 +880,135 @@ impl Thought<'_> {
             jump: random.chance(0.4),
             pak: random.chance(0.35),
             grapple: false,
+            fire: None,
         }))
     }
 }
 
+/// Seconds that turning around takes.
+const TURNS: f32 = 0.3;
+/// In m. Further up, the ground is out of reach for a rocket jump.
+const LOW: f32 = 4.0;
+
 impl Thought<'_> {
+    /// Fires the shotgun the other way. It works anywhere, also in flight, where there's nothing
+    /// for a rocket to go off at, and costs no health. But it takes a while to turn around, and
+    /// there are only two shells.
+    fn recoils(&self, body: &Body, random: &mut Random) -> Vec<Plan> {
+        /// Seconds. Waiting longer than this for a shell is no plan.
+        const PATIENCE: f32 = 1.6;
+
+        let tuning = self.foresight.tuning;
+        let shotgun = Weapon::Shotgun;
+        let ready = body.gun.ready_in(shotgun, self.now, tuning).max(TURNS);
+        if !self.tricks.recoil
+            || tuning.shotgun_recoil <= 0.0
+            || ready > PATIENCE
+            || (self.fight.is_some() && self.weapon != shotgun)
+        {
+            return Vec::new();
+        }
+        let (stop, up) = self.next_stop(body);
+        let low = (self.foresight.terrain).first_hit(body.position, -up, 2.0 * RADIUS);
+        let plan = |wait: f32, boots: bool, pak: bool| {
+            let turn = Part {
+                seconds: ready + wait,
+                aim: Aim::Recoil(stop),
+                run: true,
+                // On the ground until then, or in flight all along.
+                boots: low.is_some(),
+                jump: false,
+                pak: false,
+                grapple: false,
+                fire: None,
+            };
+            let shoot = Part {
+                seconds: 0.12,
+                boots: false,
+                jump: low.is_some(),
+                fire: Some(shotgun),
+                ..turn
+            };
+            let fly = Part {
+                aim: Aim::Course(stop),
+                boots,
+                pak,
+                fire: None,
+                ..turn
+            };
+            Plan([turn, shoot, fly])
+        };
+        vec![
+            plan(0.0, false, false),
+            plan(0.0, true, false),
+            plan(
+                random.between(0.0, 0.8),
+                random.chance(0.3),
+                random.chance(0.4),
+            ),
+        ]
+    }
+
+    /// Looks at the ground, jumps and fires a rocket at it, all while running on. None if it
+    /// can't or wouldn't.
+    fn rocket_jumps(&self, body: &Body, random: &mut Random) -> Vec<Plan> {
+        let tuning = self.foresight.tuning;
+        let launcher = Weapon::RocketLauncher;
+        let costs = tuning.rocket_damage * tuning.rocket_self_damage;
+        if body.blast.is_some()
+            || self.health - costs * 0.8 < self.tricks.spare
+            // Nobody puts their weapon away in a fight for this.
+            || (self.fight.is_some() && self.weapon != launcher)
+        {
+            return Vec::new();
+        }
+        let (stop, up) = self.next_stop(body);
+        if (self.foresight.terrain)
+            .first_hit(body.position, -up, LOW)
+            .is_none()
+        {
+            return Vec::new();
+        }
+        let ready = body.gun.ready_in(launcher, self.now, tuning).max(TURNS);
+        let plan = |lean: f32, wait: f32, boots: bool, pak: bool| {
+            let turn = Part {
+                seconds: ready + wait,
+                aim: Aim::Blast(stop, lean),
+                run: true,
+                boots: true,
+                jump: false,
+                pak: false,
+                grapple: false,
+                fire: None,
+            };
+            let jump = Part {
+                seconds: 0.12,
+                jump: true,
+                fire: Some(launcher),
+                ..turn
+            };
+            let fly = Part {
+                aim: Aim::Course(stop),
+                boots,
+                pak,
+                ..turn
+            };
+            Plan([turn, jump, fly])
+        };
+        vec![
+            plan(0.2, 0.0, false, false),
+            plan(0.6, 0.0, false, false),
+            plan(0.6, 0.0, true, false),
+            plan(0.4, 0.0, false, true),
+            plan(
+                random.between(0.0, 1.2),
+                random.between(0.0, 0.6),
+                random.chance(0.3),
+                random.chance(0.3),
+            ),
+        ]
+    }
+
     /// On to the rope somewhere along the way, around, and off again.
     fn swing(&self, body: &Body, random: &mut Random) -> Option<Plan> {
         let range = self.foresight.tuning.grapple_range;
@@ -812,6 +1035,7 @@ impl Thought<'_> {
             jump: false,
             pak: false,
             grapple: false,
+            fire: None,
         };
         let on = Part {
             seconds: random.between(0.2, 1.5),
@@ -833,6 +1057,9 @@ fn varied(mut plan: Plan, random: &mut Random) -> Plan {
         part.seconds = (part.seconds + random.between(-0.2, 0.2)).max(0.0);
         if let Aim::Along(direction) = &mut part.aim {
             *direction = (*direction + random.direction() * 0.3).normalize_or(*direction);
+        }
+        if let Aim::Blast(_, lean) = &mut part.aim {
+            *lean = (*lean + random.between(-0.2, 0.2)).max(0.0);
         }
     }
     let part = &mut plan.0[(random.part() * 3.0) as usize];

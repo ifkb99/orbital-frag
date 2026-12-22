@@ -3,7 +3,7 @@
 A fast arena shooter in an asteroid field, for two to four players. Mag boots hold you to whichever asteroid is
 nearest; turn them off and you drift with all the speed you had, so the fights happen on the ground, in the air and
 in between. A jump pak and a grapple get you across the gaps. You fight with a rocket launcher, a shotgun, a
-machine gun, and a sledgehammer that hits as hard as you're fast. Bots fill in when friends aren't around.
+revolver, and a sledgehammer that hits as hard as you're fast. Bots fill in when friends aren't around.
 
 **Play:** open https://orbifrag.nyaaa.fun in a browser, or download the desktop version for Windows, Linux or Macs
 with Apple silicon from there. Both join the same public server. The menu says when a new version is out: the desktop version updates
@@ -21,11 +21,12 @@ The usual keys. Settings, then Keys, changes them: two for each action, keyboard
 | Middle click, C | grapple: hold it to hook on to what you aim at |
 | Right click, F | mag boots on and off |
 | Left click | shoot. With the sledgehammer: swing, and hold it to keep it out in front of you |
-| 1, 2, 3, 4 | rocket launcher, shotgun, machine gun, sledgehammer |
+| 1, 2, 3, 4 | rocket launcher, shotgun, revolver, sledgehammer |
 | R | reload |
 | Q, E | roll, with the boots off |
 | Tab | scores |
 | Enter, T | chat: Enter sends, Esc closes (in the browser, Esc also opens the menu). `/mute NAME` hides what someone says, `/unmute NAME` shows it again |
+| B, G | time trial: start again, ghost on and off |
 | Esc | menu |
 | F11 | fullscreen |
 
@@ -36,6 +37,9 @@ The usual keys. Settings, then Keys, changes them: two for each action, keyboard
 - **On your own network:** one of you clicks "Host a match" in the menu (or runs `orbifrag host`), and the others
   join the address it shows. The host's firewall has to let in UDP port 5888.
 - **Alone:** `orbifrag practice`, with dummies to shoot at. The menu (Esc) can add bots to play against.
+- **Time trial:** `orbifrag trial`, or "Time trial" in the menu. Touch every checkpoint, in any order. The clock
+  starts when you move. You race the ghost of whoever is just ahead of your best time: one of five bots, or
+  yourself once you've beaten them all. Your five best times are kept on your computer.
 
 ## Running a server
 

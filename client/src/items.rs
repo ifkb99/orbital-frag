@@ -35,11 +35,11 @@ struct Spot(Item, usize);
 struct Contents;
 
 /// Of light, over the rare ones, so that you see from anywhere where they are.
-const BEAM: f32 = 60.0;
+pub const BEAM: f32 = 60.0;
 
 /// Brightest at the bottom, and nothing at all at the top. Its light is added to what's behind
 /// it, so darker means fainter.
-fn beam() -> Mesh {
+pub fn beam() -> Mesh {
     let mesh = Cylinder::new(0.18, BEAM)
         .mesh()
         .segments(16)

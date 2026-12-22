@@ -124,8 +124,8 @@ Starting numbers, measured by the automated tests' simulation at the default set
 |---|---|---|
 | Kills a standing target 3 m away in | 1.0 s | 0.9 s |
 | Damage in one shot | 90 direct, fading to 0 at 5 m | 96 up to 5 m away, 40 at 12 m, 16 at 20 m |
-| 5 s of firing in open space | 21 m/s | 54 m/s |
-| Jumping off the ground with it | 19 m up, costs 25 health | 6 m up, free |
+| 5 s of firing in open space | 21 m/s (nothing since it lost its recoil) | 54 m/s |
+| Jumping off the ground with it | 19 m up (16 since it lost its recoil), costs 25 health | 6 m up, free |
 
 **Watch for:** the ground curves away quickly. Two players standing on the big asteroid lose sight of each other at around 17 m, and on the smallest at around 12 m, and one hit can knock someone over the horizon. So long shots mostly happen across open space, or from above.
 
@@ -433,7 +433,7 @@ Every phase changes what machines tell each other, so each deploy means a new do
 |---|---|---|
 | Rocket launcher | Hitting the ground next to someone, and launching yourself | A big jump, for health |
 | Shotgun | Close, in passing | One hard kick |
-| Machine gun (new) | Someone in the air, at medium range | A steady push, so holding it is also an engine |
+| Revolver (a machine gun until 22 December) | Someone in the air, at medium range | A small push with each shot |
 
 - First, rockets become general projectiles. Then both others are mostly numbers.
 - The shotgun gets a setting for how fast its pellets fly. 0 is instant, as now. So you can compare both in one evening instead of deciding up front.
@@ -442,10 +442,11 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 **How it works now**
 
-- Key 3 is the machine gun: 3 bullets a second, 20 damage each (7 and 10 until 21 December; now it's more of a battle rifle). They fly at 180 m/s (120 until 21 December) and end after 160 m. So at 30 m, you aim 3.3 m ahead of someone who drifts by at 20 m/s.
+- Key 3 is the revolver, since 22 December: 2 bullets a second, 20 damage each, and 6 in the cylinder. It took the place of the machine gun, which is retired for now, and kept its other numbers. The machine gun fired 7 times a second for 10 damage at first, then 3 times for 20 with 12 in the magazine. Commit `b69e62a` still has it.
+- The revolver's bullets are like the machine gun's. They fly at 180 m/s (120 until 21 December) and end after 160 m. So at 30 m, you aim 3.3 m ahead of someone who drifts by at 20 m/s.
 - `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 180 now (120 until 21 December), like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
 - Key 4 is the sledgehammer, since 21 December. It does 2.5 damage for each m/s that you and the other pass each other at. A click swings it, which adds 10 m/s. Holding the button keeps it out in front of you after that, and then only your own speed counts, from 10 m/s on. One press is one hit, and it knocks them away at 1.2 times that speed. Walls stop it, but it doesn't bump into them: a hammer with a body of its own would be one more thing for every machine to guess and correct.
-- Every weapon but the hammer has a magazine: 4 rockets, 2 shotgun shells or 12 bullets (30 until the first playtest with bots, 20 until 21 December). Reloading takes 1.33 seconds for the machine gun (2 until 21 December) and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
+- Every weapon but the hammer has a magazine: 4 rockets, 2 shotgun shells or 6 bullets. Reloading takes 1.33 seconds for the revolver and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
 - Switching weapons takes 0.5 seconds (`weapon_switch`; it was 1 at first, then 0.75) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
 - While you reload, boxes above the crosshair show how far along it is: one for each rocket, or a single one for the whole magazine of the other weapons. The gun jerks and clicks with every rocket that goes in, a bit higher each time.
 - Others hear it when you start to reload close to them, and more quietly every rocket after the first.
@@ -453,23 +454,23 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 With perfect aim at someone who stays where they are, in damage per second:
 
-| Distance | Shotgun | Machine gun | Shotgun, with reloading | Machine gun, with reloading |
+| Distance | Shotgun | Revolver | Shotgun, with reloading | Revolver, with reloading |
 |---|---|---|---|---|
-| 2 m | 107 | 71 | 101 | 51 |
-| 5 m | 107 | 71 | 101 | 51 |
-| 10 m | 53 | 71 | 50 | 51 |
-| 15 m | 27 | 71 | 25 | 51 |
-| 30 m | 9 | 70 | 8 | 51 |
+| 2 m | 107 | 40 | 101 | 32 |
+| 5 m | 107 | 40 | 101 | 32 |
+| 10 m | 53 | 40 | 50 | 32 |
+| 15 m | 36 | 40 | 34 | 32 |
+| 30 m | 9 | 40 | 8 | 32 |
 
-Direct hits with rockets do 113 a second from any distance, or 90 with reloading, but they're the easiest to dodge.
+Rockets fly at 75 m/s since 22 December (50 before), so they're harder to dodge than they were. Direct hits with rockets do 113 a second from any distance, or 90 with reloading, but they're still the easiest to dodge.
 
 | Holding the trigger, boots off | Speed after 2.7 seconds |
 |---|---|
 | Rocket launcher | 12 m/s |
-| Machine gun | 16 m/s, without jerks |
+| Revolver | 12 m/s |
 | Shotgun | 27 m/s, in three kicks |
 
-- With four people holding the trigger on a bad connection and shooting into open space, machine guns add 50 to 60 kB per second to what each one receives, which is about 7 while nobody does anything (45 before Phase 11). The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
+- With four people holding the trigger on a bad connection and shooting into open space, the first machine gun added 50 to 60 kB per second to what each one receives, which is about 7 while nobody does anything (45 before Phase 11). The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
 - When someone lets go of the trigger or switches weapons, the others may see one or two bullets more than were really fired. They never hurt anyone.
 
 **What to try:** win a match with each weapon alone. Then see in the log which ones people really use.
@@ -594,8 +595,13 @@ All of this was measured on one fast computer, with players who have no window. 
    - The shotgun gets 44% of the kills, the machine gun and rockets about 28% each. Rockets kill at a median of 15 m, the shotgun at 9, the machine gun at 26.
    - Bots fight in the open: only 9 to 14% of their time is near a structure, and the version of the map hardly changes anything else. So bots can't tell us yet how much cover is right; that needs them to take cover, or people.
    - Half the deaths are on the big asteroid, most of them around the arch and health pack at [20, 100], and a quarter in between asteroids. The Boulder and the Medium asteroid get 3 to 10% of the time. That pack is taken 8 times a match, the Boulder's twice.
-   - They hardly grapple (0.6 hooks a minute) and never rocket jump on purpose. The pak, 15 bursts a minute.
+   - They hardly grapple (0.6 hooks a minute) and never rocket jump on purpose (they do now, see step 7). The pak, 15 bursts a minute.
    - With four, nobody has to look for anyone: someone is in view 85% of the time, and the first hit comes after 3 to 4 s.
+7. **Built, needs a playtest.** Bots shoot to get somewhere, so that people see how it's done: a rocket at the ground, or the recoil of the shotgun, from the ground and in flight. Each is one more thing they try out in their heads, with its push and what it costs them.
+   - Over 20 trips between asteroids: 125 s with neither, 105 with rockets, 96 with recoil, 94 with both. Thinking takes about as long as before.
+   - After a rocket jump they want 45 health and armor left, and each point costs 0.04 s, so it has to win about a second. The Careful Bot wants 70 left and pays double, the Rocket Bot pays half. A shell costs 0.3 s. All levels do both.
+   - In 19 matches: 2.9 rocket jumps a minute for four bots, up from 0.1 by accident, and none killed itself with one.
+   - Outside a fight they take the gun they need in hand. In a fight they only use the one they hold.
 
 ## Phase 13: Music (built, needs a listen in a match)
 
@@ -674,6 +680,24 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - Everyone hears and reads when one appears or is taken, and a beam of light shows where it is.
 - They first hovered over the platforms between the asteroids, but bots hardly ever hit them there, and it would have been fiddly for people too.
 - In practice and in matches without an end, the upgrades are there from the start.
+
+## Rocket launcher: back blast (built, needs a playtest)
+
+- It has no recoil any more. What would push you back goes out of the back, as fire and smoke, and hurts whoever is right behind: up to 40 damage, down to nothing at 4 m, in a narrow cone. Never you, not even with your back to a wall. `rocket_backblast` and `rocket_backblast_reach` in `server.toml`.
+- Rocket jumps are a little lower for it, 16 m instead of 19, because the recoil used to help. `rocket_knockback` makes up for it, but also throws others further.
+- In 44 minutes of bot matches it never hit anyone: bots are hardly ever that close behind someone. So how it feels is for people to find out.
+
+## Time trial (built, needs a playtest)
+
+**The question:** is moving around the first map fun on its own, against a clock?
+
+- Six checkpoints: one on each of the five asteroids, and a second on the arch on the far side of the big one. In any order, so finding the best route is part of it. The clock starts with your first move. B starts again, and so does dying.
+- One in open space, between the asteroids, was tried and dropped: only 28 of 240 runs by bots got all of them. Without it, 160 of 160 did.
+- Always the built-in map and settings, so that times can be compared. Weapons and items work as usual, so rocket jumps count.
+- The ghost is a run that was really played, by one of five bots (27 to 53 s) or by you. It's whoever is just ahead of your best time. You hear its boots and its jump pak from where it is, to learn when to use yours.
+- The slowest two bots only run, jump and use the pak and the grapple. The other three also rocket jump and use the shotgun's recoil, 6 to 8 shots each. You see and hear every shot. None of them goes for the jump pak's upgrades.
+- Runs belong to a course: the map and the settings for movement. When either changes, your old times don't count any more, and the bots have to run again. A test says so, and `core/src/bots/course.rs` how.
+- Later: times of other people. For that a server would have to check a run, not just believe it.
 
 ## After that
 

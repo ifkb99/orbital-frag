@@ -1,6 +1,7 @@
 //! Shows what happened in the simulation: your gun, shots, flashes and blasts.
 //! Nothing here affects the game.
 
+use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::{
     light::NotShadowCaster,
     platform::collections::{HashMap, HashSet},
@@ -15,35 +16,40 @@ use orbifrag_core::{
     player::{LocalPlayer, Player, RADIUS},
     simulation::CurrentTick,
     tuning::Tuning,
-    weapons::{Exploded, Gun, InFlight, Shot, Struck, Weapon},
+    weapons::{BACKBLAST_WIDE, Exploded, Gun, InFlight, Shot, Struck, Weapon},
 };
 
+use crate::gun_models::GunModels;
+
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Looks>().add_systems(
-        PostUpdate,
-        (
+    app.init_resource::<Looks>()
+        .init_resource::<GunModels>()
+        .add_systems(
+            PostUpdate,
             (
-                show_projectiles,
-                give_camera_guns,
-                show_held_gun,
-                show_ropes,
-            ),
-            (
-                show_shots,
-                show_strikes,
-                show_explosions,
-                leave_trails,
-                show_bursts,
-            ),
-            fade_puffs,
-            fade_blasts,
-            fade_flashes,
-        )
-            .chain()
-            .after(crate::view::follow_player)
-            .after(crate::astronaut::hide_bodies)
-            .before(TransformSystems::Propagate),
-    );
+                (
+                    show_projectiles,
+                    give_camera_guns,
+                    widen_hands,
+                    show_held_gun,
+                    show_ropes,
+                ),
+                (
+                    show_shots,
+                    show_strikes,
+                    show_explosions,
+                    leave_trails,
+                    show_bursts,
+                ),
+                fade_puffs,
+                fade_blasts,
+                fade_flashes,
+            )
+                .chain()
+                .after(crate::view::follow_player)
+                .after(crate::astronaut::hide_bodies)
+                .before(TransformSystems::Propagate),
+        );
 }
 
 /// Shapes and materials that effects share, so each one is cheap.
@@ -52,12 +58,14 @@ struct Looks {
     ball: Handle<Mesh>,
     streak: Handle<Mesh>,
     rocket: Handle<Mesh>,
-    gun: Handle<StandardMaterial>,
-    wood: Handle<StandardMaterial>,
     glow: Handle<StandardMaterial>,
     smoke: Handle<StandardMaterial>,
     spark: Handle<StandardMaterial>,
     rope: Handle<StandardMaterial>,
+    /// 1 long and as wide as the back blast hurts, from its tip at the middle towards +Z.
+    cone: Handle<Mesh>,
+    fire: Handle<StandardMaterial>,
+    haze: Handle<StandardMaterial>,
 }
 
 impl FromWorld for Looks {
@@ -68,7 +76,22 @@ impl FromWorld for Looks {
         let streak = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
         let rocket = meshes.add(Cuboid::new(0.12, 0.12, 0.5));
 
+        let cone = meshes.add(fire_cone());
+
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+        let fire = materials.add(StandardMaterial {
+            base_color: LinearRgba::rgb(1.0, 0.42, 0.1).into(),
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            cull_mode: None,
+            ..default()
+        });
+        let haze = materials.add(StandardMaterial {
+            base_color: Color::srgba(0.62, 0.58, 0.56, 0.22),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
         let mut unlit = |r, g, b| {
             materials.add(StandardMaterial {
                 base_color: LinearRgba::rgb(r, g, b).into(),
@@ -80,23 +103,17 @@ impl FromWorld for Looks {
         let smoke = unlit(0.28, 0.26, 0.26);
         let spark = unlit(1.0, 0.85, 0.5);
         let rope = unlit(0.25, 0.85, 1.0);
-        let mut lit = |r, g, b, roughness| {
-            materials.add(StandardMaterial {
-                base_color: LinearRgba::rgb(r, g, b).into(),
-                perceptual_roughness: roughness,
-                ..default()
-            })
-        };
         Self {
             ball,
             streak,
             rocket,
-            gun: lit(0.12, 0.13, 0.15, 0.5),
-            wood: lit(0.35, 0.14, 0.05, 0.7),
             glow,
             smoke,
             spark,
             rope,
+            cone,
+            fire,
+            haze,
         }
     }
 }
@@ -120,22 +137,59 @@ struct HeldGun {
 
 /// Where the gun sits, seen from the eyes.
 const GRIP: Vec3 = Vec3::new(0.24, -0.22, -0.6);
+
+/// Others see it larger. In your own hands it can't be in the way. The end that's close to
+/// your eyes has to be below the edge of the screen, or it seems to float.
+fn in_hand(weapon: Weapon) -> Transform {
+    let (size, place) = match weapon {
+        Weapon::RocketLauncher => (0.46, Vec3::new(-0.04, -0.03, 0.14)),
+        Weapon::Shotgun => (0.55, Vec3::new(0.0, 0.0, -0.01)),
+        Weapon::Revolver => (0.55, Vec3::new(0.0, 0.0, -0.02)),
+        Weapon::Hammer => (0.62, Vec3::new(0.0, 0.0, -0.05)),
+    };
+    Transform::from_translation(place).with_scale(Vec3::splat(size))
+}
+
 /// The end of the barrel, seen from the eyes.
-const MUZZLE: Vec3 = Vec3::new(0.24, -0.2, -0.95);
+fn muzzle(weapon: Weapon) -> Vec3 {
+    match weapon {
+        Weapon::RocketLauncher => Vec3::new(0.2, -0.25, -0.75),
+        _ => Vec3::new(0.24, -0.2, -0.95),
+    }
+}
+
+/// What the gun hangs off, between it and the camera.
+#[derive(Component)]
+struct Hands;
+
+/// The field of view that the places above are meant for, in degrees.
+const HANDS_VIEW: f32 = 75.0;
+
+/// With a wider view, everything on screen moves towards the middle and gets smaller. Making
+/// what's in your hands this much wider and higher undoes that, so that it looks the same
+/// with every field of view.
+fn widening(projection: &Projection) -> Vec3 {
+    let Projection::Perspective(view) = projection else {
+        return Vec3::ONE;
+    };
+    let wider = (view.fov / 2.0).tan() / (HANDS_VIEW.to_radians() / 2.0).tan();
+    Vec3::new(wider, wider, 1.0)
+}
+
+fn widen_hands(
+    camera: Single<&Projection, With<Camera3d>>,
+    mut hands: Query<&mut Transform, With<Hands>>,
+) {
+    for mut hands in &mut hands {
+        hands.set_if_neq(Transform::from_scale(widening(&camera)));
+    }
+}
 
 fn give_camera_guns(
     mut commands: Commands,
     cameras: Query<Entity, Added<Camera3d>>,
-    looks: Res<Looks>,
+    models: Res<GunModels>,
 ) {
-    let part = |position: Vec3, size: Vec3| {
-        (
-            Mesh3d(looks.streak.clone()),
-            MeshMaterial3d(looks.gun.clone()),
-            Transform::from_translation(position).with_scale(size),
-            NotShadowCaster,
-        )
-    };
     let held = |weapon| {
         (
             HeldGun {
@@ -148,51 +202,18 @@ fn give_camera_guns(
             },
             Transform::from_translation(GRIP),
             Visibility::default(),
+            children![(models.look(weapon), in_hand(weapon), NotShadowCaster,)],
         )
     };
     for camera in &cameras {
-        commands.entity(camera).insert(children![
-            (
-                held(Weapon::RocketLauncher),
-                children![
-                    part(Vec3::ZERO, Vec3::new(0.09, 0.09, 0.6)),
-                    part(Vec3::new(0.0, 0.0, -0.27), Vec3::new(0.12, 0.12, 0.1)),
-                    part(Vec3::new(0.0, -0.09, 0.08), Vec3::new(0.04, 0.12, 0.06)),
-                ],
-            ),
-            (
-                held(Weapon::Shotgun),
-                children![
-                    part(
-                        Vec3::new(-0.022, 0.015, -0.08),
-                        Vec3::new(0.035, 0.035, 0.5)
-                    ),
-                    part(Vec3::new(0.022, 0.015, -0.08), Vec3::new(0.035, 0.035, 0.5)),
-                    part(Vec3::new(0.0, -0.025, 0.08), Vec3::new(0.06, 0.06, 0.28)),
-                ],
-            ),
-            (
-                held(Weapon::MachineGun),
-                children![
-                    part(Vec3::new(0.0, 0.02, -0.12), Vec3::new(0.03, 0.03, 0.5)),
-                    part(Vec3::new(0.0, 0.0, 0.1), Vec3::new(0.06, 0.08, 0.34)),
-                    part(Vec3::new(-0.05, -0.03, 0.04), Vec3::new(0.06, 0.07, 0.1)),
-                ],
-            ),
-            (
-                held(Weapon::Hammer),
-                children![
-                    (
-                        Mesh3d(looks.streak.clone()),
-                        MeshMaterial3d(looks.wood.clone()),
-                        Transform::from_xyz(0.0, 0.0, -0.05)
-                            .with_scale(Vec3::new(0.035, 0.035, 1.3)),
-                        NotShadowCaster,
-                    ),
-                    part(Vec3::new(0.0, 0.0, -0.7), Vec3::new(0.13, 0.3, 0.13)),
-                ],
-            ),
-        ]);
+        commands.entity(camera).with_children(|camera| {
+            let mut hands = camera.spawn((Hands, Transform::default(), Visibility::default()));
+            hands.with_children(|hands| {
+                for weapon in Weapon::ALL {
+                    hands.spawn(held(weapon));
+                }
+            });
+        });
     }
 }
 
@@ -227,7 +248,7 @@ fn show_held_gun(
         let held = gun.weapon == controls.weapon;
         gun.kick = if fired && held {
             match gun.weapon {
-                Weapon::MachineGun => 0.55,
+                Weapon::Revolver => 0.8,
                 Weapon::Hammer => 0.0,
                 Weapon::RocketLauncher | Weapon::Shotgun => 1.0,
             }
@@ -265,13 +286,15 @@ fn show_held_gun(
             Quat::from_rotation_x(0.35 * gun.kick - 0.7 * lowered + 0.25 * gun.nudge);
         if gun.weapon == Weapon::Hammer {
             gun.tilt = gun.tilt.lerp(stage.tilt(), 1.0 - (-22.0 * dt).exp());
-            // Leaning outwards while it's up, so that it isn't in the way.
-            transform.rotation *=
-                Quat::from_rotation_z(-0.45 * gun.tilt.max(0.0)) * Quat::from_rotation_x(gun.tilt);
-            // Reaching out as it comes down.
             let out = 1.0 - (gun.tilt / Stage::Rest.tilt()).clamp(0.0, 1.0);
+            // Leaning outwards while it's up, so that it isn't in the way. When it's out, the
+            // head is close to where you aim, and the handle still comes from your hands,
+            // below the edge of the screen.
+            transform.rotation *= Quat::from_rotation_z(-0.45 * gun.tilt.max(0.0))
+                * Quat::from_rotation_y(0.25 * out)
+                * Quat::from_rotation_x(gun.tilt + 0.4 * out);
             transform.translation +=
-                Vec3::new(0.1, -0.16, 0.0).lerp(Vec3::new(-0.12, 0.0, -0.25), out);
+                Vec3::new(0.1, -0.16, 0.0).lerp(Vec3::new(0.02, -0.2, -0.1), out);
         }
         visibility.set_if_neq(if held && !dead {
             Visibility::Inherited
@@ -295,9 +318,10 @@ fn show_ropes(
     mut commands: Commands,
     players: Query<(Entity, &Grapple, &Transform, Has<LocalPlayer>), Without<Dead>>,
     mut ropes: Query<(Entity, &Rope, &mut Transform), Without<Grapple>>,
-    camera: Single<&Transform, (With<Camera3d>, Without<Grapple>, Without<Rope>)>,
+    camera: Single<(&Transform, &Projection), (With<Camera3d>, Without<Grapple>, Without<Rope>)>,
     looks: Res<Looks>,
 ) {
+    let (camera, projection) = *camera;
     let shape = |player| {
         let (_, grapple, body, is_local) = players.get(player).ok()?;
         let hook = grapple.hook?.at;
@@ -305,7 +329,10 @@ fn show_ropes(
         // Others' ropes get thicker with distance, or you'd miss them from far away.
         let away = camera.translation.distance(body.translation);
         let (hand, width) = if is_local {
-            (camera.translation + camera.rotation * HAND, 0.015)
+            (
+                camera.translation + camera.rotation * (HAND * widening(projection)),
+                0.015,
+            )
         } else {
             (
                 body.translation + direction * RADIUS,
@@ -411,22 +438,25 @@ fn show_shots(
     mut commands: Commands,
     mut shots: MessageReader<Shot>,
     players: Query<(&PlayerInput, Has<LocalPlayer>)>,
-    camera: Single<&Transform, With<Camera3d>>,
+    camera: Single<(&Transform, &Projection), With<Camera3d>>,
     looks: Res<Looks>,
+    (space, bodies): (SpatialQuery, Query<Entity, With<Player>>),
+    tuning: Res<Tuning>,
 ) {
+    let (camera, projection) = *camera;
     for shot in shots.read() {
         let Ok((input, is_local)) = players.get(shot.shooter) else {
             continue;
         };
         // Your own shots should come out of the gun on your screen.
-        let (eye, look) = if is_local {
-            (camera.translation, camera.rotation)
+        let (eye, look, wider) = if is_local {
+            (camera.translation, camera.rotation, widening(projection))
         } else {
-            (shot.from, input.look)
+            (shot.from, input.look, Vec3::ONE)
         };
-        let muzzle = eye + look * MUZZLE;
+        let muzzle = eye + look * (muzzle(shot.weapon) * wider);
         let brightness = match shot.weapon {
-            Weapon::MachineGun => 220_000.0,
+            Weapon::Revolver => 300_000.0,
             // Nothing comes out of it.
             Weapon::Hammer => continue,
             Weapon::RocketLauncher | Weapon::Shotgun => 400_000.0,
@@ -438,6 +468,26 @@ fn show_shots(
             Transform::from_translation(muzzle).with_scale(Vec3::splat(0.07)),
             0.06,
         ));
+        if shot.weapon == Weapon::RocketLauncher {
+            let tail = muzzle + look * Vec3::Z * LAUNCHER_LENGTH;
+            let reach = tuning.rocket_backblast_reach;
+            let filter = SpatialQueryFilter::from_excluded_entities(bodies.iter());
+            let back = Dir3::new(look * Vec3::Z).unwrap_or(Dir3::Z);
+            let hit = space.cast_ray(eye, back, reach, true, &filter);
+            let reach = hit.map_or(reach, |it| it.distance);
+            commands.spawn(flash(tail + back * 0.5, 500_000.0, 0.12, 12.0));
+            // Three in one another: white-hot in the middle, and out to where it hurts.
+            let cone = Transform::from_translation(tail).with_rotation(look);
+            for (wide, long, life) in [(1.0, 1.0, 0.16), (0.55, 0.85, 0.2), (0.3, 0.6, 0.24)] {
+                let shape = cone.with_scale(Vec3::new(wide, wide, long) * reach.min(9.0));
+                commands.spawn(puff(&looks.cone, &looks.fire, shape, life));
+            }
+            for (at, size) in haze(reach) {
+                let shape =
+                    Transform::from_translation(tail + look * at).with_scale(Vec3::splat(size));
+                commands.spawn(puff(&looks.ball, &looks.haze, shape, 0.7));
+            }
+        }
         for &end in &shot.ends {
             let length = muzzle.distance(end);
             let Ok(direction) = Dir3::new(end - muzzle) else {
@@ -450,6 +500,44 @@ fn show_shots(
             commands.spawn(mark(&looks, end));
         }
     }
+}
+
+/// How far the back of the rocket launcher is behind its front, in m.
+const LAUNCHER_LENGTH: f32 = 1.0;
+
+/// Brightest at the tip, and nothing is left at the far end.
+fn fire_cone() -> Mesh {
+    let wide = BACKBLAST_WIDE.acos().tan();
+    let mut mesh = Cone::new(wide, 1.0)
+        .mesh()
+        .resolution(20)
+        .build()
+        .translated_by(Vec3::NEG_Y * 0.5)
+        .rotated_by(Quat::from_rotation_arc(Vec3::NEG_Y, Vec3::Z));
+    let colors: Vec<[f32; 4]> = (mesh.attribute(Mesh::ATTRIBUTE_POSITION))
+        .and_then(|it| it.as_float3())
+        .into_iter()
+        .flatten()
+        .map(|at| [1.0 - at[2], 1.0 - at[2], 1.0 - at[2], 1.0])
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
+}
+
+/// The smoke that hangs in the back blast for a moment: where, and how large. Thicker further
+/// back.
+fn haze(reach: f32) -> Vec<(Vec3, f32)> {
+    const PUFFS: usize = 9;
+
+    let long = (reach - 0.3).max(0.1);
+    (0..PUFFS)
+        .map(|i| {
+            let part = (i as f32 + 0.5) / PUFFS as f32;
+            // By the golden angle, so that they don't line up.
+            let out = Quat::from_rotation_z(i as f32 * 2.4) * Vec3::X * 0.22 * part;
+            ((Vec3::Z * part + out) * long, (0.08 + 0.17 * part) * long)
+        })
+        .collect()
 }
 
 fn show_strikes(mut commands: Commands, mut strikes: MessageReader<Struck>, looks: Res<Looks>) {
@@ -482,14 +570,14 @@ pub struct RocketModel {
 /// Keeps one model for everything in flight.
 fn show_projectiles(
     mut commands: Commands,
-    shooters: Query<(Entity, &InFlight)>,
+    shooters: Query<(Entity, &InFlight, Has<LocalPlayer>)>,
     mut models: Query<(
         Entity,
         &mut ProjectileModel,
         &mut Transform,
         Has<RocketModel>,
     )>,
-    camera: Single<&Transform, (With<Camera3d>, Without<ProjectileModel>)>,
+    camera: Single<(&Transform, &Projection), (With<Camera3d>, Without<ProjectileModel>)>,
     looks: Res<Looks>,
     tuning: Res<Tuning>,
     tick: Res<CurrentTick>,
@@ -501,6 +589,7 @@ fn show_projectiles(
     const JOIN_AFTER: f32 = 0.25;
     const BULLET_LENGTH: f32 = 1.6;
 
+    let (camera, projection) = *camera;
     // Thicker with distance, so that you see them coming, and where your own ones go.
     let bullet = |at: Vec3| {
         let width = (camera.translation.distance(at) * 0.006).clamp(0.04, 0.8);
@@ -510,15 +599,21 @@ fn show_projectiles(
     let mut gone: HashMap<(Entity, u32, usize), Entity> = (models.iter())
         .map(|(entity, model, ..)| ((model.shooter, model.fired_at, model.which), entity))
         .collect();
-    for (shooter, in_flight) in &shooters {
+    for (shooter, in_flight, is_local) in &shooters {
+        let wider = if is_local {
+            widening(projection)
+        } else {
+            Vec3::ONE
+        };
         for volley in &in_flight.0 {
             // Between the last two ticks, like everything else on screen.
             let since = tick.0.saturating_sub(volley.fired_at) as f32 + ticks.overstep_fraction();
             let since = since * ticks.timestep().as_secs_f32();
+            let muzzle = volley.aim * (muzzle(volley.weapon) * wider);
             for (which, course) in volley.projectiles(&tuning) {
                 let place = |age: f32| {
                     let left = (1.0 - age / JOIN_AFTER).max(0.0);
-                    volley.position_after(course, since) + volley.aim * MUZZLE * left
+                    volley.position_after(course, since) + muzzle * left
                 };
                 if let Some(entity) = gone.remove(&(shooter, volley.fired_at, which)) {
                     if let Ok((_, mut model, mut transform, is_rocket)) = models.get_mut(entity) {

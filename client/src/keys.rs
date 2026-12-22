@@ -26,18 +26,20 @@ pub enum Action {
     Fire,
     RocketLauncher,
     Shotgun,
-    MachineGun,
+    Revolver,
     Hammer,
     Reload,
     RollLeft,
     RollRight,
     Scores,
     Chat,
+    Restart,
+    Ghost,
 }
 
 impl Action {
     /// In the order the menu lists them.
-    pub const ALL: [Action; 18] = [
+    pub const ALL: [Action; 20] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -49,13 +51,15 @@ impl Action {
         Action::Fire,
         Action::RocketLauncher,
         Action::Shotgun,
-        Action::MachineGun,
+        Action::Revolver,
         Action::Hammer,
         Action::Reload,
         Action::RollLeft,
         Action::RollRight,
         Action::Scores,
         Action::Chat,
+        Action::Restart,
+        Action::Ghost,
     ];
 
     /// Its name in the settings file.
@@ -72,13 +76,15 @@ impl Action {
             Action::Fire => "shoot",
             Action::RocketLauncher => "rocket_launcher",
             Action::Shotgun => "shotgun",
-            Action::MachineGun => "machine_gun",
+            Action::Revolver => "revolver",
             Action::Hammer => "hammer",
             Action::Reload => "reload",
             Action::RollLeft => "roll_left",
             Action::RollRight => "roll_right",
             Action::Scores => "scores",
             Action::Chat => "chat",
+            Action::Restart => "restart",
+            Action::Ghost => "ghost",
         }
     }
 
@@ -96,13 +102,15 @@ impl Action {
             Action::Fire => "Shoot",
             Action::RocketLauncher => "Rocket launcher",
             Action::Shotgun => "Shotgun",
-            Action::MachineGun => "Machine gun",
+            Action::Revolver => "Revolver",
             Action::Hammer => "Sledgehammer",
             Action::Reload => "Reload",
             Action::RollLeft => "Roll left, with the boots off",
             Action::RollRight => "Roll right, with the boots off",
             Action::Scores => "Scores (hold)",
             Action::Chat => "Chat",
+            Action::Restart => "Time trial: start again",
+            Action::Ghost => "Time trial: ghost on/off",
         }
     }
 
@@ -120,13 +128,15 @@ impl Action {
             Action::Fire => vec![Mouse(MouseButton::Left)],
             Action::RocketLauncher => vec![Key(KeyCode::Digit1)],
             Action::Shotgun => vec![Key(KeyCode::Digit2)],
-            Action::MachineGun => vec![Key(KeyCode::Digit3)],
+            Action::Revolver => vec![Key(KeyCode::Digit3)],
             Action::Hammer => vec![Key(KeyCode::Digit4)],
             Action::Reload => vec![Key(KeyCode::KeyR)],
             Action::RollLeft => vec![Key(KeyCode::KeyQ)],
             Action::RollRight => vec![Key(KeyCode::KeyE)],
             Action::Scores => vec![Key(KeyCode::Tab)],
             Action::Chat => vec![Key(KeyCode::Enter), Key(KeyCode::KeyT)],
+            Action::Restart => vec![Key(KeyCode::KeyB)],
+            Action::Ghost => vec![Key(KeyCode::KeyG)],
         }
     }
 }

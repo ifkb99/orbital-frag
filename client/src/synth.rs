@@ -10,7 +10,7 @@ pub const RATE: u32 = 44_100;
 pub enum Sound {
     Rocket,
     Shotgun,
-    MachineGun,
+    Revolver,
     /// The hammer cuts through the air.
     Swing,
     /// It hits someone.
@@ -75,7 +75,7 @@ impl Sound {
     pub const ALL: [Self; 36] = [
         Self::Rocket,
         Self::Shotgun,
-        Self::MachineGun,
+        Self::Revolver,
         Self::Swing,
         Self::Smash,
         Self::Strike,
@@ -147,13 +147,23 @@ impl Sound {
                     20.0,
                 )
             }),
-            // Dry and metallic, with some weight: each one counts.
-            Self::MachineGun => render(0.26, |t| {
+            // One hard bang with weight behind it, and the click of the cylinder after it.
+            Self::Revolver => render(0.36, |t| {
+                const CLICK: f32 = 0.16;
                 let hiss = noise.next();
-                let crack = (hiss - dull.pass(hiss, 1200.0)) * fade(t, 90.0);
-                let knock = tone.sine(110.0 + 240.0 * fade(t, 45.0)) * fade(t, 22.0);
-                let bolt = second.square(760.0) * 0.3 + third.sine(2130.0) * 0.4;
-                crunch(crack * 1.5 + knock * 1.5 + bolt * fade(t, 75.0), 18.0)
+                let crack = (hiss - dull.pass(hiss, 1000.0)) * fade(t, 70.0);
+                let body = duller.pass(hiss, 400.0 + 2600.0 * fade(t, 20.0)) * fade(t, 16.0);
+                let knock = tone.sine(80.0 + 240.0 * fade(t, 38.0)) * fade(t, 16.0);
+                let click = if t < CLICK {
+                    0.0
+                } else {
+                    fade(t - CLICK, 80.0)
+                };
+                let metal = second.square(760.0) * 0.3 + third.sine(2130.0) * 0.4;
+                crunch(
+                    crack * 1.5 + body * 1.6 + knock * 1.6 + metal * click * 0.3,
+                    18.0,
+                )
             }),
             // Air, rising and gone: something heavy goes past.
             Self::Swing => render(0.32, |t| {

@@ -59,6 +59,7 @@
       <small id="verdict"></small>
       <button id="online" disabled>Play online</button>
       <button id="alone" disabled>Practice alone</button>
+      <button id="trial" disabled>Time trial</button>
       <p id="problem"></p>
       <!-- The deploy workflow puts these there. The button gets the one for this computer, below. -->
       <a id="desktop" class="button download" href="https://github.com/ifkb99/orbital-frag/releases/tag/newest">Download the game</a>
@@ -77,8 +78,8 @@
     </div>
     <script type="module">
       import init from "./pkg/orbifrag.js";
-      const [game, start, problem, status, progress, loading, online, alone, name, verdict] =
-        ["game", "start", "problem", "status", "progress", "loading", "online", "alone", "name", "verdict"]
+      const [game, start, problem, status, progress, loading, online, alone, trial, name, verdict] =
+        ["game", "start", "problem", "status", "progress", "loading", "online", "alone", "trial", "name", "verdict"]
           .map((id) => document.getElementById(id));
       // The game saves it here too, when it's changed in its menu. src/web_page.rs reads it from the canvas.
       const NAME = "orbifrag-name";
@@ -253,6 +254,10 @@
       }
 
       alone.onclick = play;
+      trial.onclick = () => {
+        game.dataset.trial = "yes";
+        play();
+      };
       online.onclick = async () => {
         online.disabled = true;
         problem.textContent = "";
@@ -267,6 +272,7 @@
       };
       // Until here, pressing them would have done nothing.
       alone.disabled = false;
+      trial.disabled = false;
       if ("WebTransport" in window) online.disabled = false;
       else problem.textContent = "This browser is too old to play online.";
     </script>
