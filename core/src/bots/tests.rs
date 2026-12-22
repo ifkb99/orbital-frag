@@ -596,7 +596,7 @@ fn how_good_bots_are() {
             let most = [
                 tuning.rocket_damage,
                 tuning.shotgun_damage * 12.0,
-                tuning.machine_gun_damage,
+                tuning.revolver_damage,
             ];
             let weapons = [0, 1, 2].map(|i| {
                 let shots = sum(&|it| it.shots[i]);
@@ -605,7 +605,7 @@ fn how_good_bots_are() {
             });
             println!(
                 "{distance} m, {what:>17}: {:4.1} s ({:4.1} to {:4.1}), won {:2}/16, sees {:3.0}%, fires \
-                 {:3.0}% of that, switches every {:4.1} s, rockets {}, shotgun {}, machine gun {}",
+                 {:3.0}% of that, switches every {:4.1} s, rockets {}, shotgun {}, revolver {}",
                 times[8],
                 times[1],
                 times[14],

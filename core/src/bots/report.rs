@@ -552,7 +552,7 @@ impl Version {
             let used = match weapon {
                 Weapon::RocketLauncher => tally.rockets,
                 Weapon::Shotgun => tally.shotgun,
-                Weapon::MachineGun => tally.machine_gun,
+                Weapon::Revolver => tally.revolver,
                 Weapon::Hammer => tally.hammer,
             };
             sum.shots += used.shots;
@@ -826,14 +826,14 @@ fn write(versions: &[Version], tuning: &Tuning, took: f32, played: f32) -> Strin
     let most_damage = [
         tuning.rocket_damage,
         tuning.shotgun_damage * 12.0,
-        tuning.machine_gun_damage,
+        tuning.revolver_damage,
         tuning.hammer_damage * tuning.hammer_swing,
     ];
     for weapon in Weapon::ALL {
         let name = match weapon {
             Weapon::RocketLauncher => "Rockets",
             Weapon::Shotgun => "Shotgun",
-            Weapon::MachineGun => "Machine gun",
+            Weapon::Revolver => "Revolver",
             Weapon::Hammer => "Sledgehammer",
         };
         row(&mut r, &format!("{name}: kills"), versions, |v| {
@@ -1136,7 +1136,7 @@ fn deeds(record: &Record, tuning: &Tuning) -> Vec<(&'static str, Habit, Deeds)> 
     let most_damage = [
         tuning.rocket_damage,
         tuning.shotgun_damage * 12.0,
-        tuning.machine_gun_damage,
+        tuning.revolver_damage,
         tuning.hammer_damage * tuning.hammer_swing,
     ];
     let mut last_killer: HashMap<Entity, Entity> = HashMap::default();
@@ -1165,13 +1165,9 @@ fn deeds(record: &Record, tuning: &Tuning) -> Vec<(&'static str, Habit, Deeds)> 
             deeds.alive = cast.alive;
             deeds.seeing = cast.seeing;
             deeds.packs = cast.packs;
-            for (i, used) in [
-                cast.tally.rockets,
-                cast.tally.shotgun,
-                cast.tally.machine_gun,
-            ]
-            .into_iter()
-            .enumerate()
+            for (i, used) in [cast.tally.rockets, cast.tally.shotgun, cast.tally.revolver]
+                .into_iter()
+                .enumerate()
             {
                 deeds.damage += used.damage;
                 deeds.most += used.shots as f32 * most_damage[i];
@@ -1235,13 +1231,13 @@ fn write_cast(mixed: &Version, tuning: &Tuning) -> String {
     writeln!(
         r,
         "\nEach habit should stand out in its own column: Grudge in revenge, Brawler in shotgun kills \
-         and short distances, Marksman in machine gun kills and long ones, Careful in health packs, \
+         and short distances, Marksman in revolver kills and long ones, Careful in health packs, \
          and the Rocketeer in rocket kills.\n"
     )
     .unwrap();
     writeln!(
         r,
-        "| Habit | Kills a death | Revenge | Shotgun kills | Machine gun kills | Rocket kills | Hammer kills | Kill distance | Packs in 10 min alive | Someone in view |"
+        "| Habit | Kills a death | Revenge | Shotgun kills | Revolver kills | Rocket kills | Hammer kills | Kill distance | Packs in 10 min alive | Someone in view |"
     )
     .unwrap();
     writeln!(r, "|---|---|---|---|---|---|---|---|---|---|").unwrap();
@@ -1259,7 +1255,7 @@ fn write_cast(mixed: &Version, tuning: &Tuning) -> String {
                 weapon_kills as f32
             ),
             percent(
-                deeds.by_weapon[Weapon::MachineGun as usize] as f32,
+                deeds.by_weapon[Weapon::Revolver as usize] as f32,
                 weapon_kills as f32
             ),
             percent(

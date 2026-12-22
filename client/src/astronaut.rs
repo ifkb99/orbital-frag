@@ -19,6 +19,8 @@ use orbifrag_core::{
     weapons::Weapon,
 };
 
+use crate::gun_models::GunModels;
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<Glows>()
         .init_resource::<Paints>()
@@ -276,9 +278,6 @@ struct Wardrobe {
     suit: Handle<StandardMaterial>,
     visor: Handle<StandardMaterial>,
     dark: Handle<StandardMaterial>,
-    wood: Handle<StandardMaterial>,
-    orange: Handle<StandardMaterial>,
-    yellow: Handle<StandardMaterial>,
 }
 
 impl FromWorld for Wardrobe {
@@ -302,9 +301,6 @@ impl FromWorld for Wardrobe {
             suit: paint(0.78, 0.8, 0.84, 0.7),
             visor: paint(0.02, 0.03, 0.05, 0.15),
             dark: paint(0.06, 0.065, 0.08, 0.5),
-            wood: paint(0.35, 0.14, 0.05, 0.7),
-            orange: paint(0.95, 0.2, 0.03, 0.5),
-            yellow: paint(0.9, 0.6, 0.05, 0.5),
         }
     }
 }
@@ -370,6 +366,7 @@ fn dress_players(
     mut commands: Commands,
     new: Query<Entity, Added<Player>>,
     looks: Res<Wardrobe>,
+    guns: Res<GunModels>,
     glows: Res<Glows>,
 ) {
     let part = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, at: Vec3, size: Vec3| {
@@ -501,11 +498,7 @@ fn dress_players(
                     Transform::default(),
                     Visibility::default(),
                 ))
-                .with_children(|gun| {
-                    for (mesh, material, at, size) in gun_parts(weapon, &looks) {
-                        gun.spawn(part(mesh, material, at, size));
-                    }
-                });
+                .with_child(guns.look(weapon));
             }
             body.spawn((
                 Halo,
@@ -517,66 +510,6 @@ fn dress_players(
                 NotShadowCaster,
             ));
         });
-    }
-}
-
-/// Larger than they would be, and each with a shape and a colour of its own, because you
-/// should see from far away what's about to hit you. The barrel points towards -Z.
-fn gun_parts(
-    weapon: Weapon,
-    looks: &Wardrobe,
-) -> Vec<(&Handle<Mesh>, &Handle<StandardMaterial>, Vec3, Vec3)> {
-    let v = Vec3::new;
-    let block = &looks.block;
-    match weapon {
-        // A thick tube with something orange in it.
-        Weapon::RocketLauncher => vec![
-            (block, &looks.dark, v(0.0, 0.0, 0.05), v(0.2, 0.2, 1.0)),
-            (
-                block,
-                &looks.orange,
-                v(0.0, 0.0, -0.46),
-                v(0.27, 0.27, 0.16),
-            ),
-            (block, &looks.orange, v(0.0, 0.0, 0.52), v(0.25, 0.25, 0.1)),
-            (block, &looks.dark, v(-0.13, 0.12, -0.1), v(0.06, 0.1, 0.16)),
-        ],
-        // Two barrels side by side, with wood.
-        Weapon::Shotgun => vec![
-            (
-                block,
-                &looks.dark,
-                v(-0.045, 0.03, -0.22),
-                v(0.075, 0.075, 0.68),
-            ),
-            (
-                block,
-                &looks.dark,
-                v(0.045, 0.03, -0.22),
-                v(0.075, 0.075, 0.68),
-            ),
-            (block, &looks.wood, v(0.0, -0.04, -0.2), v(0.19, 0.09, 0.3)),
-            (block, &looks.dark, v(0.0, 0.0, 0.15), v(0.14, 0.15, 0.22)),
-            (block, &looks.wood, v(0.0, -0.05, 0.36), v(0.1, 0.16, 0.26)),
-        ],
-        // A thin barrel, and a large box of bullets below.
-        Weapon::MachineGun => vec![
-            (block, &looks.dark, v(0.0, 0.03, -0.38), v(0.06, 0.06, 0.5)),
-            (block, &looks.dark, v(0.0, 0.0, 0.05), v(0.14, 0.19, 0.5)),
-            (
-                block,
-                &looks.yellow,
-                v(0.0, -0.2, -0.02),
-                v(0.17, 0.24, 0.2),
-            ),
-            (block, &looks.dark, v(0.0, 0.14, 0.02), v(0.04, 0.06, 0.2)),
-        ],
-        // A long handle with a heavy head across it.
-        Weapon::Hammer => vec![
-            (block, &looks.wood, v(0.0, 0.0, -0.35), v(0.07, 0.07, 1.4)),
-            (block, &looks.dark, v(0.0, 0.0, -1.05), v(0.24, 0.5, 0.24)),
-            (block, &looks.yellow, v(0.0, 0.0, -1.05), v(0.26, 0.1, 0.26)),
-        ],
     }
 }
 
@@ -641,13 +574,15 @@ fn bend(from: Vec3, to: Vec3, half: f32, towards: Vec3) -> Vec3 {
             * out
 }
 
-fn pose(look: Quat, tilt: f32, feet: [Vec3; 2]) -> Pose {
+fn pose(look: Quat, tilt: f32, feet: [Vec3; 2], weapon: Weapon) -> Pose {
     let grip = look * Quat::from_rotation_x(tilt);
     let gun = SHOULDER + look * Vec3::NEG_Z * REACH;
-    let hands = [
-        gun + grip * Vec3::new(-0.04, -0.1, -0.22),
-        gun + grip * Vec3::new(0.04, -0.12, 0.2),
-    ];
+    let hands = match weapon {
+        // Both around its only handle.
+        Weapon::Revolver => [Vec3::new(-0.05, -0.24, 0.14), Vec3::new(0.04, -0.21, 0.2)],
+        _ => [Vec3::new(-0.04, -0.1, -0.22), Vec3::new(0.04, -0.12, 0.2)],
+    }
+    .map(|hand| gun + grip * hand);
     Pose {
         look,
         gun,
@@ -729,7 +664,7 @@ fn move_figures(
         } else {
             0.0
         };
-        figure.pose = pose(turned_back * look, tilt, figure.feet);
+        figure.pose = pose(turned_back * look, tilt, figure.feet, input.weapon);
     }
 }
 
@@ -847,6 +782,7 @@ mod tests {
             .init_resource::<Glows>()
             .init_resource::<Paints>()
             .init_resource::<Wardrobe>()
+            .init_resource::<GunModels>()
             .add_systems(Update, (dress_players, repaint).chain());
         app
     }

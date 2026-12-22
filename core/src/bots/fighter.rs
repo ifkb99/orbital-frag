@@ -99,7 +99,7 @@ pub enum Habit {
     Grudge,
     /// Likes the shotgun, and being close.
     Brawler,
-    /// Likes the machine gun, and keeping its distance.
+    /// Likes the revolver, and keeping its distance.
     Marksman,
     /// Goes for health early, and backs off sooner.
     Careful,
@@ -140,7 +140,7 @@ impl Habit {
     fn likes(self) -> Option<Weapon> {
         match self {
             Self::Brawler => Some(Weapon::Shotgun),
-            Self::Marksman => Some(Weapon::MachineGun),
+            Self::Marksman => Some(Weapon::Revolver),
             Self::Rocketeer => Some(Weapon::RocketLauncher),
             _ => None,
         }
@@ -202,7 +202,7 @@ impl Fighter {
         Self {
             why: String::new(),
             target: None,
-            weapon: Weapon::MachineGun,
+            weapon: Weapon::Revolver,
             content: 0,
             steady: 0.0,
             wobble: Vec2::ZERO,
@@ -434,7 +434,7 @@ pub fn choose(
             _ if hurt => (30.0, 70.0),
             Weapon::Shotgun => (3.0, 10.0),
             Weapon::RocketLauncher => (9.0, 28.0),
-            Weapon::MachineGun => (10.0, 32.0),
+            Weapon::Revolver => (10.0, 32.0),
             Weapon::Hammer => (0.0, 3.0),
         };
         let (near, far) = match hurt {
@@ -638,7 +638,7 @@ fn choose_weapon(
     let worth = |weapon: Weapon| {
         let fits = match weapon {
             Weapon::Shotgun => 1.1 - (distance - 10.0).max(0.0) / 14.0,
-            Weapon::MachineGun => 0.7 - (distance - 80.0).max(0.0) / 120.0,
+            Weapon::Revolver => 0.7 - (distance - 80.0).max(0.0) / 120.0,
             // Only for a charge, which is decided elsewhere.
             Weapon::Hammer => f32::NEG_INFINITY,
             // The slower it gets there, the less likely anyone is still there.
@@ -682,7 +682,7 @@ pub fn shoot(
         let wide = (HITBOX.x * 1.5 / distance.max(1.0)).atan().max(0.02);
         let (spread, reach) = match fighter.weapon {
             Weapon::Shotgun => (0.05, 30.0),
-            Weapon::MachineGun => (0.0, 150.0),
+            Weapon::Revolver => (0.0, 150.0),
             // Early enough that it comes down on them.
             Weapon::Hammer => (
                 0.5,

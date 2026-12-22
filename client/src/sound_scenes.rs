@@ -289,7 +289,7 @@ fn play_duel(mut scene: Scene) -> Scene {
     for (weapon, name, hold) in [
         (Weapon::RocketLauncher, "an enemy's rocket", 0.1),
         (Weapon::Shotgun, "their shotgun", 0.1),
-        (Weapon::MachineGun, "their machine gun", 0.8),
+        (Weapon::Revolver, "their revolver", 0.8),
     ] {
         // They take a moment to switch, which you don't hear.
         scene.set(0, Health(FULL_HEALTH));
@@ -311,7 +311,7 @@ fn play_duel(mut scene: Scene) -> Scene {
     for (weapon, name) in [
         (Weapon::RocketLauncher, "your rockets"),
         (Weapon::Shotgun, "switching, then your shotgun"),
-        (Weapon::MachineGun, "switching, then your machine gun"),
+        (Weapon::Revolver, "switching, then your revolver"),
     ] {
         scene.note(name);
         scene.aim_at(0, 1);
@@ -395,7 +395,7 @@ fn a_slingshot_tells_you_when_and_how_well() {
     assert_eq!(scene.count(Sound::Kept), 0);
 }
 
-/// Four machine guns at once, and then someone's rocket comes for you through all of it.
+/// Four revolvers at once, and then someone's rocket comes for you through all of it.
 fn crowd() -> Scene {
     let places =
         [0.0, 16.0, 40.0, 75.0].map(|turn| around(turn, if turn > 0.0 { 12.0 } else { 0.0 }));
@@ -406,11 +406,11 @@ fn crowd() -> Scene {
         scene.aim(who, around(160.0 + 20.0 * who as f32, 60.0));
     }
     scene.run(0.3);
-    scene.note("four machine guns at once");
+    scene.note("four revolvers at once");
     scene.aim(0, around(-30.0, 60.0));
     for who in 0..4 {
         scene.input(who, |input| {
-            input.weapon = Weapon::MachineGun;
+            input.weapon = Weapon::Revolver;
             input.fire = who != 2;
         });
     }
@@ -477,7 +477,7 @@ fn a_duel_has_everything_worth_hearing() {
     for sound in [
         Sound::Rocket,
         Sound::Shotgun,
-        Sound::MachineGun,
+        Sound::Revolver,
         Sound::Explosion,
         Sound::Strike,
         Sound::Hurt,

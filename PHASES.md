@@ -433,7 +433,7 @@ Every phase changes what machines tell each other, so each deploy means a new do
 |---|---|---|
 | Rocket launcher | Hitting the ground next to someone, and launching yourself | A big jump, for health |
 | Shotgun | Close, in passing | One hard kick |
-| Machine gun (new) | Someone in the air, at medium range | A steady push, so holding it is also an engine |
+| Revolver (a machine gun until 22 December) | Someone in the air, at medium range | A small push with each shot |
 
 - First, rockets become general projectiles. Then both others are mostly numbers.
 - The shotgun gets a setting for how fast its pellets fly. 0 is instant, as now. So you can compare both in one evening instead of deciding up front.
@@ -442,10 +442,11 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 **How it works now**
 
-- Key 3 is the machine gun: 3 bullets a second, 20 damage each (7 and 10 until 21 December; now it's more of a battle rifle). They fly at 180 m/s (120 until 21 December) and end after 160 m. So at 30 m, you aim 3.3 m ahead of someone who drifts by at 20 m/s.
+- Key 3 is the revolver, since 22 December: 2 bullets a second, 20 damage each, and 6 in the cylinder. It took the place of the machine gun, which is retired for now, and kept its other numbers. The machine gun fired 7 times a second for 10 damage at first, then 3 times for 20 with 12 in the magazine. Commit `b69e62a` still has it.
+- The revolver's bullets are like the machine gun's. They fly at 180 m/s (120 until 21 December) and end after 160 m. So at 30 m, you aim 3.3 m ahead of someone who drifts by at 20 m/s.
 - `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 180 now (120 until 21 December), like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
 - Key 4 is the sledgehammer, since 21 December. It does 2.5 damage for each m/s that you and the other pass each other at. A click swings it, which adds 10 m/s. Holding the button keeps it out in front of you after that, and then only your own speed counts, from 10 m/s on. One press is one hit, and it knocks them away at 1.2 times that speed. Walls stop it, but it doesn't bump into them: a hammer with a body of its own would be one more thing for every machine to guess and correct.
-- Every weapon but the hammer has a magazine: 4 rockets, 2 shotgun shells or 12 bullets (30 until the first playtest with bots, 20 until 21 December). Reloading takes 1.33 seconds for the machine gun (2 until 21 December) and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
+- Every weapon but the hammer has a magazine: 4 rockets, 2 shotgun shells or 6 bullets. Reloading takes 1.33 seconds for the revolver and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
 - Switching weapons takes 0.5 seconds (`weapon_switch`; it was 1 at first, then 0.75) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
 - While you reload, boxes above the crosshair show how far along it is: one for each rocket, or a single one for the whole magazine of the other weapons. The gun jerks and clicks with every rocket that goes in, a bit higher each time.
 - Others hear it when you start to reload close to them, and more quietly every rocket after the first.
@@ -453,23 +454,23 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 With perfect aim at someone who stays where they are, in damage per second:
 
-| Distance | Shotgun | Machine gun | Shotgun, with reloading | Machine gun, with reloading |
+| Distance | Shotgun | Revolver | Shotgun, with reloading | Revolver, with reloading |
 |---|---|---|---|---|
-| 2 m | 107 | 71 | 101 | 51 |
-| 5 m | 107 | 71 | 101 | 51 |
-| 10 m | 53 | 71 | 50 | 51 |
-| 15 m | 27 | 71 | 25 | 51 |
-| 30 m | 9 | 70 | 8 | 51 |
+| 2 m | 107 | 40 | 101 | 32 |
+| 5 m | 107 | 40 | 101 | 32 |
+| 10 m | 53 | 40 | 50 | 32 |
+| 15 m | 36 | 40 | 34 | 32 |
+| 30 m | 9 | 40 | 8 | 32 |
 
-Direct hits with rockets do 113 a second from any distance, or 90 with reloading, but they're the easiest to dodge.
+Rockets fly at 75 m/s since 22 December (50 before), so they're harder to dodge than they were. Direct hits with rockets do 113 a second from any distance, or 90 with reloading, but they're still the easiest to dodge.
 
 | Holding the trigger, boots off | Speed after 2.7 seconds |
 |---|---|
 | Rocket launcher | 12 m/s |
-| Machine gun | 16 m/s, without jerks |
+| Revolver | 12 m/s |
 | Shotgun | 27 m/s, in three kicks |
 
-- With four people holding the trigger on a bad connection and shooting into open space, machine guns add 50 to 60 kB per second to what each one receives, which is about 7 while nobody does anything (45 before Phase 11). The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
+- With four people holding the trigger on a bad connection and shooting into open space, the first machine gun added 50 to 60 kB per second to what each one receives, which is about 7 while nobody does anything (45 before Phase 11). The shotgun hardly adds anything. The whole list of bullets is sent again whenever it changes, so a longer range costs more. If that ever becomes a problem: sending only the changes (`replicate_diff` and `predict_diff` in lightyear) brought it down to 1 to 12 in a test, even with unlimited range.
 - When someone lets go of the trigger or switches weapons, the others may see one or two bullets more than were really fired. They never hurt anyone.
 
 **What to try:** win a match with each weapon alone. Then see in the log which ones people really use.
