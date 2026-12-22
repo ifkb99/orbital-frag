@@ -510,7 +510,7 @@ impl Game {
             .sum()
     }
 
-    fn tune(&mut self, change: impl FnOnce(&mut Tuning)) {
+    pub fn tune(&mut self, change: impl FnOnce(&mut Tuning)) {
         change(&mut self.app.world_mut().resource_mut::<Tuning>());
     }
 
@@ -1083,7 +1083,7 @@ fn left_in(game: &Game, weapon: Weapon) -> u32 {
 
 #[test]
 fn an_empty_gun_reloads_by_itself() {
-    for weapon in Weapon::ALL {
+    for weapon in [Weapon::RocketLauncher, Weapon::Shotgun, Weapon::MachineGun] {
         let mut game = floating();
         // Enough to count the shots, but not to leave the arena.
         game.tune(|tuning| {
@@ -1111,6 +1111,7 @@ fn an_empty_gun_reloads_by_itself() {
             Weapon::RocketLauncher => tuning.rocket_reload,
             Weapon::Shotgun => tuning.shotgun_reload,
             Weapon::MachineGun => tuning.machine_gun_reload,
+            Weapon::Hammer => unreachable!("it's never empty"),
         });
         game.run(takes - 0.1);
         assert_eq!(
@@ -1229,7 +1230,7 @@ fn switching_weapons_cancels_reloading() {
     // Nothing was gained by waiting with another weapon in hand.
     assert_eq!(left_in(&game, Weapon::Shotgun), 1);
     game.shoot(Weapon::MachineGun);
-    assert_eq!(left_in(&game, Weapon::MachineGun), 19);
+    assert_eq!(left_in(&game, Weapon::MachineGun), 11);
 
     // Rockets that are already in stay in.
     let mut game = out_of_rockets();
@@ -1254,7 +1255,7 @@ fn a_magazine_of_zero_never_runs_out() {
     assert_eq!(game.get::<Gun>().reload, None);
     // It has been shooting all the time.
     let shots = game.velocity().length() / Tuning::default().machine_gun_recoil;
-    assert!((shots - 43.0).abs() < 1.5, "{shots} shots");
+    assert!((shots - 18.5).abs() < 1.5, "{shots} shots");
 }
 
 /// Damage the shotgun does to someone with this much space between the two bodies.
@@ -1330,7 +1331,7 @@ fn bullets_fly_far_but_not_forever() {
     game.aim_at(dummy);
     game.shoot(Weapon::MachineGun);
     game.run(1.5);
-    assert_eq!(game.health(dummy), 90.0);
+    assert_eq!(game.health(dummy), 80.0);
 
     // Until they've flown 160 m.
     let flies = f64::from(160.0 / Tuning::default().machine_gun_speed);
@@ -1379,11 +1380,11 @@ fn damage_per_second(weapon: Weapon, gap: f32, reloading: bool) -> f32 {
 #[test]
 fn the_machine_gun_wins_at_a_distance_and_the_shotgun_up_close() {
     for gap in [2.0, 5.0, 10.0, 15.0, 30.0, 60.0] {
-        let [_, shotgun, machine_gun] = Weapon::ALL.map(|it| damage_per_second(it, gap, false));
+        let [_, shotgun, machine_gun, _] = Weapon::ALL.map(|it| damage_per_second(it, gap, false));
         let all = Weapon::ALL.map(|it| damage_per_second(it, gap, true));
         println!(
             "at {gap} m: shotgun {shotgun:.0} a second, machine gun {machine_gun:.0}. With \
-             reloading, rockets, shotgun and machine gun: {all:.0?}"
+             reloading, rockets, shotgun, machine gun and hammer: {all:.0?}"
         );
         if gap <= 5.0 {
             assert!(shotgun > machine_gun * 1.3);
@@ -1396,7 +1397,7 @@ fn the_machine_gun_wins_at_a_distance_and_the_shotgun_up_close() {
 
 #[test]
 fn the_machine_gun_pushes_steadily_but_less_than_the_shotgun() {
-    let [rockets, shotgun, machine_gun] = Weapon::ALL.map(|weapon| {
+    let [rockets, shotgun, machine_gun, _] = Weapon::ALL.map(|weapon| {
         let mut game = floating();
         game.aim(Vec3::NEG_Y);
         game.input(|input| {
@@ -1465,4 +1466,94 @@ fn fights_play_out_the_same_every_time() {
         (game.position(), game.health(game.player), target)
     };
     assert_eq!(fight(), fight());
+}
+
+/// Swings the hammer at someone who floats this far in front of us, while we fly at them.
+/// Held down for that many seconds. Returns the damage, and how fast they fly away.
+fn hammer_hit(gap: f32, speed: f32, seconds: f64) -> (f32, f32) {
+    let mut game = floating();
+    let dummy = game.add_target(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
+    game.app.world_mut().get_mut::<Health>(dummy).unwrap().0 = 1000.0;
+    game.aim_at(dummy);
+    game.app
+        .world_mut()
+        .get_mut::<LinearVelocity>(game.player)
+        .unwrap()
+        .0 = Vec3::X * speed;
+    game.input(|input| {
+        input.weapon = Weapon::Hammer;
+        input.fire = true;
+    });
+    game.run(seconds);
+    (1000.0 - game.health(dummy), game.speed_of(dummy))
+}
+
+#[test]
+fn the_hammer_hits_as_hard_as_you_are_fast() {
+    let close = |a: f32, b: f32| assert!((a - b).abs() < 1.0, "{a} instead of {b}");
+    // Standing still, only the swing counts.
+    let (damage, speed) = hammer_hit(0.5, 0.0, 0.2);
+    close(damage, 25.0);
+    close(speed, 12.0);
+    // Flying past with it held out, only your own speed does.
+    let (damage, speed) = hammer_hit(25.0, 35.0, 1.0);
+    close(damage, 87.5);
+    assert!(speed > 40.0, "{speed}");
+    // Also if you only just touch them.
+    let mut game = floating();
+    let dummy = game.add_target(Vec3::new(20.0, -100.0, 1.7));
+    game.aim(Vec3::X);
+    game.input(|input| (input.weapon, input.fire) = (Weapon::Hammer, true));
+    game.run(0.5);
+    let world = game.app.world_mut();
+    world.get_mut::<LinearVelocity>(game.player).unwrap().0 = Vec3::X * 20.0;
+    game.run(1.2);
+    close(FULL_HEALTH - game.health(dummy), 50.0);
+    // Both at once is more than anyone has.
+    let (damage, _) = hammer_hit(2.0, 35.0, 0.2);
+    close(damage, 112.5);
+    // Held out against someone while you barely move, it does nothing.
+    let (damage, _) = hammer_hit(6.0, 5.0, 1.5);
+    close(damage, 0.0);
+    // Too far away.
+    let (damage, _) = hammer_hit(4.0, 0.0, 0.5);
+    close(damage, 0.0);
+}
+
+#[test]
+fn a_hammer_hit_uses_up_the_press_and_the_wait() {
+    let mut game = floating();
+    let dummy = game.add_target(Vec3::new(0.5 + 2.0 * RADIUS, -100.0, 0.0));
+    game.tune(|tuning| tuning.hammer_knockback = 0.0);
+    game.aim_at(dummy);
+    game.input(|input| {
+        input.weapon = Weapon::Hammer;
+        input.fire = true;
+    });
+    game.run(2.0);
+    assert_eq!(game.health(dummy), 75.0, "one press, one hit");
+    let tap = |game: &mut Game| {
+        for fire in [false, true] {
+            game.input(|input| input.fire = fire);
+            game.run(2.0 / TICK_RATE);
+        }
+    };
+    tap(&mut game);
+    assert_eq!(game.health(dummy), 50.0);
+    tap(&mut game);
+    assert_eq!(game.health(dummy), 50.0, "too soon");
+
+    // Taking another weapon in hand is no way around the wait.
+    let mut game = floating();
+    game.tune(|tuning| tuning.weapon_switch = 0.0);
+    let dummy = game.add_target(Vec3::new(0.5 + 2.0 * RADIUS, -100.0, 0.0));
+    game.aim(Vec3::Y);
+    game.shoot(Weapon::RocketLauncher);
+    game.aim_at(dummy);
+    game.input(|input| {
+        input.weapon = Weapon::Hammer;
+        input.fire = true;
+    });
+    game.run(0.3);
+    assert_eq!(game.health(dummy), FULL_HEALTH);
 }

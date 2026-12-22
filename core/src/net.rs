@@ -34,6 +34,7 @@ use crate::{
     combat::{Armor, Dead, Health, Hurt},
     controls::PlayerInput,
     grapple::{Grapple, grapples_differ},
+    hammer::Hammer,
     items::Items,
     map::Map,
     pak::Pak,
@@ -48,7 +49,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0015;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0017;
 
 /// A way into a server that has a secret key, handed out by `tokens.rs` over HTTPS for each
 /// join: where to go, and a connect token with keys for this one connection. Without one, the
@@ -254,6 +255,7 @@ fn protocol(app: &mut App) {
     // What has to be rewound. LightyearAvianPlugin adds position, rotation and velocity.
     app.component::<Gun>().replicate().predict();
     app.component::<Pak>().replicate().predict();
+    app.component::<Hammer>().replicate().predict();
     app.component::<Grapple>()
         .replicate()
         .predict()

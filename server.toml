@@ -159,22 +159,42 @@ shotgun_reload = 1.0
 machine_gun_speed = 180.0
 
 # Seconds between bullets.
-machine_gun_delay = 0.14
+machine_gun_delay = 0.333
 
 # Damage from each bullet.
-machine_gun_damage = 10.0
+machine_gun_damage = 20.0
 
 # Speed each bullet gives whoever it hits, in m/s.
-machine_gun_knockback = 0.75
+machine_gun_knockback = 1.8
 
 # Speed that each bullet pushes you back by, in m/s. Holding the trigger adds up.
-machine_gun_recoil = 0.85
+machine_gun_recoil = 2.0
 
 # How many bullets you can fire before you have to reload. 0 never has to.
-machine_gun_magazine = 20.0
+machine_gun_magazine = 12.0
 
 # Seconds that reloading takes.
 machine_gun_reload = 1.33
+
+# ---- Sledgehammer ----
+
+# Damage for each m/s that it hits with: as fast as you and the other pass each
+# other, plus hammer_swing if you hit them during a swing. With 2.5, 40 m/s kills
+# someone with full health.
+hammer_damage = 2.5
+
+# Speed that a swing adds, in m/s. Held out in front of you after that, it adds none.
+hammer_swing = 10.0
+
+# How fast it knocks them away, as a part of the speed it hits with. 1 is all of
+# it. Below that, whoever hits runs into them.
+hammer_knockback = 1.2
+
+# How far it reaches from your eyes, in m.
+hammer_reach = 3.0
+
+# Seconds between swings.
+hammer_delay = 0.8
 
 # ---- Health ----
 

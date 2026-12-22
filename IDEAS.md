@@ -42,7 +42,7 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | 19 | Music | 3 | High | |
 | 20 | Server browser | 3 | Low | |
 | 21 | Several maps, loaded from files | 3 | Low | |
-| 22 | Asteroids that aren't round | 4 | Medium | 21 |
+| 22 | Asteroids that aren't round (long and flat ones are built: `MAPS.md`) | 4 | Medium | 21 |
 | 23 | Grapple to players | 4 | High | 16 |
 | 24 | Many lobbies on one machine, with queues | 4 | Low | 20 |
 | 25 | Asteroids with insides and structures | 4 | High | 22 |

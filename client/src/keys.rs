@@ -27,6 +27,7 @@ pub enum Action {
     RocketLauncher,
     Shotgun,
     MachineGun,
+    Hammer,
     Reload,
     RollLeft,
     RollRight,
@@ -36,7 +37,7 @@ pub enum Action {
 
 impl Action {
     /// In the order the menu lists them.
-    pub const ALL: [Action; 17] = [
+    pub const ALL: [Action; 18] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -49,6 +50,7 @@ impl Action {
         Action::RocketLauncher,
         Action::Shotgun,
         Action::MachineGun,
+        Action::Hammer,
         Action::Reload,
         Action::RollLeft,
         Action::RollRight,
@@ -71,6 +73,7 @@ impl Action {
             Action::RocketLauncher => "rocket_launcher",
             Action::Shotgun => "shotgun",
             Action::MachineGun => "machine_gun",
+            Action::Hammer => "hammer",
             Action::Reload => "reload",
             Action::RollLeft => "roll_left",
             Action::RollRight => "roll_right",
@@ -94,6 +97,7 @@ impl Action {
             Action::RocketLauncher => "Rocket launcher",
             Action::Shotgun => "Shotgun",
             Action::MachineGun => "Machine gun",
+            Action::Hammer => "Sledgehammer",
             Action::Reload => "Reload",
             Action::RollLeft => "Roll left, with the boots off",
             Action::RollRight => "Roll right, with the boots off",
@@ -117,6 +121,7 @@ impl Action {
             Action::RocketLauncher => vec![Key(KeyCode::Digit1)],
             Action::Shotgun => vec![Key(KeyCode::Digit2)],
             Action::MachineGun => vec![Key(KeyCode::Digit3)],
+            Action::Hammer => vec![Key(KeyCode::Digit4)],
             Action::Reload => vec![Key(KeyCode::KeyR)],
             Action::RollLeft => vec![Key(KeyCode::KeyQ)],
             Action::RollRight => vec![Key(KeyCode::KeyE)],

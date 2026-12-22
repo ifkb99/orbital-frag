@@ -66,6 +66,14 @@ impl Kind {
         }
     }
 
+    /// The same, with the ramp of a deck, more or less.
+    pub fn reach_with_ramp(self, size: Vec3) -> f32 {
+        match self {
+            Self::Deck => size.z / 2.0 + size.y * 2.0,
+            _ => self.reach(size),
+        }
+    }
+
     /// Everything starts below the ground, deep enough to have no gap below it where the
     /// ground curves away. That depends on the radius of the asteroid. Nothing does for
     /// things that float.

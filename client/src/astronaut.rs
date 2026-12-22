@@ -12,8 +12,10 @@ use bevy::{
 use orbifrag_core::{
     combat::Dead,
     controls::PlayerInput,
+    hammer::Hammer,
     items::Item,
     player::{Grounded, LocalPlayer, Player, facing},
+    simulation::CurrentTick,
     weapons::Weapon,
 };
 
@@ -313,6 +315,8 @@ struct Figure {
     /// How far into two steps they are, in radians.
     stride: f32,
     feet: [Vec3; 2],
+    /// How far a hammer's head is raised, in radians.
+    tilt: f32,
     pose: Pose,
     /// Once it's painted.
     coats: Option<Coats>,
@@ -323,6 +327,8 @@ struct Figure {
 struct Pose {
     look: Quat,
     gun: Vec3,
+    /// Which way it points. Only a hammer isn't always where they look.
+    grip: Quat,
     /// Left, then right. From where they're attached over the joint to the end.
     arms: [[Vec3; 3]; 2],
     legs: [[Vec3; 3]; 2],
@@ -380,6 +386,7 @@ fn dress_players(
             .insert_if_new(Paint::default());
         let figure = Figure {
             stride: 0.0,
+            tilt: 0.0,
             feet: [standing_foot(0), standing_foot(1)],
             pose: default(),
             coats: None,
@@ -564,6 +571,12 @@ fn gun_parts(
             ),
             (block, &looks.dark, v(0.0, 0.14, 0.02), v(0.04, 0.06, 0.2)),
         ],
+        // A long handle with a heavy head across it.
+        Weapon::Hammer => vec![
+            (block, &looks.wood, v(0.0, 0.0, -0.35), v(0.07, 0.07, 1.4)),
+            (block, &looks.dark, v(0.0, 0.0, -1.05), v(0.24, 0.5, 0.24)),
+            (block, &looks.yellow, v(0.0, 0.0, -1.05), v(0.26, 0.1, 0.26)),
+        ],
     }
 }
 
@@ -628,15 +641,17 @@ fn bend(from: Vec3, to: Vec3, half: f32, towards: Vec3) -> Vec3 {
             * out
 }
 
-fn pose(look: Quat, feet: [Vec3; 2]) -> Pose {
+fn pose(look: Quat, tilt: f32, feet: [Vec3; 2]) -> Pose {
+    let grip = look * Quat::from_rotation_x(tilt);
     let gun = SHOULDER + look * Vec3::NEG_Z * REACH;
     let hands = [
-        gun + look * Vec3::new(-0.04, -0.1, -0.22),
-        gun + look * Vec3::new(0.04, -0.12, 0.2),
+        gun + grip * Vec3::new(-0.04, -0.1, -0.22),
+        gun + grip * Vec3::new(0.04, -0.12, 0.2),
     ];
     Pose {
         look,
         gun,
+        grip,
         arms: [0, 1].map(|side| {
             let shoulder = Vec3::new(left_or_right(side) * 0.37, 0.27, -0.02);
             let towards = Vec3::new(left_or_right(side), -1.2, 0.2);
@@ -662,9 +677,11 @@ fn move_figures(
             &LinearVelocity,
             &Grounded,
             &Visibility,
+            &Hammer,
         ),
         Without<Figure>,
     >,
+    tick: Res<CurrentTick>,
     time: Res<Time>,
 ) {
     /// How quickly they turn and move their feet. Higher is quicker.
@@ -673,7 +690,9 @@ fn move_figures(
     let dt = time.delta_secs();
     let part = 1.0 - (-EAGER * dt).exp();
     for (mut figure, mut transform, parent) in &mut figures {
-        let Ok((input, body, velocity, grounded, visibility)) = players.get(parent.parent()) else {
+        let Ok((input, body, velocity, grounded, visibility, hammer)) =
+            players.get(parent.parent())
+        else {
             continue;
         };
         if *visibility == Visibility::Hidden {
@@ -699,7 +718,18 @@ fn move_figures(
         for (foot, wanted) in figure.feet.iter_mut().zip(wanted) {
             *foot = foot.lerp(wanted, part);
         }
-        figure.pose = pose(turned_back * look, figure.feet);
+        let tilt = match input.weapon {
+            Weapon::Hammer => hammer.stage(*tick).tilt(),
+            _ => 0.0,
+        };
+        figure.tilt = figure.tilt.lerp(tilt, 1.0 - (-22.0 * dt).exp());
+        // Guns are always level, also right after putting a hammer away.
+        let tilt = if input.weapon == Weapon::Hammer {
+            figure.tilt
+        } else {
+            0.0
+        };
+        figure.pose = pose(turned_back * look, tilt, figure.feet);
     }
 }
 
@@ -732,7 +762,7 @@ fn move_limbs(
         match *limb {
             Limb::Gun(weapon) => {
                 transform.translation = pose.gun;
-                transform.rotation = pose.look;
+                transform.rotation = pose.grip;
                 visibility.set_if_neq(if weapon == input.weapon {
                     Visibility::Inherited
                 } else {

@@ -186,6 +186,8 @@ pub struct Fighter {
     /// Whether it wants to shoot, at something this far away.
     shoots_at: Option<f32>,
     reload: bool,
+    /// How fast it's about to run into someone with the hammer, in m/s.
+    charge: Option<f32>,
     /// Where it lost someone, and the steps that it keeps searching there.
     lost: (Vec3, u32),
     /// Something to look at when there's nobody to fight, and the steps until it's bored.
@@ -206,6 +208,7 @@ impl Fighter {
             wobble: Vec2::ZERO,
             shoots_at: None,
             reload: false,
+            charge: None,
             lost: (Vec3::ZERO, 0),
             glance: (None, 0),
             gone: default(),
@@ -222,6 +225,8 @@ const SEARCHES: f32 = 8.0;
 const CHASES: f32 = 2.0;
 /// How long it keeps a weapon at least, in seconds, unless that's empty.
 const CONTENT: f32 = 3.0;
+/// How long it charges at someone with the hammer at most, in seconds.
+const CHARGES: f32 = 2.5;
 /// How close it goes to an item, in m. Surely close enough to pick it up.
 const TOUCHES: f32 = items::REACH - 0.4;
 /// How far it goes for a health pack while someone is shooting at it, in m.
@@ -394,7 +399,27 @@ pub fn choose(
         let on_ground = height < RADIUS + 1.0;
         let is_empty = |it| (gun.loaded(it, &tuning)).is_some_and(|(left, _)| left == 0);
         fighter.content = fighter.content.saturating_sub(1);
-        if fighter.content == 0 || is_empty(fighter.weapon) {
+        let hurt = health.0 < hurt_below && skill.when_hurt != WhenHurt::KeepsFighting;
+        let charging = fighter.weapon == Weapon::Hammer;
+        fighter.charge = charge(
+            their_place - here,
+            planner.speeding - known.velocity,
+            charging,
+            habit,
+            pak.charges(*tick, &tuning) >= 1.0,
+        )
+        // Not forever, if they keep getting away.
+        .filter(|_| !hurt && (!charging || fighter.content > 0));
+        if fighter.charge.is_some() {
+            if !charging {
+                fighter.weapon = Weapon::Hammer;
+                fighter.content = (CHARGES * STEPS as f32) as u32;
+            }
+        } else if charging {
+            fighter.weapon =
+                choose_weapon(fighter.weapon, gun, distance, on_ground, habit, &tuning);
+            fighter.content = (CONTENT * STEPS as f32) as u32;
+        } else if fighter.content == 0 || is_empty(fighter.weapon) {
             let next = choose_weapon(fighter.weapon, gun, distance, on_ground, habit, &tuning);
             if next != fighter.weapon {
                 fighter.weapon = next;
@@ -403,14 +428,14 @@ pub fn choose(
         }
         let weapon = fighter.weapon;
         let empty = is_empty(weapon);
-        let hurt = health.0 < hurt_below && skill.when_hurt != WhenHurt::KeepsFighting;
         let hides = hurt && skill.when_hurt == WhenHurt::Hides;
         fighter.reload = empty || (hides && has_room(gun, weapon, &tuning));
         let (near, far) = match weapon {
             _ if hurt => (30.0, 70.0),
             Weapon::Shotgun => (3.0, 10.0),
             Weapon::RocketLauncher => (9.0, 28.0),
-            Weapon::MachineGun => (12.0, 45.0),
+            Weapon::MachineGun => (10.0, 32.0),
+            Weapon::Hammer => (0.0, 3.0),
         };
         let (near, far) = match hurt {
             true => (near, far),
@@ -575,6 +600,32 @@ fn flight_time(way: Vec3, velocity: Vec3, speed: f32) -> f32 {
     time
 }
 
+/// How fast it closes in on someone who is this way, if it's worth charging at them with the
+/// hammer. Mostly it only notices when it's fast already. For a Brawler with a burst left in
+/// the jump pak, being close is enough.
+fn charge(way: Vec3, passing: Vec3, charging: bool, habit: Habit, burst: bool) -> Option<f32> {
+    /// In m/s. With a swing, that does about as much as the shotgun.
+    const FAST: f32 = 14.0;
+    /// In m. Closer, there's no time to take it in hand, and further away they'd dodge.
+    const AWAY: std::ops::Range<f32> = 7.0..28.0;
+    /// How far past them its course may lead, in m. It steers on the way.
+    const OFF: f32 = 8.0;
+
+    let (towards, distance) = way.normalize_and_length();
+    let closing = passing.dot(towards);
+    let misses_by = passing.reject_from_normalized(towards).length() * distance / closing.max(0.1);
+    let worth_it = match charging {
+        // Until it's past them.
+        true => closing > 0.0 || distance > AWAY.start,
+        false => {
+            let fast = closing > FAST && misses_by < OFF;
+            let eager = habit == Habit::Brawler && burst && distance < 18.0;
+            AWAY.contains(&distance) && (fast || eager)
+        }
+    };
+    worth_it.then_some(closing.max(0.0))
+}
+
 /// How good each weapon is right now. It takes a while to switch, so only for a good reason.
 fn choose_weapon(
     held: Weapon,
@@ -588,6 +639,8 @@ fn choose_weapon(
         let fits = match weapon {
             Weapon::Shotgun => 1.1 - (distance - 10.0).max(0.0) / 14.0,
             Weapon::MachineGun => 0.7 - (distance - 80.0).max(0.0) / 120.0,
+            // Only for a charge, which is decided elsewhere.
+            Weapon::Hammer => f32::NEG_INFINITY,
             // The slower it gets there, the less likely anyone is still there.
             Weapon::RocketLauncher if distance < 7.0 => 0.2,
             Weapon::RocketLauncher if on_ground => 1.0 - distance / 90.0,
@@ -630,6 +683,11 @@ pub fn shoot(
         let (spread, reach) = match fighter.weapon {
             Weapon::Shotgun => (0.05, 30.0),
             Weapon::MachineGun => (0.0, 150.0),
+            // Early enough that it comes down on them.
+            Weapon::Hammer => (
+                0.5,
+                tuning.hammer_reach + fighter.charge.unwrap_or(0.0) * 0.1,
+            ),
             Weapon::RocketLauncher => (0.03, 90.0),
         };
         let safe = match fighter.weapon {
@@ -642,5 +700,38 @@ pub fn shoot(
             && distance < reach
             && distance > safe
             && terrain.sees(eye, eye + forward * way.max(safe));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_charge_needs_speed_or_an_eager_brawler() {
+        let way = Vec3::X * 15.0;
+        let starts = |speed: Vec3, habit, burst| charge(way, speed, false, habit, burst).is_some();
+        assert!(starts(Vec3::X * 20.0, Habit::None, false));
+        assert!(!starts(Vec3::X * 9.0, Habit::None, true), "too slow");
+        assert!(
+            !starts(Vec3::new(15.0, 15.0, 0.0), Habit::None, false),
+            "past them"
+        );
+        assert!(starts(Vec3::X * 5.0, Habit::Brawler, true));
+        assert!(!starts(Vec3::X * 5.0, Habit::Brawler, false));
+        // Too close to take it in hand, and over once it's past them.
+        let near = Vec3::X * 4.0;
+        assert_eq!(
+            charge(near, Vec3::X * 20.0, false, Habit::None, false),
+            None
+        );
+        assert_eq!(
+            charge(near, Vec3::X * 20.0, true, Habit::None, false),
+            Some(20.0)
+        );
+        assert_eq!(
+            charge(near, Vec3::X * -20.0, true, Habit::None, false),
+            None
+        );
     }
 }

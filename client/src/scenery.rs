@@ -6,7 +6,7 @@ use bevy::{
     prelude::*,
     transform::TransformSystems,
 };
-use orbifrag_core::{arena::Asteroid, map::Map};
+use orbifrag_core::{arena::Asteroid, ground::Ground, map::Map};
 
 pub fn plugin(app: &mut App) {
     app.insert_resource(ClearColor(Color::srgb(0.004, 0.005, 0.012)))
@@ -33,7 +33,7 @@ fn dress_asteroids(
 ) {
     for (entity, asteroid, transform) in &new {
         let color = LinearRgba::from_f32_array_no_alpha(asteroid.color);
-        let surface = asteroid_mesh(asteroid.radius, transform.translation, color);
+        let surface = asteroid_mesh(&asteroid.ground, transform.translation, color);
         let material = materials.add(StandardMaterial {
             perceptual_roughness: 0.95,
             ..default()
@@ -43,22 +43,31 @@ fn dress_asteroids(
             MeshMaterial3d(material.clone()),
             children![(
                 Name::new("Pebbles"),
-                Mesh3d(meshes.add(pebble_mesh(asteroid.radius, color))),
+                Mesh3d(meshes.add(pebble_mesh(&asteroid.ground, color))),
                 MeshMaterial3d(material),
             )],
         ));
     }
 }
 
-/// A true sphere, so what you see matches the collider, with mottled colour so you
+/// The true shape, so what you see matches the collider, with mottled colour so you
 /// can see the ground moving under you.
-fn asteroid_mesh(radius: f32, center: Vec3, color: LinearRgba) -> Mesh {
+fn asteroid_mesh(ground: &Ground, center: Vec3, color: LinearRgba) -> Mesh {
     // Roughly one vertex per half metre. Icospheres top out just below 80.
-    let detail = (radius * 2.0).clamp(20.0, 70.0) as u32;
-    let mut mesh = Sphere::new(radius)
+    let detail = (ground.reach() * 2.0).clamp(20.0, 70.0) as u32;
+    let mut mesh = Sphere::new(1.0)
         .mesh()
         .ico(detail)
         .expect("detail is within the icosphere limit");
+    let (mut points, mut ups) = (Vec::new(), Vec::new());
+    if let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    {
+        points.extend(positions.iter().map(|it| ground.point((*it).into())));
+        ups.extend(points.iter().map(|it| ground.up_at(*it)));
+    }
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, ups);
 
     if let Some(VertexAttributeValues::Float32x3(positions)) =
         mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -81,21 +90,33 @@ fn asteroid_mesh(radius: f32, center: Vec3, color: LinearRgba) -> Mesh {
 
 /// Small flat marks all over the surface. The mottling is too soft to see up close, and
 /// these are what make running speed readable.
-fn pebble_mesh(radius: f32, color: LinearRgba) -> Mesh {
+fn pebble_mesh(ground: &Ground, color: LinearRgba) -> Mesh {
     const PER_SQUARE_METER: f32 = 0.7;
-    let area = 2.0 * std::f32::consts::TAU * radius * radius;
-    let mut random = Random(radius.to_bits().into());
-    let specks = (0..(area * PER_SQUARE_METER) as usize).map(|_| {
-        let out = random.direction();
+    const WHOLE_BALL: f32 = 2.0 * std::f32::consts::TAU;
+    let mut random = Random(ground.radius.to_bits().into());
+    // Where it's stretched there's more ground, and so there are more of them. Every direction
+    // gets as many as the most stretched one needs, and most of the others are left out.
+    let most = [Vec3::X, Vec3::Y, Vec3::Z]
+        .map(|it| ground.spread(it))
+        .into_iter()
+        .fold(0.0, f32::max);
+    let tries = (WHOLE_BALL * most * PER_SQUARE_METER) as usize;
+    let specks = (0..tries).filter_map(|_| {
+        let on_ball = random.direction();
+        if !ground.is_ball() && random.unit() * most > ground.spread(on_ball) {
+            return None;
+        }
+        let point = ground.point(on_ball);
+        let out = ground.up_at(point);
         // Darker and lighter than the ground around them.
         let shade = if random.unit() < 0.6 { 0.2 } else { 1.9 };
-        Speck {
+        Some(Speck {
             // Just high enough not to flicker against the ground.
-            position: out * (radius + 0.015),
+            position: point + out * 0.015,
             facing: out,
             size: 0.06 + 0.2 * random.unit().powi(2),
             color: color * shade,
-        }
+        })
     });
     speck_mesh(specks)
 }

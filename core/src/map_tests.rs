@@ -25,6 +25,16 @@ fn mistakes_in_the_file_are_explained() {
         ("radius = 14", "radius = -1", "Small asteroid"),
         ("radius = 14", "radius = nan", "Small asteroid"),
         ("radius = 14", "radios = 14", "radios"),
+        (
+            "radius = 14",
+            "radius = 14, stretch = [9, 1, 1]",
+            "stretched",
+        ),
+        (
+            "radius = 14",
+            "radius = 14, stretch = [1, nan, 1]",
+            "stretched",
+        ),
         ("name = \"Small", "name = \"Tiny", "no such asteroid"),
         ("at = [5.5, -60.9]", "at = [95.5, -60.9]", "latitude"),
         ("{ on = \"Big asteroid\", at = [90, 0] },", "", "at least 8"),
@@ -42,16 +52,36 @@ fn mistakes_in_the_file_are_explained() {
 
 #[test]
 fn places_can_be_written_down_the_way_they_are_read() {
-    let map = Map::default();
-    for place in map.starts.iter().chain(&map.dummies) {
-        let again = map.describe(map.standing(place));
-        assert_eq!(again.on, place.on);
-        assert!(map.standing(&again).distance(map.standing(place)) < 0.01);
-        assert!(again.height.abs() < 0.01);
+    for (file, map) in every_map() {
+        for place in map.starts.iter().chain(&map.dummies) {
+            let again = map.describe(map.standing(place));
+            assert_eq!(again.on, place.on);
+            let off = map.standing(&again).distance(map.standing(place));
+            assert!(
+                off < 0.01,
+                "{file}: {place:?} becomes {again:?}, {off} m away"
+            );
+            assert!(again.height.abs() < 0.01);
+        }
     }
 }
 
-// ---- The map that comes with the game ----
+/// The one that comes with the game, and the ones in the maps folder.
+fn every_map() -> Vec<(String, Map)> {
+    let mut maps = vec![("map.toml".to_owned(), Map::default())];
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../maps");
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".toml") {
+            let text = std::fs::read_to_string(file.path()).unwrap();
+            let map = Map::read(&text).unwrap_or_else(|why| panic!("{name}: {why}"));
+            maps.push((name, map));
+        }
+    }
+    maps
+}
+
+// ---- The maps ----
 
 fn distance_to(built: &Built, point: Vec3) -> f32 {
     shapes::collider(&built.parts).distance_to_point(built.position, built.rotation, point, true)
@@ -73,94 +103,122 @@ fn there_is_room_to_fly_between_the_asteroids() {
 
 #[test]
 fn nobody_starts_in_a_wall_or_next_to_someone() {
-    let map = Map::default();
-    for (i, place) in map.starts.iter().chain(&map.dummies).enumerate() {
-        let here = map.standing(place);
-        for built in map.built(MOST_COVER) {
-            let gap = distance_to(&built, here) - RADIUS;
-            assert!(gap > 1.0, "{place:?} is {gap} m from {:?}", built.kind);
-        }
-        if i < map.starts.len() {
-            for other in 0..i {
-                let gap = here.distance(map.start(other));
-                assert!(gap > 12.0, "{place:?} is {gap} m from start {other}");
+    for (file, map) in every_map() {
+        for (i, place) in map.starts.iter().chain(&map.dummies).enumerate() {
+            let here = map.standing(place);
+            for built in map.built(MOST_COVER) {
+                let gap = distance_to(&built, here) - RADIUS;
+                assert!(
+                    gap > 1.0,
+                    "{file}: {place:?} is {gap} m from {:?}",
+                    built.kind
+                );
+            }
+            if i < map.starts.len() {
+                for other in 0..i {
+                    let gap = here.distance(map.start(other));
+                    assert!(
+                        gap > 12.0,
+                        "{file}: {place:?} is {gap} m from start {other}"
+                    );
+                }
             }
         }
     }
 }
 
-/// In the open or under a roof, and never where someone appears.
 #[test]
-fn everyone_can_get_to_the_items() {
+fn there_is_health_on_every_asteroid() {
     let map = Map::default();
-    for place in Item::ALL.into_iter().flat_map(|it| map.places(it)) {
-        let here = map.standing(place);
-        // Some lie on top of something.
-        let least = if place.height > 0.0 { -0.01 } else { 0.5 };
-        for built in map.built(MOST_COVER) {
-            let gap = distance_to(&built, here) - RADIUS;
-            assert!(gap > least, "{place:?} is {gap} m from {:?}", built.kind);
-        }
-        let nearest = (map.built(MOST_COVER))
-            .map(|built| distance_to(&built, here) - RADIUS)
-            .fold(f32::MAX, f32::min);
-        assert!(place.height == 0.0 || nearest < 0.2, "{place:?} floats");
-        for start in 0..map.starts.len() {
-            let gap = here.distance(map.start(start));
-            assert!(gap > 8.0, "{place:?} is {gap} m from start {start}");
-        }
-    }
     for asteroid in &map.asteroids {
         let packs = map.health.iter().filter(|it| it.on == asteroid.name);
         assert!(packs.count() > 0, "nothing on {}", asteroid.name);
     }
 }
 
+/// In the open or under a roof, and never where someone appears.
+#[test]
+fn everyone_can_get_to_the_items() {
+    for (file, map) in every_map() {
+        for place in Item::ALL.into_iter().flat_map(|it| map.places(it)) {
+            let here = map.standing(place);
+            // Some lie on top of something.
+            let least = if place.height > 0.0 { -0.01 } else { 0.5 };
+            for built in map.built(MOST_COVER) {
+                let gap = distance_to(&built, here) - RADIUS;
+                assert!(
+                    gap > least,
+                    "{file}: {place:?} is {gap} m from {:?}",
+                    built.kind
+                );
+            }
+            let nearest = (map.built(MOST_COVER))
+                .map(|built| distance_to(&built, here) - RADIUS)
+                .fold(f32::MAX, f32::min);
+            assert!(
+                place.height == 0.0 || nearest < 0.2,
+                "{file}: {place:?} floats"
+            );
+            for start in 0..map.starts.len() {
+                let gap = here.distance(map.start(start));
+                assert!(gap > 8.0, "{file}: {place:?} is {gap} m from start {start}");
+            }
+        }
+    }
+}
+
 #[test]
 fn floating_pieces_float() {
-    let map = Map::default();
-    for built in map.built(MOST_COVER).filter(|it| it.floating) {
-        for asteroid in &map.asteroids {
-            let gap = distance_to(&built, asteroid.position) - asteroid.radius;
-            assert!(
-                gap > 8.0,
-                "{:?} is {gap} m from {}",
-                built.kind,
-                asteroid.name
-            );
+    for (file, map) in every_map() {
+        for built in map.built(MOST_COVER).filter(|it| it.floating) {
+            for asteroid in &map.asteroids {
+                let gap = distance_to(&built, asteroid.position) - asteroid.ground().reach();
+                assert!(
+                    gap > 8.0,
+                    "{file}: {:?} is {gap} m from {}",
+                    built.kind,
+                    asteroid.name
+                );
+            }
         }
     }
 }
 
 #[test]
 fn nothing_on_the_ground_has_a_gap_below_it() {
-    let map = Map::default();
-    for built in map.built(MOST_COVER).filter(|it| !it.floating) {
-        let nearest = map.describe(built.position);
-        let asteroid = (map.asteroids.iter())
-            .find(|it| it.name == nearest.on)
-            .unwrap();
-        if nearest.height + RADIUS > 0.1 {
-            // On top of something else.
-            continue;
-        }
-        for part in &built.parts {
-            let half = match part.shape {
-                Shape::Block(size) | Shape::Wedge(size) => size / 2.0,
-                Shape::Pillar { radius, height } => Vec3::new(radius, height / 2.0, radius),
-            };
-            if part.at.y - half.y > 0.0 {
-                // A roof.
+    for (file, map) in every_map() {
+        for built in map.built(MOST_COVER).filter(|it| !it.floating) {
+            let nearest = map.describe(built.position);
+            let asteroid = (map.asteroids.iter())
+                .find(|it| it.name == nearest.on)
+                .unwrap();
+            if nearest.height + RADIUS > 0.1 {
+                // On top of something else.
                 continue;
             }
-            for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let foot = match part.shape {
-                    Shape::Wedge(_) if z > 0.0 => continue,
-                    _ => part.at + half * Vec3::new(x, -1.0, z),
+            for part in &built.parts {
+                let half = match part.shape {
+                    Shape::Block(size) | Shape::Wedge(size) => size / 2.0,
+                    Shape::Pillar { radius, height } => Vec3::new(radius, height / 2.0, radius),
                 };
-                let foot = built.position + built.rotation * foot;
-                let height = foot.distance(asteroid.position) - asteroid.radius;
-                assert!(height < 0.0, "{:?} is {height} m too high", built.kind);
+                if part.at.y - half.y > 0.0 {
+                    // A roof.
+                    continue;
+                }
+                for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let foot = match part.shape {
+                        Shape::Wedge(_) if z > 0.0 => continue,
+                        _ => part.at + half * Vec3::new(x, -1.0, z),
+                    };
+                    let foot = built.position + built.rotation * foot;
+                    let height = asteroid.ground().height(foot - asteroid.position);
+                    assert!(
+                        height < 0.0,
+                        "{file}: {:?} at {:?} is {height} m too high",
+                        built.kind,
+                        nearest.at
+                    );
+                }
             }
         }
     }
@@ -170,58 +228,64 @@ fn nothing_on_the_ground_has_a_gap_below_it() {
 /// over it would throw you off.
 #[test]
 fn down_stays_the_same_all_over_a_floating_piece() {
-    let map = Map::default();
-    let mut unclear = vec![];
-    for built in map.built(MOST_COVER).filter(|it| it.floating) {
-        let collider = shapes::collider(&built.parts);
-        let bounds = collider.aabb(Vec3::ZERO, Quat::IDENTITY, RADIUS);
-        // Where someone's body could be who walks along its edges.
-        let (low, high) = (bounds.min, bounds.max);
-        // How much closer the nearest one is than the next, at each corner.
-        let mut leads = std::collections::BTreeMap::<String, f32>::new();
-        for i in 0..8 {
-            let pick = |bit: usize, low: f32, high: f32| if i & bit == 0 { low } else { high };
-            let corner = Vec3::new(
-                pick(1, low.x, high.x),
-                pick(2, low.y, high.y),
-                pick(4, low.z, high.z),
-            );
-            let corner = built.position + built.rotation * corner;
-            let mut heights: Vec<_> = (map.asteroids.iter())
-                .map(|it| (corner.distance(it.position) - it.radius, &it.name))
-                .collect();
-            heights.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let lead = leads.entry(heights[0].1.clone()).or_insert(f32::MAX);
-            *lead = lead.min(heights[1].0 - heights[0].0);
+    for (file, map) in every_map() {
+        let mut unclear = vec![];
+        for built in map.built(MOST_COVER).filter(|it| it.floating) {
+            let collider = shapes::collider(&built.parts);
+            let bounds = collider.aabb(Vec3::ZERO, Quat::IDENTITY, RADIUS);
+            // Where someone's body could be who walks along its edges.
+            let (low, high) = (bounds.min, bounds.max);
+            // How much closer the nearest one is than the next, at each corner.
+            let mut leads = std::collections::BTreeMap::<String, f32>::new();
+            for i in 0..8 {
+                let pick = |bit: usize, low: f32, high: f32| if i & bit == 0 { low } else { high };
+                let corner = Vec3::new(
+                    pick(1, low.x, high.x),
+                    pick(2, low.y, high.y),
+                    pick(4, low.z, high.z),
+                );
+                let corner = built.position + built.rotation * corner;
+                let mut heights: Vec<_> = (map.asteroids.iter())
+                    .map(|it| (it.ground().height(corner - it.position), &it.name))
+                    .collect();
+                heights.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let lead = leads.entry(heights[0].1.clone()).or_insert(f32::MAX);
+                *lead = lead.min(heights[1].0 - heights[0].0);
+            }
+            if leads.len() != 1 || leads.values().any(|lead| *lead < 1.0) {
+                unclear.push(format!(
+                    "{:?} at {}: {leads:.1?}",
+                    built.kind, built.position
+                ));
+            }
         }
-        if leads.len() != 1 || leads.values().any(|lead| *lead < 1.0) {
-            unclear.push(format!(
-                "{:?} at {}: {leads:.1?}",
-                built.kind, built.position
-            ));
-        }
+        assert!(unclear.is_empty(), "{file}: {unclear:#?}");
     }
-    assert!(unclear.is_empty(), "{unclear:#?}");
 }
 
 /// People run up at the foot and down from the top, and both have to count as ground.
 #[test]
 fn ramps_are_not_too_steep() {
-    let map = Map::default();
-    for built in map.built(MOST_COVER).filter(|it| !it.floating) {
-        let asteroid = map.describe(built.position).on;
-        let middle = (map.asteroids.iter())
-            .find(|it| it.name == asteroid)
-            .unwrap();
-        for part in &built.parts {
-            let Shape::Wedge(size) = part.shape else {
-                continue;
-            };
-            let normal = built.rotation * Vec3::new(0.0, size.z, size.y).normalize();
-            let top = part.at + Vec3::new(0.0, size.y, -size.z) / 2.0;
-            let up = (built.position + built.rotation * top - middle.position).normalize();
-            let steepness = normal.angle_between(up).to_degrees();
-            assert!(steepness < 43.0, "{steepness} degrees on {asteroid}");
+    for (file, map) in every_map() {
+        for built in map.built(MOST_COVER).filter(|it| !it.floating) {
+            let asteroid = map.describe(built.position).on;
+            let middle = (map.asteroids.iter())
+                .find(|it| it.name == asteroid)
+                .unwrap();
+            for part in &built.parts {
+                let Shape::Wedge(size) = part.shape else {
+                    continue;
+                };
+                let normal = built.rotation * Vec3::new(0.0, size.z, size.y).normalize();
+                let top = part.at + Vec3::new(0.0, size.y, -size.z) / 2.0;
+                let top = built.position + built.rotation * top - middle.position;
+                let (up, _) = middle.ground().above(top);
+                let steepness = normal.angle_between(up).to_degrees();
+                assert!(
+                    steepness < 43.0,
+                    "{file}: {steepness} degrees on {asteroid}"
+                );
+            }
         }
     }
 }
@@ -433,6 +497,8 @@ fn shots_do_not_go_through_walls() {
         game.run(0.5);
         let target = *game.app.world().get::<Position>(dummy).unwrap();
         game.aim(target.0 - game.eye());
+        // Long enough for a hammer to get there too, if nothing were in the way.
+        game.tune(|tuning| tuning.hammer_reach = 20.0);
         game.input(|input| (input.fire, input.weapon) = (true, weapon));
         game.run(1.5);
         let health = game.app.world().get::<Health>(dummy).unwrap().0;
@@ -491,4 +557,94 @@ fn a_wall_built_where_someone_stands_moves_them() {
     game.app.insert_resource(map);
     game.run(0.2);
     assert!(game.position().distance(before) < 0.01);
+}
+
+// ---- Asteroids that aren't round ----
+
+fn one_long_flat_asteroid() -> Map {
+    let mut map = Map::default();
+    map.structures.clear();
+    map.floating.clear();
+    map.asteroids.truncate(1);
+    map.asteroids[0].position = Vec3::ZERO;
+    map.asteroids[0].radius = 20.0;
+    map.asteroids[0].stretch = Vec3::new(3.1, 1.0, 1.9);
+    map
+}
+
+/// Along it, across it and around its edge, on foot and hopping. Nothing drops away under
+/// you, and nothing lets you sink in.
+#[test]
+fn a_long_flat_asteroid_holds_whoever_runs_over_it() {
+    let map = one_long_flat_asteroid();
+    let ground = map.asteroids[0].ground();
+    for around in [Vec3::X, Vec3::Y, Vec3::Z] {
+        for hops in [false, true] {
+            let start = ground.point(around.any_orthonormal_vector());
+            let start = start + ground.up_at(start) * RADIUS;
+            let mut game = Game::on_map(map.clone(), start, Vec3::ZERO);
+            let mut way = 0.0;
+            for tick in 0..20 * TICK_RATE as usize {
+                let (up, _) = ground.above(game.position());
+                game.input(|input| {
+                    let ahead = around.cross(up);
+                    input.look = Transform::default().looking_to(ahead, up).rotation;
+                    input.movement = Vec2::Y;
+                    input.jump = hops;
+                });
+                let before = game.position();
+                game.run(1.0 / TICK_RATE);
+                way += before.distance(game.position());
+                let height = ground.height(game.position()) - RADIUS;
+                let most = if hops { 1.6 } else { 0.02 };
+                assert!(
+                    (-0.05..most).contains(&height),
+                    "{height} m up after {tick} ticks around {around}"
+                );
+            }
+            // Holding the key without steering is slow, as on a ball.
+            let least = if hops { 70.0 } else { 170.0 };
+            assert!(way > least, "only {way} m around {around}");
+        }
+    }
+}
+
+/// Everything else that touches the ground: shots, the grapple, and falling back to it.
+#[test]
+fn shots_hooks_and_falls_find_the_ground_of_a_long_flat_asteroid() {
+    let map = one_long_flat_asteroid();
+    let ground = map.asteroids[0].ground();
+    // On a face, near the long edge, and near a tip.
+    for on_ball in [Vec3::Y, Vec3::new(0.0, 0.3, 1.0), Vec3::new(1.0, -0.3, 0.1)] {
+        let point = ground.point(on_ball.normalize());
+        let up = ground.up_at(point);
+        let mut game = Game::on_map(map.clone(), point + up * RADIUS, Vec3::ZERO);
+        game.run(0.2);
+
+        // A rocket at the feet throws you up.
+        game.aim(-up);
+        game.input(|input| {
+            input.weapon = Weapon::RocketLauncher;
+            input.fire = true;
+        });
+        game.run(1.0 / TICK_RATE);
+        game.input(|input| input.fire = false);
+        game.run(0.3);
+        let height = ground.height(game.position());
+        assert!(height > 3.0, "only {height} m up at {on_ball}");
+        assert!(game.get::<Health>().0 < FULL_HEALTH);
+        // And then you fall back.
+        game.run(12.0);
+        let height = ground.height(game.position()) - RADIUS;
+        assert!(height.abs() < 0.05, "{height} m up at {on_ball}");
+
+        // A hook lands on the ground, not above or below it.
+        let mut game = Game::on_map(map.clone(), point + up * 15.0, Vec3::ZERO);
+        game.input(|input| input.boots = false);
+        game.aim(-up);
+        game.input(|input| input.grapple = true);
+        game.run(0.2);
+        let hook = game.get::<Grapple>().hook.expect("the ground is in reach");
+        assert!(ground.height(hook.at).abs() < 0.05, "{:?}", hook.at);
+    }
 }

@@ -10,6 +10,7 @@ use orbifrag_core::{
     combat::Dead,
     controls::{Controls, PlayerInput},
     grapple::Grapple,
+    hammer::{Hammer, Stage},
     pak::Pak,
     player::{LocalPlayer, Player, RADIUS},
     simulation::CurrentTick,
@@ -52,6 +53,7 @@ struct Looks {
     streak: Handle<Mesh>,
     rocket: Handle<Mesh>,
     gun: Handle<StandardMaterial>,
+    wood: Handle<StandardMaterial>,
     glow: Handle<StandardMaterial>,
     smoke: Handle<StandardMaterial>,
     spark: Handle<StandardMaterial>,
@@ -90,6 +92,7 @@ impl FromWorld for Looks {
             streak,
             rocket,
             gun: lit(0.12, 0.13, 0.15, 0.5),
+            wood: lit(0.35, 0.14, 0.05, 0.7),
             glow,
             smoke,
             spark,
@@ -109,6 +112,8 @@ struct HeldGun {
     lowered: f32,
     /// From 1 right after a rocket went in down to 0.
     nudge: f32,
+    /// How far a hammer's head is raised, in radians.
+    tilt: f32,
     /// The reload it was on in the last frame, by the tick it ends on.
     loading: Option<u32>,
 }
@@ -138,6 +143,7 @@ fn give_camera_guns(
                 kick: 0.0,
                 lowered: 0.0,
                 nudge: 0.0,
+                tilt: Stage::Rest.tilt(),
                 loading: None,
             },
             Transform::from_translation(GRIP),
@@ -173,13 +179,26 @@ fn give_camera_guns(
                     part(Vec3::new(-0.05, -0.03, 0.04), Vec3::new(0.06, 0.07, 0.1)),
                 ],
             ),
+            (
+                held(Weapon::Hammer),
+                children![
+                    (
+                        Mesh3d(looks.streak.clone()),
+                        MeshMaterial3d(looks.wood.clone()),
+                        Transform::from_xyz(0.0, 0.0, -0.05)
+                            .with_scale(Vec3::new(0.035, 0.035, 1.3)),
+                        NotShadowCaster,
+                    ),
+                    part(Vec3::new(0.0, 0.0, -0.7), Vec3::new(0.13, 0.3, 0.13)),
+                ],
+            ),
         ]);
     }
 }
 
 fn show_held_gun(
     mut guns: Query<(&mut HeldGun, &mut Transform, &mut Visibility)>,
-    player: Option<Single<(Entity, &Gun, Has<Dead>), With<LocalPlayer>>>,
+    player: Option<Single<(Entity, &Gun, Has<Dead>, &Hammer), With<LocalPlayer>>>,
     controls: Res<Controls>,
     tick: Res<CurrentTick>,
     mut shots: MessageReader<Shot>,
@@ -201,13 +220,15 @@ fn show_held_gun(
     });
     // Comes up from below after switching, and arrives when it can shoot.
     let raised = (player.as_ref()).map_or(1.0, |player| player.1.raised(controls.weapon, tick.0));
+    let stage = (player.as_ref()).map_or(Stage::Rest, |player| player.3.stage(*tick));
     let (player, dead) = player.map_or((None, true), |player| (Some(player.0), player.2));
     let fired = shots.read().any(|shot| Some(shot.shooter) == player);
     for (mut gun, mut transform, mut visibility) in &mut guns {
         let held = gun.weapon == controls.weapon;
         gun.kick = if fired && held {
             match gun.weapon {
-                Weapon::MachineGun => 0.3,
+                Weapon::MachineGun => 0.55,
+                Weapon::Hammer => 0.0,
                 Weapon::RocketLauncher | Weapon::Shotgun => 1.0,
             }
         } else {
@@ -242,6 +263,16 @@ fn show_held_gun(
             + Vec3::new(0.0, 0.06, 0.05) * gun.nudge;
         transform.rotation =
             Quat::from_rotation_x(0.35 * gun.kick - 0.7 * lowered + 0.25 * gun.nudge);
+        if gun.weapon == Weapon::Hammer {
+            gun.tilt = gun.tilt.lerp(stage.tilt(), 1.0 - (-22.0 * dt).exp());
+            // Leaning outwards while it's up, so that it isn't in the way.
+            transform.rotation *=
+                Quat::from_rotation_z(-0.45 * gun.tilt.max(0.0)) * Quat::from_rotation_x(gun.tilt);
+            // Reaching out as it comes down.
+            let out = 1.0 - (gun.tilt / Stage::Rest.tilt()).clamp(0.0, 1.0);
+            transform.translation +=
+                Vec3::new(0.1, -0.16, 0.0).lerp(Vec3::new(-0.12, 0.0, -0.25), out);
+        }
         visibility.set_if_neq(if held && !dead {
             Visibility::Inherited
         } else {
@@ -395,7 +426,9 @@ fn show_shots(
         };
         let muzzle = eye + look * MUZZLE;
         let brightness = match shot.weapon {
-            Weapon::MachineGun => 120_000.0,
+            Weapon::MachineGun => 220_000.0,
+            // Nothing comes out of it.
+            Weapon::Hammer => continue,
             Weapon::RocketLauncher | Weapon::Shotgun => 400_000.0,
         };
         commands.spawn(flash(muzzle, brightness, 0.08, 15.0));

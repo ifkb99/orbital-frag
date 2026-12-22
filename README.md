@@ -2,8 +2,8 @@
 
 A fast arena shooter in an asteroid field, for two to four players. Mag boots hold you to whichever asteroid is
 nearest; turn them off and you drift with all the speed you had, so the fights happen on the ground, in the air and
-in between. A jump pak and a grapple get you across the gaps. You fight with a rocket launcher, a shotgun and a
-machine gun. Bots fill in when friends aren't around.
+in between. A jump pak and a grapple get you across the gaps. You fight with a rocket launcher, a shotgun, a
+machine gun, and a sledgehammer that hits as hard as you're fast. Bots fill in when friends aren't around.
 
 **Play:** open https://orbifrag.nyaaa.fun in a browser, or download the desktop version for Windows, Linux or Macs
 with Apple silicon from there. Both join the same public server. The menu says when a new version is out: the desktop version updates
@@ -20,8 +20,8 @@ The usual keys. Settings, then Keys, changes them: two for each action, keyboard
 | Shift | jump pak: a burst where the movement keys point |
 | Middle click, C | grapple: hold it to hook on to what you aim at |
 | Right click, F | mag boots on and off |
-| Left click | shoot |
-| 1, 2, 3 | rocket launcher, shotgun, machine gun |
+| Left click | shoot. With the sledgehammer: swing, and hold it to keep it out in front of you |
+| 1, 2, 3, 4 | rocket launcher, shotgun, machine gun, sledgehammer |
 | R | reload |
 | Q, E | roll, with the boots off |
 | Tab | scores |

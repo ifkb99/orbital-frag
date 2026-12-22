@@ -210,10 +210,9 @@ fn out_of_the_ground(map: &Map, place: Vec3) -> Vec3 {
     const ROOM: f32 = 0.8;
 
     for asteroid in &map.asteroids {
-        let out = place - asteroid.position;
-        let least = asteroid.radius + ROOM;
-        if out.length() < least {
-            return asteroid.position + out.normalize_or(Vec3::Y) * least;
+        let (up, height) = asteroid.ground().above(place - asteroid.position);
+        if height < ROOM {
+            return place + up * (ROOM - height);
         }
     }
     place

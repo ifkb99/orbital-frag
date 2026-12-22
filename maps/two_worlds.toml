@@ -1,0 +1,95 @@
+# Two Worlds. A sketch, to try the idea: two big asteroids so close that the other's floor is
+# your ceiling. In between, down changes sides 7 m above the ground.
+#
+# Try to cross from the open ground with the boots on, then with them off. The four docks are
+# the easy way across: from their roofs a jump and a burst is enough.
+# Each world has armor and an upgrade on its far side.
+#
+# To try it, in the folder of the project, also while a match is running:
+#     mkdir -p settings && cp maps/two_worlds.toml settings/map.toml
+# And back to the usual map: rm settings/map.toml
+
+middle = [0, 0, 0]
+
+asteroids = [
+    { name = "Upper world", position = [0, 35, 0], radius = 28, color = [0.2, 0.34, 0.56] },
+    { name = "Lower world", position = [0, -35, 0], radius = 28, color = [0.58, 0.28, 0.14] },
+]
+
+starts = [
+    { on = "Upper world", at = [-25, 135] },
+    { on = "Upper world", at = [-25, -45] },
+    { on = "Upper world", at = [20, -135] },
+    { on = "Upper world", at = [20, 45] },
+    { on = "Upper world", at = [50, 180] },
+    { on = "Upper world", at = [62, 0] },
+    { on = "Lower world", at = [25, 45] },
+    { on = "Lower world", at = [25, -135] },
+    { on = "Lower world", at = [-20, 135] },
+    { on = "Lower world", at = [-20, -45] },
+    { on = "Lower world", at = [-50, 90] },
+    { on = "Lower world", at = [-62, -90] },
+]
+
+structures = [
+    # Docks, in sight of the other world.
+    { cover = 1, kind = "platform", on = "Upper world", at = [-76, 90], turn = 0, size = [6, 3.5, 6] },
+    { cover = 1, kind = "platform", on = "Upper world", at = [-76, -90], turn = 0, size = [6, 3.5, 6] },
+    # Walls around the middle.
+    { cover = 1, kind = "block", on = "Upper world", at = [-45, 135], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Upper world", at = [-45, -135], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Upper world", at = [-45, -45], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Upper world", at = [-45, 45], turn = 0, size = [8, 3, 1.4] },
+    # Around the edge, where the other world goes down behind the horizon.
+    { cover = 1, kind = "pillar", on = "Upper world", at = [-8, 90], turn = 0, size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "pillar", on = "Upper world", at = [-8, 180], turn = 0, size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "pillar", on = "Upper world", at = [-8, -90], turn = 0, size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "pillar", on = "Upper world", at = [-8, 0], turn = 0, size = [2.4, 6, 2.4] },
+    # The far side.
+    { cover = 1, kind = "deck", on = "Upper world", at = [55, 90], turn = 0, size = [10, 4, 10] },
+    { cover = 1, kind = "arch", on = "Upper world", at = [55, -90], turn = 90, size = [8, 5, 3] },
+    { cover = 1, kind = "block", on = "Upper world", at = [35, 180], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Upper world", at = [35, 0], turn = 0, size = [8, 3, 1.4] },
+    { cover = 2, kind = "block", on = "Upper world", at = [80, 180], turn = 0, size = [4, 3, 4] },
+    { cover = 1, kind = "platform", on = "Lower world", at = [76, 0], turn = 0, size = [6, 3.5, 6] },
+    { cover = 1, kind = "platform", on = "Lower world", at = [76, 180], turn = 0, size = [6, 3.5, 6] },
+    { cover = 1, kind = "block", on = "Lower world", at = [45, 45], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Lower world", at = [45, 135], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Lower world", at = [45, -135], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Lower world", at = [45, -45], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "pillar", on = "Lower world", at = [8, 0], turn = 0, size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "pillar", on = "Lower world", at = [8, 90], turn = 0, size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "pillar", on = "Lower world", at = [8, 180], turn = 0, size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "pillar", on = "Lower world", at = [8, -90], turn = 0, size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "deck", on = "Lower world", at = [-55, 0], turn = 0, size = [10, 4, 10] },
+    { cover = 1, kind = "arch", on = "Lower world", at = [-55, 180], turn = 90, size = [8, 5, 3] },
+    { cover = 1, kind = "block", on = "Lower world", at = [-35, 90], turn = 0, size = [8, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Lower world", at = [-35, -90], turn = 0, size = [8, 3, 1.4] },
+    { cover = 2, kind = "block", on = "Lower world", at = [-80, 90], turn = 0, size = [4, 3, 4] },
+]
+
+health = [
+    { on = "Upper world", at = [-90, 0] },
+    { on = "Upper world", at = [55, -90] },
+    { on = "Lower world", at = [90, 0] },
+    { on = "Lower world", at = [-55, 180] },
+]
+
+armor = [
+    { on = "Upper world", at = [55, 90], height = 4 },
+    { on = "Lower world", at = [-55, 0], height = 4 },
+]
+
+pak_charge = [
+    { on = "Upper world", at = [55, -90], height = 5 },
+]
+
+pak_refill = [
+    { on = "Lower world", at = [-55, 180], height = 5 },
+]
+
+# For practising alone.
+dummies = [
+    { on = "Lower world", at = [-62, -90] },
+    { on = "Lower world", at = [-50, 90] },
+]

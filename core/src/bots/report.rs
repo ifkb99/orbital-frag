@@ -553,6 +553,7 @@ impl Version {
                 Weapon::RocketLauncher => tally.rockets,
                 Weapon::Shotgun => tally.shotgun,
                 Weapon::MachineGun => tally.machine_gun,
+                Weapon::Hammer => tally.hammer,
             };
             sum.shots += used.shots;
             sum.damage += used.damage;
@@ -826,12 +827,14 @@ fn write(versions: &[Version], tuning: &Tuning, took: f32, played: f32) -> Strin
         tuning.rocket_damage,
         tuning.shotgun_damage * 12.0,
         tuning.machine_gun_damage,
+        tuning.hammer_damage * tuning.hammer_swing,
     ];
     for weapon in Weapon::ALL {
         let name = match weapon {
             Weapon::RocketLauncher => "Rockets",
             Weapon::Shotgun => "Shotgun",
             Weapon::MachineGun => "Machine gun",
+            Weapon::Hammer => "Sledgehammer",
         };
         row(&mut r, &format!("{name}: kills"), versions, |v| {
             let all: u32 = Weapon::ALL.iter().map(|it| v.used(*it).kills).sum();
@@ -1105,7 +1108,7 @@ struct Deeds {
     deaths: u32,
     /// Of whoever killed it last.
     revenge: u32,
-    by_weapon: [u32; 3],
+    by_weapon: [u32; Weapon::ALL.len()],
     distances: Vec<f32>,
     /// Damage done, and the most that the shots could have done.
     damage: f32,
@@ -1134,6 +1137,7 @@ fn deeds(record: &Record, tuning: &Tuning) -> Vec<(&'static str, Habit, Deeds)> 
         tuning.rocket_damage,
         tuning.shotgun_damage * 12.0,
         tuning.machine_gun_damage,
+        tuning.hammer_damage * tuning.hammer_swing,
     ];
     let mut last_killer: HashMap<Entity, Entity> = HashMap::default();
     let mut all: HashMap<Entity, Deeds> = HashMap::default();
@@ -1237,17 +1241,17 @@ fn write_cast(mixed: &Version, tuning: &Tuning) -> String {
     .unwrap();
     writeln!(
         r,
-        "| Habit | Kills a death | Revenge | Shotgun kills | Machine gun kills | Rocket kills | Kill distance | Packs in 10 min alive | Someone in view |"
+        "| Habit | Kills a death | Revenge | Shotgun kills | Machine gun kills | Rocket kills | Hammer kills | Kill distance | Packs in 10 min alive | Someone in view |"
     )
     .unwrap();
-    writeln!(r, "|---|---|---|---|---|---|---|---|---|").unwrap();
+    writeln!(r, "|---|---|---|---|---|---|---|---|---|---|").unwrap();
     let habits = Habit::ALL.map(|it| (format!("{it:?}"), Some(it)));
     for (name, which) in habits.into_iter().chain([("Everyone".to_owned(), None)]) {
         let (_, deeds) = sum(&|_, habit| which.is_none_or(|it| it == habit));
         let weapon_kills: u32 = deeds.by_weapon.iter().sum();
         writeln!(
             r,
-            "| {name} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {name} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             ratio(&deeds),
             percent(deeds.revenge as f32, deeds.kills as f32),
             percent(
@@ -1260,6 +1264,10 @@ fn write_cast(mixed: &Version, tuning: &Tuning) -> String {
             ),
             percent(
                 deeds.by_weapon[Weapon::RocketLauncher as usize] as f32,
+                weapon_kills as f32
+            ),
+            percent(
+                deeds.by_weapon[Weapon::Hammer as usize] as f32,
                 weapon_kills as f32
             ),
             seconds(part(&deeds.distances, 0.5), 0).replace(" s", " m"),

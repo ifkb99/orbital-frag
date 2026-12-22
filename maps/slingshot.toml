@@ -1,0 +1,120 @@
+# Slingshot. A sketch, to try the idea: fall past the Giant with the boots on, turn them off
+# at the closest point, and leave twice as fast. maps/slingshot.html has the design.
+#
+# To try it: from a harbor, jump and burst with the boots off, aiming about 40 degrees to the
+# left or right of the middle of the Giant. Boots on as soon as you're clear of the harbor.
+# When the Giant is closest, boots off. It takes about 9 seconds, or 6 with a rocket jump.
+# Let go 2 seconds early for the harbor across, or 2 seconds late for the one after it.
+#
+# A quarter turn around the vertical axis gives the same layout again: four harbors, all alike.
+# The lanes past the Giant are level with the harbors. The side rocks are above and below them,
+# because the boots pull towards whatever is nearest, and rocks beside a lane spoil the dive.
+#
+# To try it, in the folder of the project, also while a match is running:
+#     mkdir -p settings && cp maps/slingshot.toml settings/map.toml
+# And back to the usual map: rm settings/map.toml
+
+middle = [0, 0, 0]
+
+asteroids = [
+    { name = "Giant", position = [0, 0, 0], radius = 30, color = [0.62, 0.3, 0.1] },
+    { name = "Red harbor", position = [160, 0, 0], radius = 20, color = [0.55, 0.16, 0.14] },
+    { name = "Blue harbor", position = [-160, 0, 0], radius = 20, color = [0.16, 0.28, 0.58] },
+    { name = "Green harbor", position = [0, 0, 160], radius = 20, color = [0.18, 0.42, 0.24] },
+    { name = "Gold harbor", position = [0, 0, -160], radius = 20, color = [0.58, 0.46, 0.14] },
+    { name = "North-east rock", position = [56.6, 80, -56.6], radius = 8, color = [0.44, 0.42, 0.4] },
+    { name = "North-east pebble", position = [50.9, 99, -73.5], radius = 6, color = [0.44, 0.42, 0.4] },
+    { name = "South-east rock", position = [56.6, -80, 56.6], radius = 8, color = [0.44, 0.42, 0.4] },
+    { name = "South-east pebble", position = [73.5, -99, 50.9], radius = 6, color = [0.44, 0.42, 0.4] },
+    { name = "South-west rock", position = [-56.6, 80, 56.6], radius = 8, color = [0.44, 0.42, 0.4] },
+    { name = "South-west pebble", position = [-50.9, 99, 73.5], radius = 6, color = [0.44, 0.42, 0.4] },
+    { name = "North-west rock", position = [-56.6, -80, -56.6], radius = 8, color = [0.44, 0.42, 0.4] },
+    { name = "North-west pebble", position = [-73.5, -99, -50.9], radius = 6, color = [0.44, 0.42, 0.4] },
+]
+
+starts = [
+    { on = "Red harbor", at = [45, -20] },
+    { on = "Red harbor", at = [-45, -160] },
+    { on = "Blue harbor", at = [45, 160] },
+    { on = "Blue harbor", at = [-45, 20] },
+    { on = "Green harbor", at = [45, -110] },
+    { on = "Green harbor", at = [-45, 110] },
+    { on = "Gold harbor", at = [45, 70] },
+    { on = "Gold harbor", at = [-45, -70] },
+    { on = "North-east rock", at = [-45, -45] },
+    { on = "South-east rock", at = [45, -135] },
+    { on = "South-west rock", at = [-45, 135] },
+    { on = "North-west rock", at = [45, 45] },
+]
+
+structures = [
+    # The only things on the Giant: four arches, each with a prize on top.
+    { cover = 1, kind = "arch", on = "Giant", at = [0, 45], turn = 90, size = [12, 8, 5] },
+    { cover = 1, kind = "arch", on = "Giant", at = [0, 135], turn = 90, size = [12, 8, 5] },
+    { cover = 1, kind = "arch", on = "Giant", at = [0, -135], turn = 90, size = [12, 8, 5] },
+    { cover = 1, kind = "arch", on = "Giant", at = [0, -45], turn = 90, size = [12, 8, 5] },
+    # The same on every harbor: a deck on the far side, for a flag one day.
+    { cover = 1, kind = "deck", on = "Red harbor", at = [0, 90], turn = 0, size = [10, 4, 10] },
+    # Walls towards the Giant.
+    { cover = 1, kind = "block", on = "Red harbor", at = [28, -90], turn = 0, size = [9, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Red harbor", at = [-28, -90], turn = 0, size = [9, 3, 1.4] },
+    { cover = 1, kind = "pillar", on = "Red harbor", at = [80, -90], turn = 0, size = [2.4, 7, 2.4] },
+    { cover = 1, kind = "pillar", on = "Red harbor", at = [-80, -90], turn = 0, size = [2.4, 7, 2.4] },
+    { cover = 2, kind = "block", on = "Red harbor", at = [0, -15], turn = 90, size = [7, 3, 1.4] },
+    { cover = 2, kind = "block", on = "Red harbor", at = [0, -165], turn = 90, size = [7, 3, 1.4] },
+    { cover = 1, kind = "deck", on = "Blue harbor", at = [0, -90], turn = 0, size = [10, 4, 10] },
+    { cover = 1, kind = "block", on = "Blue harbor", at = [28, 90], turn = 0, size = [9, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Blue harbor", at = [-28, 90], turn = 0, size = [9, 3, 1.4] },
+    { cover = 1, kind = "pillar", on = "Blue harbor", at = [80, 90], turn = 0, size = [2.4, 7, 2.4] },
+    { cover = 1, kind = "pillar", on = "Blue harbor", at = [-80, 90], turn = 0, size = [2.4, 7, 2.4] },
+    { cover = 2, kind = "block", on = "Blue harbor", at = [0, 165], turn = 90, size = [7, 3, 1.4] },
+    { cover = 2, kind = "block", on = "Blue harbor", at = [0, 15], turn = 90, size = [7, 3, 1.4] },
+    { cover = 1, kind = "deck", on = "Green harbor", at = [0, 0], turn = 0, size = [10, 4, 10] },
+    { cover = 1, kind = "block", on = "Green harbor", at = [28, 180], turn = 0, size = [9, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Green harbor", at = [-28, 180], turn = 0, size = [9, 3, 1.4] },
+    { cover = 1, kind = "pillar", on = "Green harbor", at = [80, 180], turn = 0, size = [2.4, 7, 2.4] },
+    { cover = 1, kind = "pillar", on = "Green harbor", at = [-80, 180], turn = 0, size = [2.4, 7, 2.4] },
+    { cover = 2, kind = "block", on = "Green harbor", at = [0, -105], turn = 90, size = [7, 3, 1.4] },
+    { cover = 2, kind = "block", on = "Green harbor", at = [0, 105], turn = 90, size = [7, 3, 1.4] },
+    { cover = 1, kind = "deck", on = "Gold harbor", at = [0, 180], turn = 0, size = [10, 4, 10] },
+    { cover = 1, kind = "block", on = "Gold harbor", at = [28, 0], turn = 0, size = [9, 3, 1.4] },
+    { cover = 1, kind = "block", on = "Gold harbor", at = [-28, 0], turn = 0, size = [9, 3, 1.4] },
+    { cover = 1, kind = "pillar", on = "Gold harbor", at = [80, 0], turn = 0, size = [2.4, 7, 2.4] },
+    { cover = 1, kind = "pillar", on = "Gold harbor", at = [-80, 0], turn = 0, size = [2.4, 7, 2.4] },
+    { cover = 2, kind = "block", on = "Gold harbor", at = [0, 75], turn = 90, size = [7, 3, 1.4] },
+    { cover = 2, kind = "block", on = "Gold harbor", at = [0, -75], turn = 90, size = [7, 3, 1.4] },
+    { cover = 1, kind = "pillar", on = "North-east rock", at = [80, 0], turn = 0, size = [2, 6, 2] },
+    { cover = 1, kind = "pillar", on = "South-east rock", at = [-80, 0], turn = 0, size = [2, 6, 2] },
+    { cover = 1, kind = "pillar", on = "South-west rock", at = [80, 0], turn = 0, size = [2, 6, 2] },
+    { cover = 1, kind = "pillar", on = "North-west rock", at = [-80, 0], turn = 0, size = [2, 6, 2] },
+]
+
+health = [
+    { on = "Red harbor", at = [0, 90] },
+    { on = "Blue harbor", at = [0, -90] },
+    { on = "Green harbor", at = [0, 0] },
+    { on = "Gold harbor", at = [0, 180] },
+    { on = "North-east pebble", at = [47, -161] },
+    { on = "South-east pebble", at = [-47, 109] },
+    { on = "South-west pebble", at = [47, 19] },
+    { on = "North-west pebble", at = [-47, -71] },
+]
+
+armor = [
+    { on = "Giant", at = [0, 135], height = 8 },
+    { on = "Giant", at = [0, -45], height = 8 },
+]
+
+pak_charge = [
+    { on = "Giant", at = [0, 45], height = 8 },
+]
+
+pak_refill = [
+    { on = "Giant", at = [0, -135], height = 8 },
+]
+
+# For practising alone.
+dummies = [
+    { on = "North-west rock", at = [45, 45] },
+    { on = "South-west rock", at = [-45, 135] },
+]

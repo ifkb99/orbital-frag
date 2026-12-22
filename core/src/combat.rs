@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     grapple::Grapple,
+    hammer::Hammer,
     map::Map,
     pak::Pak,
     player::{Appeared, Grounded, Player, SpawnPoint},
@@ -232,6 +233,7 @@ pub fn respawn(
         &mut Gun,
         &mut Pak,
         &mut Grapple,
+        &mut Hammer,
         &mut Appeared,
     )>,
     tick: Res<CurrentTick>,
@@ -246,6 +248,7 @@ pub fn respawn(
         mut gun,
         mut pak,
         mut grapple,
+        mut hammer,
         mut seen,
     ) in &mut players
     {
@@ -260,6 +263,7 @@ pub fn respawn(
         *gun = Gun::default();
         *pak = Pak::default();
         *grapple = Grapple::default();
+        *hammer = Hammer::default();
         commands.entity(player).remove::<Dead>();
     }
 }
