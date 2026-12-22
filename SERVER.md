@@ -16,14 +16,22 @@ orbifrag-server --help
 
 `203.0.113.7` stands for the machine's public IP address. Open UDP 5888 (and 5889 for browsers) in the firewall.
 With `browsers`, the server writes `browsers/server.json`, which the website needs so that browsers trust it.
-`deploy/README.md` explains how the public server does that.
+
+With `browsers`, the server also only lets in players with a ticket, which it makes for each connection, so that
+nobody on the way can read or change what's sent. It hands them out on TCP port 5890 (two after the game's), and the
+website has to pass them on over HTTPS at `/browsers/token`, as `deploy/nginx.conf` does. Keep that port closed to
+everyone else: a ticket holds the keys for its connection. The desktop game asks a website for one when it joins by
+the website's name; joined by address, it can't get into such a server. Without `browsers`, anyone gets in, with
+the key everyone knows: fine on your own network.
+
+`deploy/README.md` explains how the public server does all that.
 
 While developing, `cargo serve` does the same as `orbifrag-server`.
 
 The server reads its files from the folder it was started in:
 
 - `server.toml`: the rules, explained below. Without it, the server uses its built-in defaults.
-- `map.toml`: where the asteroids, structures, starting places and health packs are. It reloads as soon as you save
+- `map.toml`: where the asteroids, structures, starting places and items are. It reloads as soon as you save
   it, and everyone in the match gets the new map.
 - `settings/server.toml`: your own changes on top of `server.toml`. Only the settings you put in it count, so it can
   be just a few lines, such as `bots = 2.0`.
@@ -115,6 +123,10 @@ The mag boots pull you towards the nearest asteroid. With them off, you keep you
 
 - `pak_charges`: bursts you can save up. 0 turns the pak off.
 - `pak_refill`: seconds until a burst is back.
+- `pak_item_first`, `pak_item_every`: minutes into a match until the two upgrades for the pak appear (one more burst,
+  and a faster refill), and between new ones after that. Without an end to the match, they're there from the start.
+  You keep them until you die. `pak_item_every = 0` means there are none.
+- `pak_item_refill`: seconds until a burst is back, with the faster refill.
 - `pak_push`, `pak_length`: how much speed a burst gives, and over how long.
 - `grapple_range`: how far the grapple reaches. 0 turns it off.
 - `grapple_delay`: seconds between letting go and the next hook.
@@ -133,6 +145,14 @@ Each weapon has the same kinds of settings, with the prefix `rocket_`, `shotgun_
 - `_magazine`: shots before reloading. 0 never has to.
 - `_reload`: seconds to reload. Rockets go in one at a time.
 
+The sledgehammer works differently:
+
+- `hammer_damage`: damage for each m/s it hits with, which is how fast you and the other pass each other.
+- `hammer_swing`: speed that a swing adds to that. Held out after the swing, it adds none.
+- `hammer_knockback`: how fast it knocks them away, as a part of the speed it hits with.
+- `hammer_reach`: how far it reaches, in m.
+- `hammer_delay`: seconds between swings.
+
 And some of their own:
 
 - `rocket_self_damage`: how much of its damage your own rocket does to you. 0.3 is 30%.
@@ -145,6 +165,9 @@ And some of their own:
 - `health_for_kill`: health back for each kill.
 - `health_pack`: health from a pack. 0 removes them. `map.toml` says where they are.
 - `health_pack_delay`: seconds until a pack is back.
+- `armor_pack`: armor from a pack, which takes damage in place of health. 0 removes them.
+- `armor_most`: the most armor you can have.
+- `armor_pack_delay`: seconds until an armor pack is back.
 
 ### Match
 

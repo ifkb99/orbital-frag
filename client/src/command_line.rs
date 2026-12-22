@@ -8,6 +8,7 @@ use orbifrag_core::command_line::{self, OPTIONS, Options, check_port};
 use crate::{
     join::Way,
     play::{Mode, Play},
+    website::look_up,
 };
 
 const MODES: &str = "\
@@ -18,34 +19,55 @@ Modes:
   practice             Play alone, with dummies to shoot at
   host                 Play, and let others on your network join
   join ADDRESS[:PORT]  Join someone who hosts, such as: join 192.168.1.20
+                       The public server: join orbifrag.nyaaa.fun
 
 To let others join without playing yourself, use orbifrag-server.";
 
-pub fn read() -> Result<Play, AppExit> {
+/// What to play, and whether to measure the game instead (`bench`, in builds with that
+/// feature only).
+pub fn read() -> Result<(Play, bool), AppExit> {
     command_line::read(&format!("{MODES}\n\n{OPTIONS}"), |options| {
         let trouble = options.trouble;
+        let bench =
+            cfg!(feature = "bench") && options.words.first().is_some_and(|it| it == "bench");
         let mode = mode(options)?;
-        if let Mode::Host { port } = mode {
+        // A bench hosts on port 0, which means whichever is free.
+        if let Mode::Host { port } = mode
+            && !bench
+        {
             check_port(port)?;
         }
-        Ok(Play { mode, trouble })
+        Ok((Play { mode, trouble }, bench))
     })
 }
 
 fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words[..] {
+        // Hosts on whatever port is free, so that it can't get in the way of anything.
+        #[cfg(feature = "bench")]
+        ["bench"] => Ok(Mode::Host { port: 0 }),
+        #[cfg(feature = "bench")]
+        ["bench", "join", address] => joining(address, port),
         [] => Ok(Mode::Menu),
         ["practice"] => Ok(Mode::Solo),
         ["host"] => Ok(Mode::Host { port }),
-        ["join", address] => Ok(Mode::Join {
-            host: find(address, port)?,
-            way: Way::Udp,
-        }),
+        ["join", address] => joining(address, port),
         ["join"] => Err("join needs the address of the machine that hosts".into()),
         ["server"] => Err("the server is a program of its own: orbifrag-server".into()),
         _ => Err(format!("don't know what to do with: {}", words.join(" "))),
     }
+}
+
+/// Through the website, if it's the name of one that hands out tickets.
+fn joining(address: &str, port: u16) -> Result<Mode, String> {
+    let (host, ticket) = look_up(address, port)?;
+    Ok(Mode::Join {
+        host,
+        way: Way::Udp,
+        from: ticket.is_some().then(|| address.to_owned()),
+        ticket,
+    })
 }
 
 pub fn find(address: &str, port: u16) -> Result<SocketAddr, String> {
@@ -84,7 +106,9 @@ mod tests {
                 read(line),
                 Ok(Mode::Join {
                     host,
-                    way: Way::Udp
+                    way: Way::Udp,
+                    ticket: None,
+                    from: None,
                 })
             );
         }

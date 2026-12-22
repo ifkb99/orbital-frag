@@ -7,19 +7,30 @@ name at the top, or the server picks one for you.
 Windows warns about programs it doesn't know. To start the game anyway, click
 "More info", then "Run anyway".
 
-Controls
+Macs refuse it the first time, because Apple hasn't checked it. Open System
+Settings, Privacy & Security, and click "Open Anyway" next to orbifrag.
+
+Controls (Settings, then Keys, changes them)
   WASD              move
   Space             jump (hold it to keep hopping)
   Shift             jump pak: a burst where the movement keys point
   Middle click, C   grapple: hold it to hook on to what you aim at
   Right click, F    mag boots on/off
   Left click        shoot
-  1, 2, 3           rocket launcher, shotgun, machine gun. Switching takes 0.75 s
+  1, 2, 3           rocket launcher, shotgun, machine gun. Switching takes 0.5 s
   R                 reload (an empty weapon does it by itself). Rockets go in one
                     at a time, and you can shoot before they're all in
   Q, E              roll, with the boots off
   Tab               scores
   Esc               menu
+  F11               fullscreen
+
+Things to pick up
+  Red cross         health
+  Blue plate        25 armor, up to 50. It takes damage in place of your health
+  Orange tanks      a second jump pak charge \  one of each, after 5 minutes and then
+  Green ring        a faster jump pak refill  /  every 2.5 minutes, under a beam of
+                    light. You keep them until you die
 
 Playing on your own network
   One of you clicks "Host a match". The menu then shows an address, and the others

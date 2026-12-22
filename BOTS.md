@@ -165,6 +165,11 @@ your feet. And it looks 2.5 s ahead and can use the grapple, as one way of plann
 level. Its aim starts 5° off and settles at 0.8°. With that, about one in five machine gun bullets
 hits someone who moves like a bot, and more than half hit someone who stands still.
 
+Since the machine gun fires 3 times a second (21 December), they fight with it from 10 to 32 m, where
+it was 12 to 45: with fewer bullets, each one has to hit. They also know the sledgehammer. They take it
+when they're already closing in at 14 m/s or more, and the Brawler Bot also uses its jump pak to
+charge at anyone within 18 m. It gets about one kill in twenty.
+
 **4. It knows what a player could know.** It sees within a field of view and not through
 asteroids, hears shots and remembers where you were. Same keys, same cooldowns.
 

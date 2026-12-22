@@ -54,10 +54,10 @@ air_acceleration = 10.0
 # ---- Jump pak ----
 
 # How many bursts you can have saved up. 0 turns the jump pak off.
-pak_charges = 2.0
+pak_charges = 1.0
 
 # Seconds until one of them is back. They come back one after the other.
-pak_refill = 4.0
+pak_refill = 8.0
 
 # Speed that one burst gives you, in m/s. For comparison: a jump gives 8, the
 # shotgun 9 and a rocket at your feet about 18.
@@ -65,6 +65,19 @@ pak_push = 10.0
 
 # Seconds that a burst takes. 0 is a single kick.
 pak_length = 0.2
+
+# Minutes into a match until the two upgrades for the jump pak appear: one more
+# charge, and a faster refill. map.toml says where. You keep them until you die.
+# In a match without an end, and in practice, they're there from the start.
+pak_item_first = 5.0
+
+# Minutes between the times that new ones appear after that. One that nobody
+# took just stays. 0 means there are no upgrades at all.
+pak_item_every = 2.5
+
+# Seconds until a burst is back for whoever has the faster refill, in place of
+# pak_refill.
+pak_item_refill = 4.0
 
 # ---- Grapple ----
 
@@ -79,7 +92,7 @@ grapple_delay = 1.0
 
 # Seconds before you can shoot after switching weapons. The first one in a new life
 # is ready at once.
-weapon_switch = 0.75
+weapon_switch = 0.5
 
 # ---- Rocket launcher ----
 
@@ -146,22 +159,42 @@ shotgun_reload = 1.0
 machine_gun_speed = 180.0
 
 # Seconds between bullets.
-machine_gun_delay = 0.14
+machine_gun_delay = 0.333
 
 # Damage from each bullet.
-machine_gun_damage = 10.0
+machine_gun_damage = 20.0
 
 # Speed each bullet gives whoever it hits, in m/s.
-machine_gun_knockback = 0.75
+machine_gun_knockback = 1.8
 
 # Speed that each bullet pushes you back by, in m/s. Holding the trigger adds up.
-machine_gun_recoil = 0.85
+machine_gun_recoil = 2.0
 
 # How many bullets you can fire before you have to reload. 0 never has to.
-machine_gun_magazine = 20.0
+machine_gun_magazine = 12.0
 
 # Seconds that reloading takes.
 machine_gun_reload = 1.33
+
+# ---- Sledgehammer ----
+
+# Damage for each m/s that it hits with: as fast as you and the other pass each
+# other, plus hammer_swing if you hit them during a swing. With 2.5, 40 m/s kills
+# someone with full health.
+hammer_damage = 2.5
+
+# Speed that a swing adds, in m/s. Held out in front of you after that, it adds none.
+hammer_swing = 10.0
+
+# How fast it knocks them away, as a part of the speed it hits with. 1 is all of
+# it. Below that, whoever hits runs into them.
+hammer_knockback = 1.2
+
+# How far it reaches from your eyes, in m.
+hammer_reach = 3.0
+
+# Seconds between swings.
+hammer_delay = 0.8
 
 # ---- Health ----
 
@@ -180,6 +213,17 @@ health_pack = 50.0
 
 # Seconds until a health pack is back after someone took it.
 health_pack_delay = 30.0
+
+# How much armor you get from an armor pack. Armor takes damage in place of health,
+# until it's used up or you die. map.toml says where they are. 0 means there are
+# none.
+armor_pack = 25.0
+
+# The most armor you can have.
+armor_most = 50.0
+
+# Seconds until an armor pack is back after someone took it.
+armor_pack_delay = 30.0
 
 # ---- Match ----
 
@@ -216,7 +260,7 @@ countdown = 5.0
 results_delay = 12.0
 
 # Seconds between dying and coming back.
-respawn_delay = 1.5
+respawn_delay = 5.0
 
 # Drift further than this from the middle of the arena, in m, and you die.
 arena_radius = 300.0

@@ -42,6 +42,7 @@ pub struct Tally {
     pub rockets: Used,
     pub shotgun: Used,
     pub machine_gun: Used,
+    pub hammer: Used,
     /// Hit by their own rocket, and lived.
     pub rocket_jumps: u32,
     pub blew_themselves_up: u32,
@@ -63,6 +64,7 @@ impl Tally {
             Weapon::RocketLauncher => &mut self.rockets,
             Weapon::Shotgun => &mut self.shotgun,
             Weapon::MachineGun => &mut self.machine_gun,
+            Weapon::Hammer => &mut self.hammer,
         }
     }
 }
@@ -87,6 +89,7 @@ impl std::fmt::Display for Tally {
             ("Rockets", self.rockets),
             ("Shotgun", self.shotgun),
             ("Machine gun", self.machine_gun),
+            ("Sledgehammer", self.hammer),
         ] {
             let Used {
                 shots,

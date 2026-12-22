@@ -45,13 +45,15 @@ pub fn spawn(mut commands: Commands, map: Res<Map>) {
     }
     if let Some(place) = &map.runner {
         let around = map.up(place);
-        let center = map.center_of(place);
-        let radius = map.standing(place).distance(center);
+        let (center, ground) = map.asteroid_of(place);
+        let height = ground.height(map.standing(place) - center);
+        let start = ground.point(around.any_orthonormal_vector());
+        let start = start + ground.up_at(start) * height;
         commands.spawn((
             Dummy,
             Name::new("Runner"),
             Runner { around, center },
-            player::body(center + around.any_orthonormal_vector() * radius),
+            player::body(center + start),
         ));
     }
 }

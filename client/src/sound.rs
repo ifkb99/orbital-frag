@@ -12,8 +12,9 @@ use orbifrag_core::{
     combat::{Dead, Health, Hurt},
     controls::{Controls, PlayerInput},
     grapple::Grapple,
-    health_packs::{self, HealthPacks},
+    items::{self, Item, Items},
     map::Map,
+    movement,
     pak::Pak,
     player::{Footing, LocalPlayer, Player, RADIUS},
     rules::Phase,
@@ -55,9 +56,9 @@ pub fn listening(app: &mut App) {
                     hear_rockets,
                     hear_hits,
                     hear_low_health,
-                    hear_health_packs,
+                    hear_items,
                     hear_boots,
-                    hear_the_pull,
+                    (hear_the_pull, hear_slingshots).chain(),
                     hear_landings,
                 ),
                 (
@@ -262,7 +263,8 @@ fn hear_shots(
         let (sound, loudness) = match shot.weapon {
             Weapon::RocketLauncher => (Sound::Rocket, 0.42),
             Weapon::Shotgun => (Sound::Shotgun, 0.38),
-            Weapon::MachineGun => (Sound::MachineGun, 0.2),
+            Weapon::MachineGun => (Sound::MachineGun, 0.3),
+            Weapon::Hammer => (Sound::Swing, 0.3),
         };
         let speed = vary(shot.fired_at);
         if local.contains(shot.shooter) {
@@ -368,6 +370,20 @@ fn hear_hits(
     let me = local.as_ref().map(|local| local.0);
     for event in hurt.read() {
         let to_me = Some(event.victim) == me;
+        if event.weapon == Some(Weapon::Hammer)
+            && let Ok(body) = places.get(event.victim)
+        {
+            // The harder, the louder and deeper.
+            let hard = (event.damage / 100.0).clamp(0.0, 1.0);
+            let loudness = 0.25 + 0.3 * hard;
+            speakers.play_at(
+                Sound::Smash,
+                body.translation,
+                loudness,
+                GUN_REACH,
+                1.2 - 0.35 * hard,
+            );
+        }
         if event.killed {
             if to_me {
                 speakers.tell(Sound::Death, None, 0.45, 1.0);
@@ -417,36 +433,48 @@ fn hear_low_health(
     *before = now;
 }
 
-/// Others' too: whoever hears one taken knows where someone is, and how soon it's back.
-fn hear_health_packs(
-    packs: Option<Single<&HealthPacks>>,
+/// Others' too: whoever hears one taken knows where someone is, and how soon it's back. The
+/// rare ones can be heard everywhere, because everyone may go after them.
+fn hear_items(
+    items: Option<Single<&Items>>,
     map: Res<Map>,
     tick: Res<CurrentTick>,
-    mut before: Local<Option<Vec<u32>>>,
+    tuning: Res<Tuning>,
+    mut before: Local<Option<(Items, CurrentTick)>>,
     mut speakers: Speakers,
 ) {
     /// In m, from your eyes.
-    const YOURS: f32 = health_packs::REACH + 2.0;
+    const YOURS: f32 = items::REACH + 2.0;
 
-    let now = packs.map(|packs| packs.0.clone());
-    // Not what happened before you joined. But packs that were added since can be taken at
-    // once.
-    if let (Some(now), Some(before)) = (&now, &*before) {
-        let before = before.iter().chain(std::iter::repeat(&0));
-        for ((now, before), place) in now.iter().zip(before).zip(&map.health) {
-            if now > before && *now > tick.0 {
-                let place = map.standing(place);
-                let ears = speakers.ears.iter().next();
-                let yours = ears.is_some_and(|it| it.translation.distance(place) < YOURS);
-                if yours {
-                    speakers.play(Sound::Heal, 0.3, 1.0);
-                } else {
-                    speakers.play_at(Sound::Heal, place, 0.35, 20.0, 1.0);
+    let now = items.map(|items| Items::clone(&items));
+    // Not what happened before you joined.
+    if let (Some(now), Some((before, last))) = (&now, &*before) {
+        for item in Item::ALL.into_iter().filter(|it| it.exists(&tuning)) {
+            let sound = match item {
+                Item::Health => Sound::Heal,
+                Item::Armor => Sound::Armor,
+                Item::Charge | Item::Refill => Sound::Upgrade,
+            };
+            for (which, (spot, place)) in now.spots(item).iter().zip(map.places(item)).enumerate() {
+                let taken = before.spots(item).get(which).map_or(0, |it| it.taken);
+                if spot.taken > taken {
+                    let place = map.standing(place);
+                    let ears = speakers.ears.iter().next();
+                    let yours = ears.is_some_and(|it| it.translation.distance(place) < YOURS);
+                    if yours {
+                        speakers.play(sound, 0.3, 1.0);
+                    } else {
+                        let reach = if item.is_rare() { 60.0 } else { 20.0 };
+                        speakers.play_at(sound, place, 0.35, reach, 1.0);
+                    }
                 }
+            }
+            if item.is_rare() && now.appeared(item, before, *last, *tick) {
+                speakers.play(Sound::Appear, 0.2, 1.0);
             }
         }
     }
-    *before = now;
+    *before = now.map(|now| (now, *tick));
 }
 
 /// Only your own: hearing everyone's would say more than you could see.
@@ -519,6 +547,81 @@ fn hear_the_pull(
     hum.loudness += (wanted - hum.loudness) * part;
     if let Some((_, pitch)) = pulled {
         hum.levels.set_speed(pitch);
+    }
+}
+
+/// Seconds until someone who falls past an asteroid is as close to it as they'll get. None if
+/// they already were, or if they'll hit the ground first. All of it is seen from the middle of
+/// the ball that the ground is part of there.
+fn closest_in(radius: f32, height: f32, velocity: Vec3, up: Vec3, pull: f32) -> Option<f32> {
+    let closing = -velocity.dot(up);
+    let sideways = velocity.reject_from(up).length_squared();
+    // What flying straight on past a ball does to the height, less what the boots take back.
+    let slows = sideways / (radius + height) - pull;
+    let deepest = closing * closing / (2.0 * slows);
+    (closing > 0.0 && slows > 0.0 && deepest < height).then(|| closing / slows)
+}
+
+/// The note for letting go at this speed, compared to the lowest. Only ones that go with the
+/// music, and higher ones for more speed.
+fn kept_note(speed: f32) -> f32 {
+    /// In m/s between two notes.
+    const APART: f32 = 5.0;
+    /// Semitones above A, without any that sound wrong.
+    const NOTES: [f32; 8] = [0.0, 3.0, 5.0, 7.0, 10.0, 12.0, 15.0, 17.0];
+
+    let which = ((speed - SLINGSHOT) / APART).max(0.0) as usize;
+    (NOTES[which.min(NOTES.len() - 1)] / 12.0).exp2()
+}
+
+/// In m/s. Slower than this, it's just a hop.
+const SLINGSHOT: f32 = 15.0;
+
+/// When to turn the boots off while falling past an asteroid, and how fast you were when you
+/// did. Only your own.
+fn hear_slingshots(
+    player: Option<
+        Single<
+            (&Position, &LinearVelocity, &Footing, &Grapple),
+            (With<LocalPlayer>, Without<Dead>),
+        >,
+    >,
+    field: AsteroidField,
+    controls: Res<Controls>,
+    tuning: Res<Tuning>,
+    mut boots_were_on: Local<bool>,
+    // The asteroid it already told you about, until you leave it.
+    mut told: Local<Option<Entity>>,
+    mut speakers: Speakers,
+) {
+    /// In seconds. About as long as it takes to hear it and press the button.
+    const EARLY: f32 = 0.2;
+
+    let let_go = std::mem::replace(&mut *boots_were_on, controls.boots) && !controls.boots;
+    let flying = player.filter(|it| it.2.0.is_none() && it.3.hook.is_none());
+    let Some((position, velocity, ..)) = flying.map(Single::into_inner) else {
+        *told = None;
+        return;
+    };
+    let speed = velocity.length();
+    if speed < SLINGSHOT {
+        return;
+    }
+    if let_go {
+        speakers.play(Sound::Kept, 0.24, kept_note(speed));
+    }
+    let Some(here) = field.attraction(position.0).filter(|_| controls.boots) else {
+        return;
+    };
+    if told.is_some_and(|it| it != here.asteroid) {
+        *told = None;
+    }
+    let pull = movement::pull(&here, &tuning);
+    let height = here.height - RADIUS;
+    let soon = closest_in(here.radius + RADIUS, height, velocity.0, here.up, pull);
+    if told.is_none() && soon.is_some_and(|it| it < EARLY) {
+        *told = Some(here.asteroid);
+        speakers.play(Sound::Closest, 0.3, 1.0);
     }
 }
 
@@ -1037,6 +1140,53 @@ mod tests {
             let pass = [(0.5, -20.0, false), (0.5, 20.0, false)];
             assert_eq!(steps(&pass, fps), [], "at {fps}");
         }
+    }
+
+    /// The boots pull harder further down, so this follows a real fall, not only the formula.
+    #[test]
+    fn the_closest_point_is_known_in_time() {
+        let (radius, step) = (30.0_f32, 1.0 / 256.0);
+        let pull = |height: f32| 25.0 * radius / (radius + height);
+        for (speed, aside) in [(30.0, 70.0), (40.0, 58.0), (50.0, 52.0)] {
+            let mut place = Vec3::new(-100.0, aside, 0.0);
+            let mut velocity = Vec3::X * speed;
+            let (mut told, mut time) = (None, 0.0);
+            loop {
+                let (up, away) = place.normalize_and_length();
+                let height = away - radius;
+                assert!(height > 0.0, "{speed} m/s, {aside} m aside: hit the ground");
+                if velocity.dot(up) >= 0.0 {
+                    break;
+                }
+                let soon = closest_in(radius, height, velocity, up, pull(height));
+                if told.is_none() && soon.is_some_and(|it| it < 0.2) {
+                    told = Some(time);
+                }
+                velocity -= up * pull(height) * step;
+                place += velocity * step;
+                time += step;
+            }
+            let early = time - told.expect("never told");
+            assert!(
+                (0.1..0.3).contains(&early),
+                "{early} s early at {speed} m/s"
+            );
+        }
+        // Falling straight down, and already on the way up again.
+        assert_eq!(
+            closest_in(30.0, 10.0, Vec3::NEG_Y * 30.0, Vec3::Y, 20.0),
+            None
+        );
+        let leaving = Vec3::new(40.0, 5.0, 0.0);
+        assert_eq!(closest_in(30.0, 10.0, leaving, Vec3::Y, 20.0), None);
+    }
+
+    #[test]
+    fn letting_go_faster_sounds_higher() {
+        let notes = [15.0, 21.0, 26.0, 31.0, 36.0, 41.0].map(kept_note);
+        assert_eq!(notes[0], 1.0);
+        assert!(notes.is_sorted_by(|a, b| a < b), "{notes:?}");
+        assert!(kept_note(500.0) < 3.0);
     }
 
     #[test]

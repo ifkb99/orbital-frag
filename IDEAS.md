@@ -20,14 +20,15 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 |---|---|---|---|---|
 | 1 | Scroll wheel for boot strength | 1 | Medium | |
 | 2 | Health from kills or over time | 1 | Medium | A playtest. Kills give 50 since 20 December; over time is still off |
-| 3 | Title screen with logo and floating level | 2 | Low | |
+| 3 | Title screen with logo and floating level (built) | 2 | Low | |
 | 4 | A nearby sun, dark sides of asteroids | 2 | Low | Best as part of a new map |
 | 5 | Find LAN games automatically | 2 | Low | |
 | 6 | Jump pak (built) | 2 | Medium | |
-| 6a | The second pak charge as a pickup | 1, after 8 | Medium | 8 |
+| 6a | An extra pak charge as a pickup (built) | 1 | Medium | |
+| 6c | Faster pak refill as a pickup (built) | 1 | Medium | |
 | 6b | Pak bursts straight up and down | 1 | Medium | |
 | 7 | Announcer voice | 2 | Medium | Someone's voice, or a synthetic one |
-| 8 | Weapon, health and armor pickups | 2 | Medium | |
+| 8 | Weapon pickups (health and armor are built) | 2 | Medium | |
 | 9 | Simple computer opponents, written by hand | 2 | Low | |
 | 10 | Training mode | 2 | Medium | Final movement |
 | 11 | General projectiles, and the shotgun as one (built) | 3 | Low | |
@@ -41,7 +42,7 @@ Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an 
 | 19 | Music | 3 | High | |
 | 20 | Server browser | 3 | Low | |
 | 21 | Several maps, loaded from files | 3 | Low | |
-| 22 | Asteroids that aren't round | 4 | Medium | 21 |
+| 22 | Asteroids that aren't round (long and flat ones are built: `MAPS.md`) | 4 | Medium | 21 |
 | 23 | Grapple to players | 4 | High | 16 |
 | 24 | Many lobbies on one machine, with queues | 4 | Low | 20 |
 | 25 | Asteroids with insides and structures | 4 | High | 22 |
@@ -64,7 +65,7 @@ These three and the boots are the core loop. Everything else is tuned around the
 
 **6. Jump pak.** A key, a charge that refills, and a push. The code is much like weapon recoil, which already works over the network. The doubts are design: which way it pushes, how it differs with the boots on and off, and whether it makes rocket jumps pointless.
 
-**6a. The second charge as a pickup.** Everyone starts with one charge and finds the other on the map, which gives people a place to fight over. Without it, dodging twice in a row is gone for most, so try `pak_charges = 1` first to see how that feels. Open: is it lost when you die?
+**6a and 6c. Upgrades as pickups.** Built on 21 December: one more charge and a faster refill, each at one place, 5 minutes into a match and every 2.5 minutes after that. They're gone when you die.
 
 **6b. Bursts up and down.** Now you have to look up or down for that. Ways to try, all small:
 - Space or another key together with Shift: up or down, as your body is turned.
@@ -121,7 +122,7 @@ These three and the boots are the core loop. Everything else is tuned around the
 
 **19. Music.** Playing it is a 1. Making it is the difficulty: either you compose it, we license it, or the game makes it itself, as it does with the sounds. The last one fits the project and the download size, but generated breakcore that's actually good is a gamble. A file adds a few MB to a 7.8 MB download.
 
-**3. Title screen.** The menu already floats above the asteroids. Mostly a logo.
+**3. Title screen (built).** The menu already floats above the asteroids. The logo is in `client/src/logo.rs`.
 
 ## Servers
 

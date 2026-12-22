@@ -11,6 +11,10 @@ pub enum Sound {
     Rocket,
     Shotgun,
     MachineGun,
+    /// The hammer cuts through the air.
+    Swing,
+    /// It hits someone.
+    Smash,
     /// A bullet or pellet hits something.
     Strike,
     /// Another weapon comes into your hand.
@@ -37,8 +41,18 @@ pub enum Sound {
     Death,
     /// Someone picks up a health pack.
     Heal,
+    /// Someone picks up armor.
+    Armor,
+    /// An upgrade for the jump pak appears somewhere.
+    Appear,
+    /// Someone picks one up.
+    Upgrade,
     BootsOn,
     BootsOff,
+    /// You're about to be as close to an asteroid as you'll get: let go now.
+    Closest,
+    /// You let go. Higher for more speed.
+    Kept,
     /// The boots pull you through the air. Repeats.
     Hum,
     /// The boots catch the ground.
@@ -58,10 +72,12 @@ pub enum Sound {
 }
 
 impl Sound {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 36] = [
         Self::Rocket,
         Self::Shotgun,
         Self::MachineGun,
+        Self::Swing,
+        Self::Smash,
         Self::Strike,
         Self::Draw,
         Self::Ready,
@@ -76,8 +92,13 @@ impl Sound {
         Self::Alarm,
         Self::Death,
         Self::Heal,
+        Self::Armor,
+        Self::Appear,
+        Self::Upgrade,
         Self::BootsOn,
         Self::BootsOff,
+        Self::Closest,
+        Self::Kept,
         Self::Hum,
         Self::Clunk,
         Self::Burst,
@@ -126,13 +147,25 @@ impl Sound {
                     20.0,
                 )
             }),
-            // Short, dry and metallic, because the next one comes right after it.
-            Self::MachineGun => render(0.11, |t| {
+            // Dry and metallic, with some weight: each one counts.
+            Self::MachineGun => render(0.26, |t| {
                 let hiss = noise.next();
-                let crack = (hiss - dull.pass(hiss, 1200.0)) * fade(t, 130.0);
-                let knock = tone.sine(190.0 + 260.0 * fade(t, 70.0)) * fade(t, 45.0);
+                let crack = (hiss - dull.pass(hiss, 1200.0)) * fade(t, 90.0);
+                let knock = tone.sine(110.0 + 240.0 * fade(t, 45.0)) * fade(t, 22.0);
                 let bolt = second.square(760.0) * 0.3 + third.sine(2130.0) * 0.4;
                 crunch(crack * 1.5 + knock * 1.5 + bolt * fade(t, 75.0), 18.0)
+            }),
+            // Air, rising and gone: something heavy goes past.
+            Self::Swing => render(0.32, |t| {
+                let bow = (t / 0.32 * std::f32::consts::PI).sin().powi(2);
+                dull.pass(noise.next(), 250.0 + 1500.0 * bow) * bow
+            }),
+            // Iron on armour, with a deep blow under it.
+            Self::Smash => render(0.5, |t| {
+                let blow = tone.sine(52.0 + 110.0 * fade(t, 28.0)) * fade(t, 11.0);
+                let ring = second.sine(610.0) + third.sine(1487.0) * 0.6;
+                let crack = dull.pass(noise.next(), 3000.0) * fade(t, 55.0);
+                crunch(blow * 1.8 + ring * 0.35 * fade(t, 16.0) + crack * 1.6, 15.0)
             }),
             // Stone splinters, and something whirs away.
             Self::Strike => render(0.16, |t| {
@@ -239,6 +272,17 @@ impl Sound {
                 let hum = dull.pass(whine, 300.0 + 3500.0 * fade(t, 9.0)) + sparkle;
                 click + hum * fade(t, 6.5)
             }),
+            // One clear, round tone, like a drop.
+            Self::Closest => render(0.16, |t| {
+                let swell = 1.0 - fade(t, 200.0);
+                (tone.sine(659.3) + second.sine(1318.5) * 0.3) * swell * fade(t, 22.0)
+            }),
+            // An A that rings on, so that others can follow from it.
+            Self::Kept => render(0.7, |t| {
+                let swell = 1.0 - fade(t, 120.0);
+                let bell = tone.sine(440.0) + second.sine(880.0) * 0.4 * fade(t, 6.0);
+                (bell + third.sine(1320.0) * 0.2 * fade(t, 14.0)) * swell * fade(t, 6.5)
+            }),
             // Two notes that rub against each other, with a throb from the magnets. All of them
             // fit into two seconds a whole number of times, so the second time around starts
             // and ends the same.
@@ -276,6 +320,41 @@ impl Sound {
                 let note = tone.sine(pitch) + second.sine(pitch * 2.0) * 0.25;
                 note * swell * fade(since, 9.0)
                     + dull.pass(noise.next(), 3000.0) * 0.35 * fade(t, 12.0)
+            }),
+            // A plate that locks into place: two dull clanks, the second one lower.
+            Self::Armor => render(0.4, |t| {
+                let (pitch, since) = match t {
+                    ..0.11 => (410.0, t),
+                    _ => (290.0, t - 0.11),
+                };
+                let swell = 1.0 - fade(since, 400.0);
+                let plate = tone.sine(pitch)
+                    + second.sine(pitch * 2.76) * 0.5
+                    + third.sine(pitch * 5.4) * 0.2;
+                let clank = dull.pass(noise.next(), 2500.0) * fade(since, 70.0);
+                (plate * fade(since, 14.0) + clank) * swell
+            }),
+            // Far away and slow to arrive: three notes that pile up, and hang there.
+            Self::Appear => render(1.6, |t| {
+                let from = |start: f32| match t - start {
+                    since if since < 0.0 => 0.0,
+                    since => (1.0 - fade(since, 12.0)) * fade(since, 2.4),
+                };
+                tone.sine(392.0) * from(0.0)
+                    + second.sine(587.3) * from(0.18) * 0.8
+                    + third.sine(880.0) * from(0.36) * 0.6
+            }),
+            // The jump pak takes a deep breath: a sweep upwards that ends in a click.
+            Self::Upgrade => render(0.6, |t| {
+                let rise = (t / 0.42).min(1.0);
+                let whirr = tone.saw(110.0 + 330.0 * rise * rise) * 0.35;
+                let air = dull.pass(noise.next(), 400.0 + 4000.0 * rise);
+                let swell = rise * fade((t - 0.42).max(0.0), 60.0);
+                let click = match t - 0.42 {
+                    since if since < 0.0 => 0.0,
+                    since => second.sine(1320.0) * fade(since, 26.0),
+                };
+                (whirr + air * 0.8) * swell + click * 0.9
             }),
             // A valve closes.
             Self::Charge => render(0.14, |t| {

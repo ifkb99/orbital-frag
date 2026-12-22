@@ -12,6 +12,8 @@ FROM rust:1.100.1-slim-trixie AS rust
 WORKDIR /game
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
+# Patched copies of libraries, which Cargo.toml uses in place of the published ones.
+COPY vendor vendor
 COPY core/Cargo.toml core/
 COPY server/Cargo.toml server/
 COPY client/Cargo.toml client/
@@ -88,7 +90,8 @@ RUN cargo test --release --locked --workspace
 COPY . .
 # The network tests need a machine to themselves, so they only run while developing.
 RUN touch core/src/lib.rs server/src/main.rs client/src/main.rs \
-  && cargo test --release --locked --workspace -- --skip net_tests
+  && cargo test --release --locked --workspace -- --skip net_tests \
+  && cargo test --release --locked -p lightyear_transport --lib
 
 # ---- The desktop version, to download ----
 

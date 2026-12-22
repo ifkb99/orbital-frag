@@ -31,8 +31,9 @@ pub fn plugin(app: &mut App) {
 }
 
 /// As big as what's in it, unless the window is too small for that.
-pub fn scroll_if_needed(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    let room = ui.ctx().content_rect().height() - 80.0;
+/// `taken` is the height that something else on the screen needs.
+pub fn scroll_if_needed(ui: &mut egui::Ui, taken: f32, contents: impl FnOnce(&mut egui::Ui)) {
+    let room = ui.ctx().content_rect().height() - 80.0 - taken;
     egui::ScrollArea::vertical()
         .max_height(room)
         .show(ui, contents);
@@ -49,8 +50,10 @@ pub fn show(
     player: Option<Single<&Transform, With<LocalPlayer>>>,
     bots: Query<(&Name, &Fighter)>,
     mut message: Local<String>,
+    screen: Res<crate::menu::Screen>,
 ) -> Result {
-    if is_captured(&cursor) || playing.is_none() {
+    // The keys screen needs the room.
+    if is_captured(&cursor) || playing.is_none() || *screen == crate::menu::Screen::Keys {
         message.clear();
         return Ok(());
     }
@@ -60,7 +63,7 @@ pub fn show(
         .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
         .auto_sized()
         .show(contexts.ctx_mut()?, |ui| {
-            scroll_if_needed(ui, |ui| {
+            scroll_if_needed(ui, 0.0, |ui| {
                 if let Some(body) = &player {
                     // As you would write it in the file, for whoever edits it.
                     let place = map.describe(body.translation);

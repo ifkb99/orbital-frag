@@ -26,8 +26,8 @@ use super::{
 use crate::{
     combat::{Dead, Hurt},
     config,
-    health_packs::HealthPacks,
     host::{self, Host, MOST_PLAYERS},
+    items::{Item, Items},
     map::{MOST_COVER, Map},
     player::Player,
     rules::{Phase, Practice, Score},
@@ -278,7 +278,8 @@ struct Record {
     /// Seconds alive, by region and by structure.
     regions: HashMap<String, f32>,
     pieces: Vec<f32>,
-    packs_taken: Vec<u32>,
+    /// Of every kind of item, at each of its places.
+    items_taken: [Vec<u32>; 4],
     tallies: Vec<crate::tally::Tally>,
     scores: Vec<(String, Score)>,
     /// When levels and habits are mixed.
@@ -322,6 +323,7 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
             port: None,
             guests: MOST_PLAYERS,
             trouble: default(),
+            key: default(),
         },
     );
     // A real match, not practice.
@@ -359,11 +361,11 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
     let mut record = Record {
         rate: rate.per_second(),
         pieces: vec![0.0; places.pieces.len()],
-        packs_taken: vec![0; map.health.len()],
+        items_taken: Item::ALL.map(|it| vec![0; map.places(it).len()]),
         ..default()
     };
     let mut people: HashMap<Entity, Someone> = HashMap::default();
-    let mut packs = HealthPacks::default();
+    let mut items = Items::default();
     let mut playing = false;
     let longest =
         (f64::from(tuning.countdown + tuning.match_minutes * 60.0) + 30.0) * rate.per_second();
@@ -392,18 +394,25 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
             continue;
         }
         let seconds = record.seconds(now);
-        // Health packs, by when each comes back.
-        let now_packs = world.query::<&HealthPacks>().single(world).unwrap().clone();
-        let taken: Vec<usize> = (packs.0.iter().zip(&now_packs.0).enumerate())
-            .filter(|(_, (was, is))| is > was)
-            .map(|(i, _)| i)
+        let now_items = world.query::<&Items>().single(world).unwrap().clone();
+        let taken: Vec<(Item, usize)> = (Item::ALL.into_iter())
+            .flat_map(|item| {
+                let both = items.spots(item).iter().zip(now_items.spots(item));
+                let taken = both
+                    .enumerate()
+                    .filter(|(_, (was, is))| is.taken > was.taken);
+                taken.map(move |(i, _)| (item, i)).collect::<Vec<_>>()
+            })
             .collect();
-        packs = now_packs;
+        items = now_items;
         // By whoever is closest to it.
         let mut alive =
             world.query_filtered::<(Entity, &Position), (With<Player>, Without<Dead>)>();
-        for i in taken {
-            record.packs_taken[i] += 1;
+        for (item, i) in taken {
+            record.items_taken[item as usize][i] += 1;
+            if item != Item::Health {
+                continue;
+            }
             let pack = map.standing(&map.health[i]);
             let taker = (alive.iter(world))
                 .min_by(|a, b| a.1.distance(pack).total_cmp(&b.1.distance(pack)))
@@ -544,6 +553,7 @@ impl Version {
                 Weapon::RocketLauncher => tally.rockets,
                 Weapon::Shotgun => tally.shotgun,
                 Weapon::MachineGun => tally.machine_gun,
+                Weapon::Hammer => tally.hammer,
             };
             sum.shots += used.shots;
             sum.damage += used.damage;
@@ -817,12 +827,14 @@ fn write(versions: &[Version], tuning: &Tuning, took: f32, played: f32) -> Strin
         tuning.rocket_damage,
         tuning.shotgun_damage * 12.0,
         tuning.machine_gun_damage,
+        tuning.hammer_damage * tuning.hammer_swing,
     ];
     for weapon in Weapon::ALL {
         let name = match weapon {
             Weapon::RocketLauncher => "Rockets",
             Weapon::Shotgun => "Shotgun",
             Weapon::MachineGun => "Machine gun",
+            Weapon::Hammer => "Sledgehammer",
         };
         row(&mut r, &format!("{name}: kills"), versions, |v| {
             let all: u32 = Weapon::ALL.iter().map(|it| v.used(*it).kills).sum();
@@ -939,12 +951,20 @@ fn write(versions: &[Version], tuning: &Tuning, took: f32, played: f32) -> Strin
         });
     }
     writeln!(r).unwrap();
-    header(&mut r, "Health packs taken, a match", versions);
+    header(&mut r, "Items taken, a match", versions);
     let map = Map::default();
-    for (i, pack) in map.health.iter().enumerate() {
-        let name = format!("{} [{:.0}, {:.0}]", short(&pack.on), pack.at[0], pack.at[1]);
+    let places = (Item::ALL.into_iter())
+        .flat_map(|item| (map.places(item).iter().enumerate()).map(move |(i, it)| (item, i, it)));
+    for (item, i, place) in places {
+        let [latitude, longitude] = place.at;
+        let on = short(&place.on);
+        let name = format!("{item:?}, {on} [{latitude:.0}, {longitude:.0}]");
         row(&mut r, &name, versions, |v| {
-            let taken: u32 = v.records.iter().map(|it| it.packs_taken[i]).sum();
+            let taken: u32 = v
+                .records
+                .iter()
+                .map(|it| it.items_taken[item as usize][i])
+                .sum();
             format!("{:.1}", taken as f32 / v.records.len() as f32)
         });
     }
@@ -1088,7 +1108,7 @@ struct Deeds {
     deaths: u32,
     /// Of whoever killed it last.
     revenge: u32,
-    by_weapon: [u32; 3],
+    by_weapon: [u32; Weapon::ALL.len()],
     distances: Vec<f32>,
     /// Damage done, and the most that the shots could have done.
     damage: f32,
@@ -1117,6 +1137,7 @@ fn deeds(record: &Record, tuning: &Tuning) -> Vec<(&'static str, Habit, Deeds)> 
         tuning.rocket_damage,
         tuning.shotgun_damage * 12.0,
         tuning.machine_gun_damage,
+        tuning.hammer_damage * tuning.hammer_swing,
     ];
     let mut last_killer: HashMap<Entity, Entity> = HashMap::default();
     let mut all: HashMap<Entity, Deeds> = HashMap::default();
@@ -1220,17 +1241,17 @@ fn write_cast(mixed: &Version, tuning: &Tuning) -> String {
     .unwrap();
     writeln!(
         r,
-        "| Habit | Kills a death | Revenge | Shotgun kills | Machine gun kills | Rocket kills | Kill distance | Packs in 10 min alive | Someone in view |"
+        "| Habit | Kills a death | Revenge | Shotgun kills | Machine gun kills | Rocket kills | Hammer kills | Kill distance | Packs in 10 min alive | Someone in view |"
     )
     .unwrap();
-    writeln!(r, "|---|---|---|---|---|---|---|---|---|").unwrap();
+    writeln!(r, "|---|---|---|---|---|---|---|---|---|---|").unwrap();
     let habits = Habit::ALL.map(|it| (format!("{it:?}"), Some(it)));
     for (name, which) in habits.into_iter().chain([("Everyone".to_owned(), None)]) {
         let (_, deeds) = sum(&|_, habit| which.is_none_or(|it| it == habit));
         let weapon_kills: u32 = deeds.by_weapon.iter().sum();
         writeln!(
             r,
-            "| {name} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            "| {name} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
             ratio(&deeds),
             percent(deeds.revenge as f32, deeds.kills as f32),
             percent(
@@ -1243,6 +1264,10 @@ fn write_cast(mixed: &Version, tuning: &Tuning) -> String {
             ),
             percent(
                 deeds.by_weapon[Weapon::RocketLauncher as usize] as f32,
+                weapon_kills as f32
+            ),
+            percent(
+                deeds.by_weapon[Weapon::Hammer as usize] as f32,
                 weapon_kills as f32
             ),
             seconds(part(&deeds.distances, 0.5), 0).replace(" s", " m"),

@@ -1,7 +1,9 @@
 //! On-screen text and marks.
 
+mod death;
 mod marks;
 mod panels;
+mod scores;
 
 use std::cmp::Ordering;
 
@@ -15,6 +17,7 @@ use orbifrag_core::{
     combat::{Dead, Hurt},
     controls::Controls,
     grapple::{Anchors, Grapple},
+    items::{Item, Items},
     net::ConnectionStatus,
     pak::Pak,
     player::{LocalPlayer, Player, RADIUS},
@@ -29,6 +32,8 @@ use crate::{input::is_captured, play::Mode, view::Watched};
 pub fn plugin(app: &mut App) {
     app.add_plugins((
         FrameTimeDiagnosticsPlugin::default(),
+        death::plugin,
+        scores::plugin,
         marks::plugin,
         panels::plugin,
     ))
@@ -39,11 +44,11 @@ pub fn plugin(app: &mut App) {
             update_corner,
             update_connection,
             update_charges,
+            announce_upgrades,
             update_rounds,
             update_hook_mark,
             update_clock,
             update_situation,
-            update_scores,
             react_to_hurt,
             update_kill_feed,
             fade_reactions,
@@ -63,9 +68,6 @@ struct ClockText;
 /// What's going on when you aren't simply playing.
 #[derive(Component)]
 struct SituationText;
-
-#[derive(Component)]
-struct ScoresText;
 
 #[derive(Component)]
 struct ConnectionText;
@@ -246,11 +248,6 @@ fn spawn_hud(mut commands: Commands) {
         justify_content: JustifyContent::Center,
         ..default()
     };
-    let shadow = || BackgroundColor(Color::srgba(0.0, 0.0, 0.02, 0.6));
-    let padding = || Node {
-        padding: UiRect::axes(px(16), px(8)),
-        ..default()
-    };
     commands.spawn((
         Node {
             top: px(12),
@@ -265,10 +262,6 @@ fn spawn_hud(mut commands: Commands) {
             Text::default(),
             TextLayout::justify(Justify::Center),
         )],
-    ));
-    commands.spawn((
-        centered(36),
-        children![(ScoresText, Text::default(), shadow(), padding())],
     ));
     commands.spawn((
         centered(28),
@@ -413,39 +406,7 @@ fn update_situation(
     text.set_if_neq(Text(situation));
 }
 
-fn update_scores(
-    scores: Single<(&mut Text, &mut Visibility), With<ScoresText>>,
-    phase: Option<Single<&Phase>>,
-    players: Query<(&Name, &Score, Has<LocalPlayer>), With<Player>>,
-    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
-    keys: Res<ButtonInput<KeyCode>>,
-) {
-    let (mut text, mut visibility) = scores.into_inner();
-    let over = matches!(phase.as_deref(), Some(Phase::Results { .. }));
-    let show = phase.is_some() && is_captured(&cursor) && (over || keys.pressed(KeyCode::Tab));
-    visibility.set_if_neq(if show {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    });
-    if !show {
-        return;
-    }
-    let endless = matches!(phase.as_deref(), Some(Phase::Endless));
-    let mut table = format!("  {:<14}{:>6}{:>6}", "", "Lives", "Kills");
-    let players = all_players(&players);
-    for (name, score, me) in standings(&players).0 {
-        let mark = if *me { '>' } else { ' ' };
-        let lives = match endless {
-            true => "-".into(),
-            false => score.lives.to_string(),
-        };
-        table += &format!("\n{mark} {name:<14}{lives:>6}{:>6}", score.kills);
-    }
-    text.set_if_neq(Text(table));
-}
-
-/// Bright ones are ready. The next one grows until it is.
+/// Bright ones are ready. The next one grows until it is. Green with the faster refill.
 fn update_charges(
     mut boxes: Query<(&Charge, &mut Node, &mut BackgroundColor)>,
     player: Option<Single<&Pak, (With<LocalPlayer>, Without<Dead>)>>,
@@ -459,13 +420,18 @@ fn update_charges(
     // The menu would be behind them.
     let pak = player.filter(|_| watched.0.is_none() && is_captured(&cursor));
     for (charge, mut node, mut color) in &mut boxes {
-        let exists = (charge.0 as f32) < tuning.pak_charges.round();
-        let filled = pak.as_ref().filter(|_| exists).map_or(0.0, |pak| {
+        let pak = pak.as_ref();
+        let fits = pak.filter(|pak| (charge.0 as f32) < pak.room(&tuning));
+        let ready = match pak.is_some_and(|pak| pak.is_fast()) {
+            true => Color::from(crate::items::color(Item::Refill)).with_alpha(0.9),
+            false => Color::srgba(1.0, 0.75, 0.2, 0.9),
+        };
+        let filled = fits.map_or(0.0, |pak| {
             (pak.charges(*tick, &tuning) - charge.0 as f32).clamp(0.0, 1.0)
         });
         let (width, shade) = match filled {
             0.0 => (0.0, Color::NONE),
-            1.0 => (WIDTH, Color::srgba(1.0, 0.75, 0.2, 0.9)),
+            1.0 => (WIDTH, ready),
             _ => (WIDTH * filled, Color::srgba(1.0, 1.0, 1.0, 0.3)),
         };
         if node.width != px(width) {
@@ -612,6 +578,8 @@ fn react_to_hurt(
         }
         let news = match event.attacker {
             _ if !event.killed => continue,
+            // The death card says it.
+            _ if to_me => continue,
             Some(_) if mine && to_me => "You blew yourself up".to_string(),
             Some(_) if mine && event.lost => {
                 format!("You knocked {} into space", name(event.victim))
@@ -627,6 +595,26 @@ fn react_to_hurt(
         info!("{news}");
         text.0 = news;
         announcement.seconds_left = 2.0;
+    }
+}
+
+/// What you just picked up, because nothing else says what it does.
+fn announce_upgrades(
+    pak: Option<Single<&Pak, (With<LocalPlayer>, Without<Dead>)>>,
+    announcement: Single<(&mut Announcement, &mut Text)>,
+    mut had: Local<(bool, bool)>,
+) {
+    let has = pak.map_or((false, false), |pak| (pak.has_extra(), pak.is_fast()));
+    let line = match (has.0 && !had.0, has.1 && !had.1) {
+        (true, _) => Some("Jump pak: two charges, until you die"),
+        (_, true) => Some("Jump pak: refills faster, until you die"),
+        _ => None,
+    };
+    *had = has;
+    if let Some(line) = line {
+        let (mut announcement, mut text) = announcement.into_inner();
+        text.0 = line.into();
+        announcement.seconds_left = 3.0;
     }
 }
 
@@ -654,10 +642,37 @@ fn kill_line(event: &Hurt, name: impl Fn(Entity) -> String) -> Option<String> {
     })
 }
 
+/// What everyone should know about the rare items, so that they can go after them.
+fn item_lines(
+    now: &Items,
+    before: &Items,
+    last: CurrentTick,
+    tick: CurrentTick,
+    tuning: &Tuning,
+) -> Vec<String> {
+    let rare = (Item::ALL.into_iter()).filter(|it| it.is_rare() && it.exists(tuning));
+    rare.filter_map(|item| {
+        let count = |items: &Items| items.spots(item).iter().map(|it| it.taken).sum::<u32>();
+        let name = item.name();
+        if now.appeared(item, before, last, tick) {
+            Some(format!("The {name} has appeared"))
+        } else if count(now) > count(before) {
+            Some(format!("Someone took the {name}"))
+        } else {
+            None
+        }
+    })
+    .collect()
+}
+
 fn update_kill_feed(
     mut hurt: MessageReader<Hurt>,
     feed: Single<(&mut KillFeed, &mut Text)>,
     names: Query<&Name>,
+    items: Option<Single<&Items>>,
+    tick: Res<CurrentTick>,
+    tuning: Res<Tuning>,
+    mut last_items: Local<Option<(Items, CurrentTick)>>,
     time: Res<Time>,
 ) {
     let (mut feed, mut text) = feed.into_inner();
@@ -668,7 +683,14 @@ fn update_kill_feed(
         *seconds > 0.0
     });
     let mut changed = feed.0.len() != before;
-    for line in hurt.read().filter_map(|event| kill_line(event, name)) {
+    let items = items.map(|items| Items::clone(&items));
+    let news = match (&items, &*last_items) {
+        (Some(now), Some((before, last))) => item_lines(now, before, *last, *tick, &tuning),
+        _ => vec![],
+    };
+    *last_items = items.map(|items| (items, *tick));
+    let deaths = hurt.read().filter_map(|event| kill_line(event, name));
+    for line in deaths.chain(news) {
         feed.0.push((line, KillFeed::SECONDS));
         changed = true;
     }
@@ -700,7 +722,7 @@ fn fade_reactions(
         (true, true) => (10.0, Color::srgb(1.0, 0.2, 0.15)),
     };
     (node.width, node.height) = (px(size), px(size));
-    let aiming = watched.0.is_none() && !player.is_empty();
+    let aiming = watched.0.is_none() && !player.is_empty() && dead.is_empty();
     color.0 = if aiming { shade } else { Color::NONE };
 
     let (mut tint, mut color) = tint.into_inner();
@@ -725,6 +747,29 @@ fn fade_reactions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_feed_says_when_upgrades_come_and_go() {
+        let items = |from: u32, taken: u32| {
+            let spot = orbifrag_core::items::Spot { from, taken };
+            Items::of(Item::Charge, vec![spot])
+        };
+        let tick = |tick| CurrentTick(tick, default());
+        let lines = |now: &Items, before: &Items, at: u32| {
+            item_lines(now, before, tick(at - 1), tick(at), &Tuning::default())
+        };
+        let (waiting, there, gone) = (items(50, 0), items(50, 0), items(90, 1));
+        assert!(lines(&waiting, &waiting, 49).is_empty());
+        let appeared = ["The extra jump pak charge has appeared"];
+        assert_eq!(lines(&there, &waiting, 50), appeared);
+        assert!(lines(&there, &there, 51).is_empty());
+        let taken = ["Someone took the extra jump pak charge"];
+        assert_eq!(lines(&gone, &there, 60), taken);
+        // Someone who joins learns about the items all at once, which is no news.
+        assert!(lines(&there, &Items::default(), 60).is_empty());
+        // The next match starts, and nothing has been there yet.
+        assert!(lines(&waiting, &gone, 20).is_empty());
+    }
 
     #[test]
     fn the_kill_feed_says_who_got_whom_and_how() {

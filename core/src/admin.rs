@@ -324,6 +324,7 @@ mod tests {
                 port: None,
                 guests: MOST_PLAYERS,
                 trouble: default(),
+                key: default(),
             },
         );
         let shared = world

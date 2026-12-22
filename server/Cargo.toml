@@ -6,6 +6,10 @@ edition.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Logs what every system costs. `cargo profile-server` has it on.
+profile = ["orbifrag-core/profile"]
+
 [dependencies]
 orbifrag-core.workspace = true
 bevy.workspace = true

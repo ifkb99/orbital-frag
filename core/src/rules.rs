@@ -8,8 +8,9 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    combat::{Dead, FULL_HEALTH, Health, Referee},
+    combat::{Armor, Dead, FULL_HEALTH, Health, Referee},
     grapple::Grapple,
+    hammer::Hammer,
     map::Map,
     pak::Pak,
     player::{self, Appeared, Player, SpawnPoint},
@@ -188,11 +189,12 @@ pub fn start_afresh(
             &SpawnPoint,
             &mut Position,
             &mut LinearVelocity,
-            &mut Health,
+            (&mut Health, &mut Armor),
             &mut Gun,
             &mut InFlight,
             &mut Pak,
             &mut Grapple,
+            &mut Hammer,
             &mut Appeared,
         ),
         With<Player>,
@@ -207,21 +209,24 @@ pub fn start_afresh(
         spawn,
         mut position,
         mut velocity,
-        mut health,
+        (mut health, mut armor),
         mut gun,
         mut in_flight,
         mut pak,
         mut grapple,
+        mut hammer,
         mut seen,
     ) in &mut players
     {
         position.0 = spawn.0;
         velocity.0 = Vec3::ZERO;
         *health = Health(FULL_HEALTH);
+        *armor = Armor::default();
         *gun = Gun::default();
         *in_flight = InFlight::default();
         *pak = Pak::default();
         *grapple = Grapple::default();
+        *hammer = Hammer::default();
         seen.0 = tick.0;
         commands.entity(player).remove::<Dead>();
     }

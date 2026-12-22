@@ -1,13 +1,29 @@
 //! What the page around the game (web/index.html) has to say to it.
 
 use bevy::prelude::*;
-use orbifrag_core::net::PROTOCOL;
+use orbifrag_core::net::{PROTOCOL, Ticket};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::{join::Way, play::Mode};
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(PostUpdate, rest_while_hidden);
+    app.add_systems(PostUpdate, rest_while_hidden)
+        .add_systems(Last, leave_the_loading_screen.run_if(run_once_shown));
+}
+
+/// The page shows the logo until the game has drawn something to see instead. The first
+/// frames take long, while the browser readies the shaders.
+const FRAMES_BEFORE_SHOWING: u32 = 3;
+
+fn run_once_shown(mut frames: Local<u32>) -> bool {
+    *frames += 1;
+    *frames == FRAMES_BEFORE_SHOWING
+}
+
+fn leave_the_loading_screen() {
+    if let Some(status) = element("status") {
+        status.remove();
+    }
 }
 
 /// The page keeps the game going for a while when its tab is hidden. Pictures that nobody
@@ -51,13 +67,17 @@ fn on_canvas(name: &str) -> Option<String> {
     element("game")?.get_attribute(name)
 }
 
-/// How to get to the server, if the page already looked for it.
+/// How to get to the server, if the page already looked for it. With a ticket for one
+/// connection, which is why the page looks again before every try.
 fn server() -> Option<Mode> {
     Some(Mode::Join {
         host: on_canvas("data-address")?.parse().ok()?,
         way: Way::WebTransport {
             fingerprint: on_canvas("data-fingerprint")?,
         },
+        ticket: Some(Ticket::from_text(&on_canvas("data-ticket")?)?),
+        // The page asks again (`find_server`).
+        from: None,
     })
 }
 
@@ -84,6 +104,30 @@ pub async fn find_server() -> Result<Mode, String> {
         return Err("The game was updated. Loading the new version...".into());
     }
     server().ok_or("The server's address makes no sense.".into())
+}
+
+fn document() -> Option<web_sys::Document> {
+    web_sys::window()?.document()
+}
+
+pub fn is_fullscreen() -> bool {
+    document().is_some_and(|document| document.fullscreen_element().is_some())
+}
+
+/// The whole page, so that the canvas fills the screen. Browsers only allow it soon after a
+/// click or a key, which a menu button is. The page keeps Esc for the game while it's
+/// fullscreen, where the browser can.
+pub fn set_fullscreen(full: bool) {
+    let Some(document) = document() else {
+        return;
+    };
+    if !full {
+        document.exit_fullscreen();
+    } else if let Some(page) = document.document_element()
+        && page.request_fullscreen().is_err()
+    {
+        bevy::log::warn!("The browser won't go fullscreen");
+    }
 }
 
 /// Pixels of the screen for each one of the page.

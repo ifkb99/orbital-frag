@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- The picture that link previews show: make.sh turns it into ../web/preview.png. -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+      body {
+        background: radial-gradient(ellipse at 50% 42%, #0f1a36 0%, #050814 55%, #010103 100%);
+        font-family: system-ui, sans-serif; color: #cdd3e0;
+      }
+      canvas { position: absolute; inset: 0; }
+      #logo { position: absolute; left: 80px; top: 170px; width: 1040px; height: 147px; }
+      .pitch { position: absolute; top: 368px; width: 100%; text-align: center; font-size: 36px; color: #a9b8dc; }
+      .where { position: absolute; top: 520px; width: 100%; text-align: center; font-size: 26px; color: #6f7a94; letter-spacing: 1px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stars" width="1200" height="630"></canvas>
+    <object id="logo" data="../web/logo.svg" type="image/svg+xml"></object>
+    <div class="pitch">Deathmatch on asteroids. Mag boots, a grapple and rocket jumps.</div>
+    <div class="where">Play free in the browser · orbifrag.nyaaa.fun</div>
+    <script>
+      // The same stars every time.
+      let seed = 7;
+      const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+      const sky = document.getElementById("stars").getContext("2d");
+      for (let i = 0; i < 260; i++) {
+        const bright = random() ** 3;
+        sky.fillStyle = `rgba(220, 230, 255, ${0.25 + 0.75 * bright})`;
+        sky.beginPath();
+        sky.arc(random() * 1200, random() * 630, 0.5 + 1.3 * bright, 0, 2 * Math.PI);
+        sky.fill();
+      }
+      // A moment with the specks well spread.
+      const logo = document.getElementById("logo");
+      logo.addEventListener("load", () => {
+        const svg = logo.contentDocument.documentElement;
+        svg.pauseAnimations();
+        svg.setCurrentTime(1.1);
+      });
+    </script>
+  </body>
+</html>

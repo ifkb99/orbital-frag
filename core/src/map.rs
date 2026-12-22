@@ -7,7 +7,9 @@ use bevy::{platform::collections::HashSet, prelude::*};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    ground::Ground,
     host::MOST_PLAYERS,
+    items::Item,
     player::RADIUS,
     shapes::{Kind, Part},
 };
@@ -26,6 +28,12 @@ pub struct Map {
     #[serde(default)]
     pub health: Vec<Place>,
     #[serde(default)]
+    pub armor: Vec<Place>,
+    #[serde(default)]
+    pub pak_charge: Vec<Place>,
+    #[serde(default)]
+    pub pak_refill: Vec<Place>,
+    #[serde(default)]
     pub dummies: Vec<Place>,
     /// Runs around this point and the one opposite it.
     pub runner: Option<Place>,
@@ -37,7 +45,19 @@ pub struct AsteroidSpec {
     pub name: String,
     pub position: Vec3,
     pub radius: f32,
+    #[serde(default = "round")]
+    pub stretch: Vec3,
     pub color: [f32; 3],
+}
+
+fn round() -> Vec3 {
+    Vec3::ONE
+}
+
+impl AsteroidSpec {
+    pub fn ground(&self) -> Ground {
+        Ground::stretched(self.radius, self.stretch)
+    }
 }
 
 /// Somewhere on an asteroid.
@@ -133,6 +153,7 @@ impl Map {
             name,
             position,
             radius,
+            stretch,
             color,
         } in &self.asteroids
         {
@@ -146,6 +167,16 @@ impl Map {
                 format!("the radius of {name:?} must be from 3 to 200, not {radius}"),
             );
             check(
+                stretch
+                    .to_array()
+                    .iter()
+                    .all(|it| (0.3..=4.0).contains(it) && (3.0..=200.0).contains(&(it * radius))),
+                format!(
+                    "{name:?} can be stretched by 0.3 to 4, and to 3 to 200 m from its middle, \
+                     not by {stretch}"
+                ),
+            );
+            check(
                 color.iter().all(|part| (0.0..=1.0).contains(part)),
                 format!("the colour of {name:?} must be three numbers from 0 to 1"),
             );
@@ -155,15 +186,15 @@ impl Map {
             (MOST_PLAYERS..=MOST).contains(&count),
             format!("there must be at least {MOST_PLAYERS} places to start, not {count}"),
         );
-        let count =
-            self.structures.len() + self.floating.len() + self.health.len() + self.dummies.len();
+        let items: usize = Item::ALL.map(|it| self.places(it).len()).iter().sum();
+        let count = self.structures.len() + self.floating.len() + items + self.dummies.len();
         check(
             count <= MOST,
             format!("{count} things are too many, the most is {MOST}"),
         );
 
         let places = (self.starts.iter())
-            .chain(&self.health)
+            .chain(Item::ALL.into_iter().flat_map(|it| self.places(it)))
             .chain(&self.dummies)
             .chain(&self.runner)
             .map(|it| (&it.on, it.at, it.height, "a place"))
@@ -224,6 +255,16 @@ impl Map {
         problems
     }
 
+    /// Where these lie.
+    pub fn places(&self, item: Item) -> &[Place] {
+        match item {
+            Item::Health => &self.health,
+            Item::Armor => &self.armor,
+            Item::Charge => &self.pak_charge,
+            Item::Refill => &self.pak_refill,
+        }
+    }
+
     fn asteroid(&self, name: &str) -> &AsteroidSpec {
         (self.asteroids.iter())
             .find(|it| it.name == name)
@@ -233,10 +274,23 @@ impl Map {
     /// On the ground there, with Y pointing away from it and -Z to the north.
     fn ground(&self, on: &str, [latitude, longitude]: [f32; 2], height: f32) -> Transform {
         let asteroid = self.asteroid(on);
+        let ground = asteroid.ground();
         let rotation = Quat::from_rotation_y(longitude.to_radians())
             * Quat::from_rotation_x(FRAC_PI_2 - latitude.to_radians());
+        let out = rotation * Vec3::Y;
+        if !ground.is_ball() {
+            // As on a globe that was stretched with everything on it. Then things are tipped
+            // over until they stand straight up again.
+            let point = ground.point(out);
+            let (up, _) = ground.above(point);
+            return Transform {
+                translation: asteroid.position + point + up * height,
+                rotation: Quat::from_rotation_arc(out, up) * rotation,
+                scale: Vec3::ONE,
+            };
+        }
         Transform {
-            translation: asteroid.position + rotation * Vec3::Y * (asteroid.radius + height),
+            translation: asteroid.position + out * (asteroid.radius + height),
             rotation,
             scale: Vec3::ONE,
         }
@@ -248,9 +302,10 @@ impl Map {
         ground.translation + ground.up() * RADIUS
     }
 
-    /// Of the asteroid that it's on.
-    pub fn center_of(&self, place: &Place) -> Vec3 {
-        self.asteroid(&place.on).position
+    /// The middle of the asteroid that it's on, and its shape.
+    pub fn asteroid_of(&self, place: &Place) -> (Vec3, Ground) {
+        let asteroid = self.asteroid(&place.on);
+        (asteroid.position, asteroid.ground())
     }
 
     /// Which way is up there.
@@ -265,11 +320,12 @@ impl Map {
 
     /// The other way around: how you would write down this place in the file.
     pub fn describe(&self, position: Vec3) -> Place {
-        let height = |it: &AsteroidSpec| position.distance(it.position) - it.radius;
+        let height = |it: &AsteroidSpec| it.ground().height(position - it.position);
         let nearest = (self.asteroids.iter())
             .min_by(|a, b| height(a).total_cmp(&height(b)))
             .expect("there's always one");
-        let out = (position - nearest.position).normalize_or(Vec3::Y);
+        let ground = nearest.ground();
+        let out = ground.on_ball(ground.nearest(position - nearest.position));
         Place {
             on: nearest.name.clone(),
             at: [
@@ -287,7 +343,13 @@ impl Map {
             .map(|it| {
                 let ground = self.ground(&it.on, it.at, it.height);
                 // What's on top of something else has no ground to go into.
-                let radius = (it.height == 0.0).then(|| self.asteroid(&it.on).radius);
+                let radius = (it.height == 0.0).then(|| {
+                    let asteroid = self.asteroid(&it.on);
+                    (asteroid.ground()).curve(
+                        ground.translation - asteroid.position,
+                        it.kind.reach_with_ramp(it.size),
+                    )
+                });
                 Built {
                     kind: it.kind,
                     floating: false,

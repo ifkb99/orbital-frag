@@ -392,6 +392,8 @@ Every phase changes what machines tell each other, so each deploy means a new do
 - The direction is fixed when you press, so you can look elsewhere during the burst.
 - On the ground, a burst goes along it even if you look down a little, and friction waits until it's over.
 
+**One charge, from 21 December:** with two charges back every 4 s, the pak was the fastest way everywhere, and rocket jumps and recoil an afterthought. Now there's one, and it takes 8 s. The question is whether people spend more time on structures, and move with their weapons.
+
 **Verdict:** it stays. Steering in open space is the best part. Two ideas for later are in `IDEAS.md`: the second charge as a pickup, and bursts straight up and down.
 
 ## Phase 8: Grapple to asteroids (done)
@@ -440,10 +442,11 @@ Every phase changes what machines tell each other, so each deploy means a new do
 
 **How it works now**
 
-- Key 3 is the machine gun: about 7 bullets a second, 10 damage each. They fly at 180 m/s (120 until 21 December) and end after 160 m. So at 30 m, you aim 3.3 m ahead of someone who drifts by at 20 m/s.
+- Key 3 is the machine gun: 3 bullets a second, 20 damage each (7 and 10 until 21 December; now it's more of a battle rifle). They fly at 180 m/s (120 until 21 December) and end after 160 m. So at 30 m, you aim 3.3 m ahead of someone who drifts by at 20 m/s.
 - `shotgun_speed` in `server.toml`, or in the debug menu while you play, is how fast its pellets fly. It's 180 now (120 until 21 December), like the bullets, and they end after 80 m. 0 is instant, up to 200 m.
-- Every weapon has a magazine: 4 rockets, 2 shotgun shells or 20 bullets (30 until the first playtest with bots). Reloading takes 1.33 seconds for the machine gun (2 until 21 December) and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
-- Switching weapons takes 0.75 seconds (`weapon_switch`; it was 1 at first) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
+- Key 4 is the sledgehammer, since 21 December. It does 2.5 damage for each m/s that you and the other pass each other at. A click swings it, which adds 10 m/s. Holding the button keeps it out in front of you after that, and then only your own speed counts, from 10 m/s on. One press is one hit, and it knocks them away at 1.2 times that speed. Walls stop it, but it doesn't bump into them: a hammer with a body of its own would be one more thing for every machine to guess and correct.
+- Every weapon but the hammer has a magazine: 4 rockets, 2 shotgun shells or 12 bullets (30 until the first playtest with bots, 20 until 21 December). Reloading takes 1.33 seconds for the machine gun (2 until 21 December) and 1 for the shotgun. Rockets go in one at a time, 1 second each, and you can shoot as soon as there's one in, which stops the loading. R starts it, and an empty weapon does it by itself. Holding the trigger on an empty launcher shoots every rocket as it goes in, so for a full salvo you have to let go and wait. Switching weapons cancels it, but rockets that are in stay in. So when you run dry, you choose between waiting and using something else. Both numbers are settings for each weapon, and a magazine of 0 never runs out.
+- Switching weapons takes 0.5 seconds (`weapon_switch`; it was 1 at first, then 0.75) before you can shoot or reload. The gun comes up from below and is in place when it's ready. The first weapon in a new life is ready at once. So you pick your weapon before the fight, instead of following a rocket with the shotgun.
 - While you reload, boxes above the crosshair show how far along it is: one for each rocket, or a single one for the whole magazine of the other weapons. The gun jerks and clicks with every rocket that goes in, a bit higher each time.
 - Others hear it when you start to reload close to them, and more quietly every rocket after the first.
 - So every gun is still an engine, but one with pauses. How much ammo you have in total is unlimited until there's something to pick up (Phase 10).
@@ -629,6 +632,48 @@ The question it answers: does the music make a fight feel bigger without coverin
 - A kicked player's game leaves and says why, and the others see it in the chat. The server removes their player at once, so a changed game that doesn't leave can only watch. They can join again: no ban yet.
 - `restart` ends the match like time running out, but without results: scores reset, whoever was out plays again, and the countdown starts once there are enough players.
 - Every command and answer goes to the log. The same commands can come from the chat later (33), once there's a safe way to tell who's an admin.
+
+## Phase 17: Speed (done)
+
+Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapped, in a 1260x2074 window, on an i9 with 32 threads and an RTX A4500. Mailbox isn't offered there, so it draws with Immediate. `README.md` has the commands.
+
+| | Before | After |
+|---|---|---|
+| Joined to a server with 7 bots | 420 to 530 fps, p99 frame 4 to 6 ms | 965 to 980 fps, p99 1.5 ms |
+| Hosting 7 bots | 341 fps, p99 15 ms | 880 to 895 fps, p99 3.5 ms |
+| Server with nobody there | 16% of a core | 4% |
+| Server with 7 bots and 1 person | 17% of a core | 12% |
+| Bots thinking, a tick of 8 bots without a window | 1.63 ms | 1.39 ms |
+
+- Almost all of the game's gain: Bevy gave 24 threads to the game's systems, and waking them in every frame took longer than the work. The game now uses 4, which only changes anything on computers with 10 or more threads. 3 or 4 was best, 1 and more than 6 slower.
+- The server runs its systems one after the other, without the bookkeeping for running several at once that it never did anyway.
+- Bots do exactly what they did, as the fingerprint of their keys shows: asking which asteroid pulls normalizes only the nearest one's direction, and looking ahead checks the balls around structures before the structures.
+- Left: a bot that makes a plan takes about 1.5 ms, which is what remains of a host's slow frames. When all eight plan in the same tick it's 8 to 12 ms on the server. Less would mean fewer plans tried or a shorter look ahead, which changes how bots move.
+
+## Phase 18: Polish before announcing it (built, needs a look)
+
+- ORBIFRAG in neon tubes, with a black hole for the O: its disk turns, and specks of light spiral in. `client/src/logo.rs` draws it with egui above the menu, as wide as the menu during a match.
+- The web page shows the same shapes as `web/logo.svg`, which the browser animates by itself, also while the game loads. `web/icon.svg` is the tab's icon. Tests write both from `logo.rs` (`ORBIFRAG_WRITE_LOGO=1 cargo test -p orbifrag logo`) and fail when they're out of date.
+- The page has a line about the game, and link previews show `web/preview.png`, which `client/preview/make.sh` draws from the logo in headless Chrome.
+- The start page has a button that downloads the desktop game for this computer: Windows and Linux get their file, others the release page.
+- While the game downloads, a bar under the logo shows how much has come, against the unpacked size that `build.sh` writes to `pkg/size.txt`. The game takes the loading screen away after its third frame.
+- Fullscreen in browsers: the game used to keep F11 from the browser. Now the browser's own fullscreen works, and the browser's settings have a switch for the page's fullscreen, where Chrome keeps Esc for the game's menu. On desktop, F11 switches fullscreen too.
+- Death screen: who got you and with what, the health they have left, when you're back and how many lives you have left.
+- Keys can be changed: Settings, then Keys (or "Change the keys" under the list in the pause menu). Two keys or mouse buttons for each action, kept by name with the other settings. A key can do several things; the keys screen shows those in orange and says what else they do. Esc, F11 and F3 stay where they are.
+- The scoreboard on Tab is a table: place, name, lives and kills, who is dead or out, your own line marked, and how the match stands.
+- Browser input checked in headless Chrome: four keys held at once, all three mouse buttons held together, and keys let go when the page loses focus all reach the game. Nothing found to fix there yet.
+- egui blends faint colours darker than a browser does, so the game makes the glow stronger. That was tuned on a software renderer.
+
+## Items
+
+**The question:** do things to pick up bring people to certain parts of the map?
+
+- Armor takes damage in place of health, all of it, until it's used up or you die. A pack gives 25, up to 50, and is back after 30 s. Your own rockets use it up too, so armor also pays for rocket jumps.
+- Armor packs lie on top of things: two roofs, and the pillar on the pebble.
+- Two upgrades for the jump pak, one of each: a second charge, on the arch on the big asteroid, and a refill in 4 s instead of 8, on the arch on the small one. Both arches have a health pack under them. They come 5 minutes into a match and every 2.5 minutes after that. What nobody took stays, so there's never more than one of each. You lose them when you die, so whoever is ahead doesn't stay ahead for free.
+- Everyone hears and reads when one appears or is taken, and a beam of light shows where it is.
+- They first hovered over the platforms between the asteroids, but bots hardly ever hit them there, and it would have been fiddly for people too.
+- In practice and in matches without an end, the upgrades are there from the start.
 
 ## After that
 

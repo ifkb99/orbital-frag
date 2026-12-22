@@ -18,6 +18,7 @@ use bevy::{app::Plugins, prelude::*};
 use lightyear::{
     link::{Link, LinkSystems},
     prediction::diagnostics::PredictionMetrics,
+    prelude::input::native::InputMarker,
     transport::plugin::TransportSystems,
 };
 use orbifrag_core::{
@@ -27,17 +28,19 @@ use orbifrag_core::{
     combat::{Dead, FULL_HEALTH, Health, Hit, Hits, Hurt},
     controls::{Controls, PlayerInput},
     grapple::Grapple,
-    health_packs::HealthPacks,
     host::{self, DedicatedServer, MOST_PLAYERS, own_address},
+    items::{Item, Items},
     map::{Built, FOR_TESTS, Map, Place},
     net::{
         Chat, ConnectionStatus, Introduction, IntroductionChannel, Say, SayChannel, Trouble,
         shots_differ,
     },
+    pak::Pak,
     player::{self, LocalPlayer, Player, SpawnPoint},
     rules::{Phase, Score},
     shapes::Kind,
     simulation::{CurrentTick, STEPS, Simulation},
+    tokens::Tokens,
     tuning::Tuning,
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
@@ -163,15 +166,18 @@ fn join(host: SocketAddr) -> Mode {
     Mode::Join {
         host,
         way: Way::Udp,
+        ticket: None,
+        from: None,
     }
 }
 
-/// The same server as `orbifrag-server`.
+/// The same server as `orbifrag-server`, letting in anyone.
 fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
     machine(DedicatedServer {
         port,
         browsers,
         trouble,
+        key: default(),
     })
 }
 
@@ -531,6 +537,8 @@ fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
     let mut game = Match::at(tick_rate, dedicated, 2, trouble);
     let players = if dedicated { 3 } else { 4 };
     let world = game.machines[0].world_mut();
+    // Many shots, to have many to compare.
+    world.resource_mut::<Tuning>().machine_gun_delay = 0.14;
     world.run_system_cached(host::add_bot).unwrap();
     // It only presses what it's told to here.
     let mut planners = world.query_filtered::<Entity, With<Planner>>();
@@ -789,8 +797,9 @@ fn everyone_hears_what_people_say() {
         assert_eq!(heard(&game, machine), both, "on machine {machine}");
     }
 
-    // A flood: a few lines go through, then one warning, to them alone.
-    for line in 0..10 {
+    // A flood, as only a changed game can send: a few lines go through, then one warning, to
+    // them alone.
+    for line in 0..2000 {
         say(&mut game, 2, &format!("spam {line}"));
     }
     game.run(1.0);
@@ -1241,14 +1250,99 @@ fn everyone_sees_who_takes_a_health_pack() {
         assert_eq!(game.get::<Health>(machine, guest), Some(Health(80.0)));
         let world = game.machines[machine].world_mut();
         let tick = *world.resource::<CurrentTick>();
-        let packs = world.query::<&HealthPacks>().single(world).unwrap();
-        assert!(!packs.is_there(0, tick), "on machine {machine}");
+        let packs = world.query::<&Items>().single(world).unwrap();
+        assert!(
+            !packs.is_there(Item::Health, 0, tick),
+            "on machine {machine}"
+        );
         let heard = world
             .resource::<Played>()
             .0
             .iter()
             .filter(|it| it.0 == Sound::Heal);
         assert_eq!(heard.count(), 1, "on machine {machine}");
+    }
+}
+
+/// Someone who joined takes the extra charge, uses both and dies. Every machine agrees all
+/// along, though only the host knew about the charge at first.
+#[test]
+fn everyone_agrees_on_an_upgraded_jump_pak() {
+    let mut game = Match::new(false, 1, BAD_WIFI);
+    let guest = "Player 2";
+    game.run(0.5);
+    let here = game.whereabouts(0, guest);
+    let world = game.machines[0].world_mut();
+    let place = world.resource::<Map>().describe(here);
+    world.resource_mut::<Map>().pak_charge = vec![place];
+    game.run(1.0);
+    let charges = |game: &mut Match, machine: usize| {
+        let tick = *game.machines[machine].world().resource::<CurrentTick>();
+        let pak = game.get::<Pak>(machine, guest).unwrap();
+        pak.charges(tick, &Tuning::default())
+    };
+    for machine in 0..2 {
+        assert_eq!(charges(&mut game, machine), 2.0, "on machine {machine}");
+    }
+    let before = game.whereabouts(0, guest);
+    for _ in 0..2 {
+        game.control(1, |controls| controls.pak = true);
+        game.run(0.15);
+        game.control(1, |controls| controls.pak = false);
+        game.run(0.25);
+    }
+    game.run(0.5);
+    let places = [0, 1].map(|machine| game.whereabouts(machine, guest));
+    assert!(places[0].distance(before) > 3.0, "{places:?}");
+    assert!(places[0].distance(places[1]) < 1.5, "{places:?}");
+    for machine in 0..2 {
+        let left = charges(&mut game, machine);
+        assert!(left < 0.3, "{left} on machine {machine}");
+    }
+
+    let victim = game.find(0, guest);
+    let world = game.machines[0].world_mut();
+    world.resource_mut::<Map>().pak_charge.clear();
+    world.resource_mut::<Hits>().0.push(Hit {
+        victim,
+        attacker: None,
+        weapon: None,
+        damage: 1000.0,
+        push: Vec3::ZERO,
+    });
+    game.run(Tuning::default().respawn_delay + 1.0);
+    for machine in 0..2 {
+        assert!(game.get::<Dead>(machine, guest).is_none());
+        assert_eq!(charges(&mut game, machine), 1.0, "on machine {machine}");
+    }
+}
+
+/// A changed game that sends its inputs for someone else's player too. Only its own player
+/// does what it wants. The other one stands still on the host, on their own machine and on a
+/// bystander's. Only the cheat's own screen shows them moving, until the host corrects it.
+#[test]
+fn nobody_can_steer_someone_else() {
+    let mut game = Match::new(true, 3, Trouble::default());
+    let own = |game: &mut Match, machine: usize| {
+        let world = game.machines[machine].world_mut();
+        let mut own = world.query_filtered::<&Name, With<LocalPlayer>>();
+        own.single(world).unwrap().to_string()
+    };
+    let (victim, cheat) = (own(&mut game, 1), own(&mut game, 2));
+    let target = game.find(2, &victim);
+    game.machines[2]
+        .world_mut()
+        .entity_mut(target)
+        .insert(InputMarker::<PlayerInput>::default());
+    let before = [0, 1, 2, 3].map(|machine| game.whereabouts(machine, &victim));
+    let cheat_before = game.whereabouts(0, &cheat);
+    game.control(2, |controls| controls.movement = Vec2::Y);
+    game.run(2.0);
+    // Its own player walked, so the inputs went out.
+    assert!(game.whereabouts(0, &cheat).distance(cheat_before) > 3.0);
+    for machine in [0, 1, 3] {
+        let moved = game.whereabouts(machine, &victim).distance(before[machine]);
+        assert!(moved < 0.5, "{victim} moved {moved} m on machine {machine}");
     }
 }
 
@@ -1289,7 +1383,7 @@ fn shoot_the_host(trouble: Trouble) {
         assert!(game.get::<Dead>(machine, host).is_some(), "on {machine}");
         assert!(game.shown(machine).hurt.last().unwrap().2);
     }
-    game.run(1.8);
+    game.run(Tuning::default().respawn_delay + 0.3);
     for machine in 0..2 {
         assert!(game.get::<Dead>(machine, host).is_none(), "on {machine}");
         assert_eq!(game.get::<Health>(machine, host), Some(Health(FULL_HEALTH)));
@@ -1575,7 +1669,8 @@ fn four_people_shooting_do_not_flood_the_network() {
         let mut game = Match::at(tick_rate, true, 4, BAD_WIFI);
         let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
         tuning.shotgun_speed = pellet_speed;
-        // The worst case: nobody ever has to stop.
+        // The worst case: many bullets, and nobody ever has to stop.
+        tuning.machine_gun_delay = 0.14;
         tuning.shotgun_magazine = 0.0;
         tuning.machine_gun_magazine = 0.0;
         for guest in 1..=4 {
@@ -1612,7 +1707,7 @@ fn four_people_shooting_do_not_flood_the_network() {
         if weapon == Some(Weapon::MachineGun) {
             let names = [1, 2, 3, 4].map(|guest| game.own_name(guest));
             // Each flies 160 m. Most of what four can have in flight at once.
-            let tuning = Tuning::default();
+            let tuning = game.machines[0].world().resource::<Tuning>();
             let each = 160.0 / tuning.machine_gun_speed / tuning.machine_gun_delay;
             assert!(
                 in_flight as f32 > 4.0 * each * 0.75,
@@ -1811,6 +1906,8 @@ fn join_like_a_browser(file: &Path) -> (App, String) {
         way: Way::WebTransport {
             fingerprint: fingerprint.into(),
         },
+        ticket: None,
+        from: None,
     };
     (player(mode, Trouble::default()), fingerprint.into())
 }
@@ -1883,6 +1980,83 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     let status = &game.machines[1].world().resource::<ConnectionStatus>().0;
     assert_eq!(status, "", "the one who never left");
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A server with a key of its own lets in only those with a ticket it made: not those with the
+/// key everyone knows, nor those with another server's. As on the public server.
+#[test]
+fn only_those_with_a_ticket_get_in() {
+    let port = free_port();
+    let host = (Ipv4Addr::LOCALHOST, port).into();
+    let browsers = (Ipv4Addr::LOCALHOST, port + 1).into();
+    let tokens = Tokens::new(host, browsers).unwrap();
+    let elsewhere = Tokens::new(host, browsers).unwrap();
+    let keyed = machine(DedicatedServer {
+        port,
+        browsers: None,
+        trouble: default(),
+        key: tokens.key(),
+    });
+    let with = |ticket| Mode::Join {
+        host,
+        way: Way::Udp,
+        ticket: Some(ticket),
+        from: None,
+    };
+    // Asked for the way the desktop game does, without HTTPS.
+    let website = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let url = format!(
+        "http://{}/browsers/token?udp",
+        website.local_addr().unwrap()
+    );
+    tokens.clone().serve(website);
+    let crate::website::Answer::Ticket(asked) = crate::website::ask(&url) else {
+        panic!("no ticket from {url}");
+    };
+    assert_eq!(asked.address, host);
+    let mut game = Match {
+        machines: vec![
+            keyed,
+            player(with(asked), default()),
+            player(join(host), default()),
+            player(with(elsewhere.ticket(false).unwrap()), default()),
+            player(with(tokens.ticket(false).unwrap()), default()),
+        ],
+    };
+    game.run_until("those with tickets to join", |game| {
+        game.count::<With<Player>>(0) == 2
+            && [1, 4]
+                .iter()
+                .all(|&i| game.count::<With<LocalPlayer>>(i) == 1)
+    });
+    game.run(3.0);
+    assert_eq!(game.count::<With<Player>>(0), 2);
+    // Neither is told why, but whoever came without a ticket hears where to get one.
+    let status = |game: &Match, machine: usize| {
+        let status = game.machines[machine]
+            .world()
+            .resource::<ConnectionStatus>();
+        status.0.clone()
+    };
+    game.run_until("the outsiders to give up", |game| {
+        [2, 3]
+            .iter()
+            .all(|&i| status(game, i).starts_with("Can't join"))
+    });
+    assert!(status(&game, 2).contains("website"));
+    assert!(!status(&game, 3).contains("website"));
+    for outsider in [2, 3] {
+        assert_eq!(
+            game.count::<With<LocalPlayer>>(outsider),
+            0,
+            "machine {outsider}"
+        );
+        assert_eq!(
+            game.count::<With<Player>>(outsider),
+            0,
+            "machine {outsider}"
+        );
+    }
 }
 
 /// Someone who closes the game and comes back is there twice for a few seconds.
@@ -2263,5 +2437,44 @@ fn a_whole_match_goes_the_same_for_everyone() {
                 assert_eq!(out, lives == 0, "{name} on {i}");
             }
         }
+    }
+}
+
+/// Flying at someone with the hammer held out, once as the host, and once as someone who joined.
+#[test]
+fn a_hammer_hits_the_same_for_everyone_on_a_bad_connection() {
+    const SPEED: f32 = 20.0;
+    for attacker in 0..2 {
+        let mut game = Match::new(false, 1, BAD_WIFI);
+        let names = ["Player 1", "Player 2"];
+        let (me, target) = (names[attacker], names[1 - attacker]);
+        // High above everything, floating.
+        let middle = test_map().middle;
+        let there = middle + (test_map().start(0) - middle).normalize() * 200.0;
+        for machine in 0..2 {
+            game.control(machine, |controls| controls.boots = false);
+        }
+        game.control(attacker, |controls| controls.weapon = Weapon::Hammer);
+        game.place(target, there, Vec3::ZERO);
+        game.place(me, there - Vec3::X * 30.0, Vec3::ZERO);
+        game.aim(attacker, Vec3::ZERO, Vec3::X);
+        game.run(1.0);
+        game.place(me, there - Vec3::X * 30.0, Vec3::X * SPEED);
+        game.control(attacker, |controls| controls.fire = true);
+        game.run(2.5);
+        let shown = [game.shown(0).clone(), game.shown(1).clone()];
+        let lost = FULL_HEALTH - game.get::<Health>(0, target).unwrap().0;
+        // A guest's clock is ahead of the host's, so at the same moment for both.
+        let tick = game.tick(0).min(game.tick(1));
+        let places = [0, 1].map(|machine| {
+            let trace = &game.machines[machine].world().resource::<Trace>().0;
+            trace[&tick][target]
+        });
+        println!("{me} hits for {lost}, and {target} ends up at {places:?}");
+        assert_eq!(shown[0].hurt.len(), 1);
+        assert_eq!(shown[0].hurt, shown[1].hurt);
+        assert!((lost - SPEED * Tuning::default().hammer_damage).abs() < 1.5);
+        assert!(places[0].distance(there) > 10.0, "it knocks them away");
+        assert!(places[0].distance(places[1]) < 1.5);
     }
 }

@@ -26,6 +26,8 @@ pub fn plugin(app: &mut App) {
             (
                 set_field_of_view,
                 set_window,
+                #[cfg(not(target_family = "wasm"))]
+                fullscreen_key,
                 // A new one each time, as if nobody had been watched before.
                 rest_in_the_menu.run_if(not(any_with_component::<LocalPlayer>)),
             ),
@@ -78,6 +80,14 @@ fn set_field_of_view(
 }
 
 pub const WINDOW_SIZE: (u32, u32) = (1280, 720);
+
+/// F11, as in most programs. In a browser the page does it, see web/index.html.
+#[cfg(not(target_family = "wasm"))]
+fn fullscreen_key(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<LocalSettings>) {
+    if keys.just_pressed(KeyCode::F11) {
+        settings.fullscreen = !settings.fullscreen;
+    }
+}
 
 #[cfg(not(target_family = "wasm"))]
 fn set_window(
@@ -200,10 +210,9 @@ fn out_of_the_ground(map: &Map, place: Vec3) -> Vec3 {
     const ROOM: f32 = 0.8;
 
     for asteroid in &map.asteroids {
-        let out = place - asteroid.position;
-        let least = asteroid.radius + ROOM;
-        if out.length() < least {
-            return asteroid.position + out.normalize_or(Vec3::Y) * least;
+        let (up, height) = asteroid.ground().above(place - asteroid.position);
+        if height < ROOM {
+            return place + up * (ROOM - height);
         }
     }
     place

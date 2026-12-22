@@ -140,6 +140,26 @@ fn standing() -> Game {
     game
 }
 
+/// A changed game can send any 8 bytes as its input, every tick. Whatever they are, the
+/// player stays somewhere real, and the world goes on.
+#[test]
+fn nonsense_inputs_keep_everything_real() {
+    let mut game = standing();
+    let mut state = 0x2545_f491_4f6c_dd1d;
+    for _ in 0..30 * 64 {
+        let nonsense =
+            crate::controls::unpacked(crate::controls::scrambled(&mut state).to_le_bytes());
+        game.input(|input| *input = nonsense);
+        game.run(1.0 / 64.0);
+        let world = game.app.world_mut();
+        let mut bodies = world.query::<(&Position, &LinearVelocity)>();
+        for (position, velocity) in bodies.iter(world) {
+            assert!(position.0.is_finite() && velocity.0.is_finite());
+        }
+        assert!(game.velocity().length() < 1000.0, "{}", game.velocity());
+    }
+}
+
 #[test]
 fn standing_still_stays_put() {
     let mut game = standing();
@@ -413,7 +433,7 @@ fn drifting_out_of_the_arena_kills_you() {
     game.input(|input| input.boots = false);
     game.run(1.0);
     assert!(game.app.world().get::<Dead>(game.player).is_some());
-    game.run(2.0);
+    game.run(f64::from(Tuning::default().respawn_delay) + 0.5);
     assert!(game.height(0) < 1.0, "{} m up", game.height(0));
 }
 
@@ -490,7 +510,7 @@ impl Game {
             .sum()
     }
 
-    fn tune(&mut self, change: impl FnOnce(&mut Tuning)) {
+    pub fn tune(&mut self, change: impl FnOnce(&mut Tuning)) {
         change(&mut self.app.world_mut().resource_mut::<Tuning>());
     }
 
@@ -673,8 +693,18 @@ fn charges_run_out_and_come_back() {
         }
         (game.velocity().distance(before) / push).round()
     };
+    assert_eq!(bursts(&mut game, 4), 1.0);
+    let refill = f64::from(Tuning::default().pak_refill);
+    game.run(refill * 0.7);
+    assert_eq!(bursts(&mut game, 2), 0.0);
+    game.run(refill * 0.4);
+    assert_eq!(bursts(&mut game, 2), 1.0);
+
+    // With room for two, they come back one after the other.
+    game.tune(|tuning| tuning.pak_charges = 2.0);
+    game.run(30.0);
     assert_eq!(bursts(&mut game, 4), 2.0);
-    game.run(f64::from(Tuning::default().pak_refill));
+    game.run(refill);
     assert_eq!(bursts(&mut game, 2), 1.0);
     // Never more than there's room for.
     game.run(30.0);
@@ -694,9 +724,40 @@ fn charges_run_out_and_come_back() {
     assert_eq!(bursts(&mut game, 3), 0.0);
 }
 
+/// The host gives them in the middle of a refill.
+#[test]
+fn upgrades_add_a_charge_and_halve_the_wait() {
+    let mut game = floating();
+    game.tune(|tuning| tuning.arena_radius = 100_000.0);
+    let tuning = Tuning::default();
+    let charges = |game: &Game| {
+        let tick = *game.app.world().resource::<CurrentTick>();
+        game.get::<Pak>().charges(tick, &tuning)
+    };
+    burst(&mut game);
+    game.run(f64::from(tuning.pak_refill) / 2.0 - 0.3);
+    let tick = *game.app.world().resource::<CurrentTick>();
+    let mut pak = game.get::<Pak>();
+    assert!((charges(&game) - 0.5).abs() < 0.02);
+    pak.speed_up(tick, &tuning);
+    game.set(pak);
+    assert!((charges(&game) - 0.5).abs() < 0.02, "nothing is lost");
+    game.run(f64::from(tuning.pak_item_refill) / 2.0 + 0.1);
+    assert_eq!(charges(&game), 1.0);
+    let mut pak = game.get::<Pak>();
+    pak.add_extra();
+    game.set(pak);
+    assert_eq!(charges(&game), 2.0);
+    let before = game.velocity();
+    (0..3).for_each(|_| burst(&mut game));
+    let gained = game.velocity().distance(before) / tuning.pak_push;
+    assert_eq!(gained.round(), 2.0);
+}
+
 #[test]
 fn pressing_again_during_a_burst_gives_two_whole_ones() {
     let mut game = floating();
+    game.tune(|tuning| tuning.pak_charges = 2.0);
     let before = game.velocity();
     for pressed in [true, false, true] {
         game.input(|input| input.pak = pressed);
@@ -713,10 +774,14 @@ fn holding_the_key_through_a_respawn_saves_the_charge() {
     let mut game = floating();
     game.input(|input| input.pak = true);
     game.set(Position(Vec3::X * 400.0));
-    game.run(3.0);
+    game.run(f64::from(Tuning::default().respawn_delay) + 1.5);
     let tick = *game.app.world().resource::<CurrentTick>();
-    let charges = game.get::<Pak>().charges(tick, &Tuning::default());
-    assert_eq!((charges, game.get::<Pak>().burst), (2.0, None));
+    let tuning = Tuning::default();
+    let charges = game.get::<Pak>().charges(tick, &tuning);
+    assert_eq!(
+        (charges, game.get::<Pak>().burst),
+        (tuning.pak_charges, None)
+    );
 }
 
 #[test]
@@ -755,7 +820,9 @@ fn rocket_jumps_go_higher_than_the_jump_pak() {
         game.input(|input| input.pak = true);
         game.run(0.1);
     });
+    // More than anyone starts with, but a server can allow it.
     let both = highest(|game| {
+        game.tune(|tuning| tuning.pak_charges = 2.0);
         for pressed in [true, false, true] {
             game.input(|input| input.pak = pressed);
             game.run(0.05);
@@ -1016,7 +1083,7 @@ fn left_in(game: &Game, weapon: Weapon) -> u32 {
 
 #[test]
 fn an_empty_gun_reloads_by_itself() {
-    for weapon in Weapon::ALL {
+    for weapon in [Weapon::RocketLauncher, Weapon::Shotgun, Weapon::MachineGun] {
         let mut game = floating();
         // Enough to count the shots, but not to leave the arena.
         game.tune(|tuning| {
@@ -1044,6 +1111,7 @@ fn an_empty_gun_reloads_by_itself() {
             Weapon::RocketLauncher => tuning.rocket_reload,
             Weapon::Shotgun => tuning.shotgun_reload,
             Weapon::MachineGun => tuning.machine_gun_reload,
+            Weapon::Hammer => unreachable!("it's never empty"),
         });
         game.run(takes - 0.1);
         assert_eq!(
@@ -1162,7 +1230,7 @@ fn switching_weapons_cancels_reloading() {
     // Nothing was gained by waiting with another weapon in hand.
     assert_eq!(left_in(&game, Weapon::Shotgun), 1);
     game.shoot(Weapon::MachineGun);
-    assert_eq!(left_in(&game, Weapon::MachineGun), 19);
+    assert_eq!(left_in(&game, Weapon::MachineGun), 11);
 
     // Rockets that are already in stay in.
     let mut game = out_of_rockets();
@@ -1187,7 +1255,7 @@ fn a_magazine_of_zero_never_runs_out() {
     assert_eq!(game.get::<Gun>().reload, None);
     // It has been shooting all the time.
     let shots = game.velocity().length() / Tuning::default().machine_gun_recoil;
-    assert!((shots - 43.0).abs() < 1.5, "{shots} shots");
+    assert!((shots - 18.5).abs() < 1.5, "{shots} shots");
 }
 
 /// Damage the shotgun does to someone with this much space between the two bodies.
@@ -1263,7 +1331,7 @@ fn bullets_fly_far_but_not_forever() {
     game.aim_at(dummy);
     game.shoot(Weapon::MachineGun);
     game.run(1.5);
-    assert_eq!(game.health(dummy), 90.0);
+    assert_eq!(game.health(dummy), 80.0);
 
     // Until they've flown 160 m.
     let flies = f64::from(160.0 / Tuning::default().machine_gun_speed);
@@ -1312,11 +1380,11 @@ fn damage_per_second(weapon: Weapon, gap: f32, reloading: bool) -> f32 {
 #[test]
 fn the_machine_gun_wins_at_a_distance_and_the_shotgun_up_close() {
     for gap in [2.0, 5.0, 10.0, 15.0, 30.0, 60.0] {
-        let [_, shotgun, machine_gun] = Weapon::ALL.map(|it| damage_per_second(it, gap, false));
+        let [_, shotgun, machine_gun, _] = Weapon::ALL.map(|it| damage_per_second(it, gap, false));
         let all = Weapon::ALL.map(|it| damage_per_second(it, gap, true));
         println!(
             "at {gap} m: shotgun {shotgun:.0} a second, machine gun {machine_gun:.0}. With \
-             reloading, rockets, shotgun and machine gun: {all:.0?}"
+             reloading, rockets, shotgun, machine gun and hammer: {all:.0?}"
         );
         if gap <= 5.0 {
             assert!(shotgun > machine_gun * 1.3);
@@ -1329,7 +1397,7 @@ fn the_machine_gun_wins_at_a_distance_and_the_shotgun_up_close() {
 
 #[test]
 fn the_machine_gun_pushes_steadily_but_less_than_the_shotgun() {
-    let [rockets, shotgun, machine_gun] = Weapon::ALL.map(|weapon| {
+    let [rockets, shotgun, machine_gun, _] = Weapon::ALL.map(|weapon| {
         let mut game = floating();
         game.aim(Vec3::NEG_Y);
         game.input(|input| {
@@ -1359,7 +1427,7 @@ fn dying_respawns_you_at_home_with_full_health() {
     game.run(0.5);
     let world = game.app.world();
     assert!(world.get::<Dead>(dummy).is_some(), "should be dead");
-    game.run(1.5);
+    game.run(f64::from(Tuning::default().respawn_delay));
     let world = game.app.world();
     assert!(world.get::<Dead>(dummy).is_none(), "should be back");
     assert_eq!(game.health(dummy), FULL_HEALTH);
@@ -1398,4 +1466,94 @@ fn fights_play_out_the_same_every_time() {
         (game.position(), game.health(game.player), target)
     };
     assert_eq!(fight(), fight());
+}
+
+/// Swings the hammer at someone who floats this far in front of us, while we fly at them.
+/// Held down for that many seconds. Returns the damage, and how fast they fly away.
+fn hammer_hit(gap: f32, speed: f32, seconds: f64) -> (f32, f32) {
+    let mut game = floating();
+    let dummy = game.add_target(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
+    game.app.world_mut().get_mut::<Health>(dummy).unwrap().0 = 1000.0;
+    game.aim_at(dummy);
+    game.app
+        .world_mut()
+        .get_mut::<LinearVelocity>(game.player)
+        .unwrap()
+        .0 = Vec3::X * speed;
+    game.input(|input| {
+        input.weapon = Weapon::Hammer;
+        input.fire = true;
+    });
+    game.run(seconds);
+    (1000.0 - game.health(dummy), game.speed_of(dummy))
+}
+
+#[test]
+fn the_hammer_hits_as_hard_as_you_are_fast() {
+    let close = |a: f32, b: f32| assert!((a - b).abs() < 1.0, "{a} instead of {b}");
+    // Standing still, only the swing counts.
+    let (damage, speed) = hammer_hit(0.5, 0.0, 0.2);
+    close(damage, 25.0);
+    close(speed, 12.0);
+    // Flying past with it held out, only your own speed does.
+    let (damage, speed) = hammer_hit(25.0, 35.0, 1.0);
+    close(damage, 87.5);
+    assert!(speed > 40.0, "{speed}");
+    // Also if you only just touch them.
+    let mut game = floating();
+    let dummy = game.add_target(Vec3::new(20.0, -100.0, 1.7));
+    game.aim(Vec3::X);
+    game.input(|input| (input.weapon, input.fire) = (Weapon::Hammer, true));
+    game.run(0.5);
+    let world = game.app.world_mut();
+    world.get_mut::<LinearVelocity>(game.player).unwrap().0 = Vec3::X * 20.0;
+    game.run(1.2);
+    close(FULL_HEALTH - game.health(dummy), 50.0);
+    // Both at once is more than anyone has.
+    let (damage, _) = hammer_hit(2.0, 35.0, 0.2);
+    close(damage, 112.5);
+    // Held out against someone while you barely move, it does nothing.
+    let (damage, _) = hammer_hit(6.0, 5.0, 1.5);
+    close(damage, 0.0);
+    // Too far away.
+    let (damage, _) = hammer_hit(4.0, 0.0, 0.5);
+    close(damage, 0.0);
+}
+
+#[test]
+fn a_hammer_hit_uses_up_the_press_and_the_wait() {
+    let mut game = floating();
+    let dummy = game.add_target(Vec3::new(0.5 + 2.0 * RADIUS, -100.0, 0.0));
+    game.tune(|tuning| tuning.hammer_knockback = 0.0);
+    game.aim_at(dummy);
+    game.input(|input| {
+        input.weapon = Weapon::Hammer;
+        input.fire = true;
+    });
+    game.run(2.0);
+    assert_eq!(game.health(dummy), 75.0, "one press, one hit");
+    let tap = |game: &mut Game| {
+        for fire in [false, true] {
+            game.input(|input| input.fire = fire);
+            game.run(2.0 / TICK_RATE);
+        }
+    };
+    tap(&mut game);
+    assert_eq!(game.health(dummy), 50.0);
+    tap(&mut game);
+    assert_eq!(game.health(dummy), 50.0, "too soon");
+
+    // Taking another weapon in hand is no way around the wait.
+    let mut game = floating();
+    game.tune(|tuning| tuning.weapon_switch = 0.0);
+    let dummy = game.add_target(Vec3::new(0.5 + 2.0 * RADIUS, -100.0, 0.0));
+    game.aim(Vec3::Y);
+    game.shoot(Weapon::RocketLauncher);
+    game.aim_at(dummy);
+    game.input(|input| {
+        input.weapon = Weapon::Hammer;
+        input.fire = true;
+    });
+    game.run(0.3);
+    assert_eq!(game.health(dummy), FULL_HEALTH);
 }

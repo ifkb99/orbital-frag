@@ -8,7 +8,7 @@
 //! That only works if everything the simulation remembers about a player is registered in
 //! [`protocol`]. Playing alone is the same as hosting, without opening a port.
 
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use bevy::{
     ecs::{change_detection::Tick, component::Mutable, entity::MapEntities},
@@ -18,9 +18,12 @@ use bevy_replicon::server::ServerSystems;
 use lightyear::{
     avian3d::plugin::LightyearAvianPlugin,
     core::{tick::TickDuration, timeline::SetTickDuration},
-    input::config::InputConfig,
+    input::{
+        config::InputConfig,
+        server::{InputValidationAppExt, authorize_controlled_targets},
+    },
     prelude::{
-        input::native::{ActionState, InputPlugin},
+        input::native::{ActionState, InputPlugin, NativeStateSequence},
         *,
     },
     transport::plugin::TransportSystems,
@@ -28,10 +31,11 @@ use lightyear::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    combat::{Dead, Health, Hurt},
+    combat::{Armor, Dead, Health, Hurt},
     controls::PlayerInput,
     grapple::{Grapple, grapples_differ},
-    health_packs::HealthPacks,
+    hammer::Hammer,
+    items::Items,
     map::Map,
     pak::Pak,
     player::{Player, SpawnPoint},
@@ -45,7 +49,51 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0013;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0017;
+
+/// A way into a server that has a secret key, handed out by `tokens.rs` over HTTPS for each
+/// join: where to go, and a connect token with keys for this one connection. Without one, the
+/// key is all zeros, and anyone on the way could read and change what's sent.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Ticket {
+    pub address: SocketAddr,
+    /// The connect token, as lightyear writes it.
+    pub token: Vec<u8>,
+}
+
+impl Ticket {
+    /// The address on one line, the token in hexadecimal on the next.
+    pub fn to_text(&self) -> String {
+        let token: String = self
+            .token
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        format!("{}\n{token}\n", self.address)
+    }
+
+    /// The opposite of [`Self::to_text`]. None if it isn't one.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        let address = lines.next()?.trim().parse().ok()?;
+        let hex = lines.next()?.trim();
+        if hex.len() % 2 != 0 || !hex.is_ascii() {
+            return None;
+        }
+        let token = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).ok())
+            .collect::<Option<Vec<u8>>>()?;
+        Some(Self { address, token })
+    }
+}
+
+/// Never shows the token, which holds the keys.
+impl std::fmt::Debug for Ticket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Ticket {{ address: {}, .. }}", self.address)
+    }
+}
 
 /// A pretend bad connection, for testing.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
@@ -187,6 +235,9 @@ fn protocol(app: &mut App) {
             ..default()
         },
     });
+    // Each machine only for its own player. Lightyear lets anyone send inputs for anyone,
+    // unless told otherwise, so a changed game could steer someone else.
+    app.add_input_validator(authorize_controlled_targets::<NativeStateSequence<PlayerInput>>);
 
     // Facts that the simulation never changes, or that only the host decides.
     app.component::<Name>().replicate();
@@ -196,13 +247,15 @@ fn protocol(app: &mut App) {
     app.component::<TickRate>().replicate();
     app.component::<SharedMap>().replicate();
     app.component::<Health>().replicate();
-    app.component::<HealthPacks>().replicate();
+    app.component::<Armor>().replicate();
+    app.component::<Items>().replicate();
     app.component::<Phase>().replicate();
     app.component::<Score>().replicate();
 
     // What has to be rewound. LightyearAvianPlugin adds position, rotation and velocity.
     app.component::<Gun>().replicate().predict();
     app.component::<Pak>().replicate().predict();
+    app.component::<Hammer>().replicate().predict();
     app.component::<Grapple>()
         .replicate()
         .predict()
@@ -329,5 +382,144 @@ fn follow_tick(timeline: Res<LocalTimeline>, mut tick: ResMut<CurrentTick>) {
 fn apply_inputs(mut players: Query<(&ActionState<PlayerInput>, &mut PlayerInput)>) {
     for (state, mut input) in &mut players {
         input.set_if_neq(state.0.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SharedMap, Ticket};
+    use crate::map::{BUILT_IN, Map};
+
+    /// The map reaches each player in one message, in pieces of about 1100 bytes, and the
+    /// patched lightyear in vendor/ turns away a message of more than 128 pieces. Our map stays
+    /// far below that, so that maps people make can be much bigger and still arrive.
+    #[test]
+    fn the_map_arrives_in_a_few_pieces() {
+        let map = SharedMap(Map::read(BUILT_IN).unwrap());
+        let bytes = postcard::experimental::serialized_size(&map).unwrap();
+        let pieces = bytes.div_ceil(1100);
+        assert!(
+            pieces <= 128 / 8,
+            "the map is {bytes} bytes, in {pieces} pieces"
+        );
+    }
+
+    #[test]
+    fn a_ticket_survives_being_written_down() {
+        let ticket = Ticket {
+            address: "203.0.113.7:5888".parse().unwrap(),
+            token: (0..=255).cycle().take(2048).collect(),
+        };
+        assert_eq!(Ticket::from_text(&ticket.to_text()), Some(ticket.clone()));
+        assert!(!format!("{ticket:?}").contains("ff"));
+        for nonsense in [
+            "",
+            "5888",
+            "203.0.113.7:5888",
+            "203.0.113.7:5888\nabc",
+            "x\n00",
+        ] {
+            assert_eq!(Ticket::from_text(nonsense), None, "{nonsense:?}");
+        }
+        assert!(Ticket::from_text("203.0.113.7:5888\n\u{e9}").is_none());
+    }
+
+    /// What a changed game can send as its messages: whatever the bytes, decoding them the
+    /// way lightyear does doesn't panic, and nothing reserves more room than the bytes need.
+    /// Real messages, changed at random, and noise.
+    #[test]
+    fn nonsense_messages_decode_harmlessly() {
+        use bevy::prelude::{Entity, default};
+        use lightyear::{
+            input::input_message::InputMessage, prelude::input::native::NativeStateSequence,
+        };
+        use serde::Serialize;
+
+        use super::{Introduction, Say};
+        use crate::controls::{PlayerInput, scrambled};
+
+        type Inputs = InputMessage<NativeStateSequence<PlayerInput>>;
+        // The same shape as an input message, to make real ones with.
+        #[derive(Serialize)]
+        enum Target {
+            Entity(Entity),
+            #[expect(unused)]
+            PreSpawned(u64),
+        }
+        #[derive(Serialize)]
+        enum State {
+            #[expect(unused)]
+            Absent,
+            SameAsPrecedent,
+            Input(PlayerInput),
+        }
+        #[derive(Serialize)]
+        struct Shape {
+            interpolation_delay: Option<()>,
+            end_tick: u32,
+            inputs: Vec<(Target, Vec<State>)>,
+            rebroadcast: bool,
+        }
+        let inputs = Shape {
+            interpolation_delay: None,
+            end_tick: 1234,
+            inputs: vec![(
+                Target::Entity(Entity::from_raw_u32(7).unwrap()),
+                vec![
+                    State::Input(PlayerInput::default()),
+                    State::SameAsPrecedent,
+                    State::Input(PlayerInput {
+                        jump: true,
+                        ..default()
+                    }),
+                    State::SameAsPrecedent,
+                    State::SameAsPrecedent,
+                ],
+            )],
+            rebroadcast: false,
+        };
+        fn pack(value: &impl Serialize) -> Vec<u8> {
+            let mut buffer = [0; 256];
+            postcard::to_slice(value, &mut buffer).unwrap().to_vec()
+        }
+        let real = [
+            pack(&inputs),
+            pack(&Say {
+                text: "gg wp".into(),
+            }),
+            pack(&Introduction { name: "Ana".into() }),
+        ];
+        let message = postcard::from_bytes::<Inputs>(&real[0]).unwrap();
+        assert_eq!(message.end_tick.0, 1234);
+
+        let mut state = 0x6a09_e667_f3bc_c908;
+        let mut random = |below: usize| (scrambled(&mut state) % below.max(1) as u64) as usize;
+        let mut decoded = [0; 3];
+        for _ in 0..300_000 {
+            let mut bytes = real[random(3)].clone();
+            match random(5) {
+                0 => {
+                    for _ in 0..=random(3) {
+                        let at = random(bytes.len());
+                        bytes[at] ^= 1 << random(8);
+                    }
+                }
+                1 => {
+                    let at = random(bytes.len());
+                    bytes[at] = random(256) as u8;
+                }
+                2 => bytes.truncate(random(bytes.len())),
+                3 => {
+                    let at = random(bytes.len() + 1);
+                    bytes.insert(at, random(256) as u8);
+                }
+                _ => bytes = (0..random(200)).map(|_| random(256) as u8).collect(),
+            }
+            decoded[0] += usize::from(postcard::from_bytes::<Say>(&bytes).is_ok());
+            decoded[1] += usize::from(postcard::from_bytes::<Introduction>(&bytes).is_ok());
+            decoded[2] += usize::from(postcard::from_bytes::<Inputs>(&bytes).is_ok());
+        }
+        // Many made sense, so the decoding was really tried.
+        assert!(decoded.iter().all(|&it| it > 1000), "{decoded:?}");
     }
 }

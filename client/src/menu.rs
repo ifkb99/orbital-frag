@@ -6,7 +6,7 @@ use bevy::{
 };
 use bevy_egui::{
     EguiContexts, EguiPrimaryContextPass,
-    egui::{self, Align2, Button, Color32, RichText, Slider, Ui},
+    egui::{self, Align2, Button, Color32, Id, LayerId, Order, Rect, RichText, Slider, Ui, Vec2},
 };
 use lightyear::prelude::client::Connecting;
 #[cfg(not(target_family = "wasm"))]
@@ -19,14 +19,15 @@ use orbifrag_core::{
     rules::Phase,
 };
 
-#[cfg(not(target_family = "wasm"))]
-use crate::command_line::find;
 #[cfg(target_family = "wasm")]
 use crate::web_page::find_server;
+#[cfg(not(target_family = "wasm"))]
+use crate::website::look_up;
 use crate::{
     dummies,
     input::{is_captured, set_captured},
-    panel,
+    keys::{self, Action, Bindings},
+    logo, panel,
     play::{Mode, Switch},
     settings::{
         FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES, SHARPNESSES,
@@ -37,35 +38,64 @@ use crate::{
 
 const WIDTH: f32 = 300.0;
 
-const KEYS: [(&str, &str); 12] = [
-    ("WASD", "move"),
-    ("Space", "jump (hold to keep hopping)"),
-    ("Shift", "jump pak, where the keys point"),
-    ("Middle click, C", "grapple (hold)"),
-    ("Right click, F", "mag boots on/off"),
-    ("Left click", "shoot"),
-    ("1, 2, 3", "rocket launcher, shotgun, machine gun"),
-    ("R", "reload"),
-    ("Q, E", "roll, with the boots off"),
-    ("Tab", "scores"),
-    ("Enter, T", "chat; /mute NAME hides someone"),
-    ("Esc", "this menu"),
+/// The title above the menu, at most this wide.
+const TITLE: f32 = 640.0;
+/// Between the title and the menu.
+const UNDER_TITLE: f32 = 12.0;
+
+/// A key on the keys screen that another action has too.
+const SHARED: Color32 = Color32::from_rgb(240, 170, 80);
+
+/// The keys screen is wider, for two buttons beside each action.
+const KEYS_WIDTH: f32 = 470.0;
+
+/// What the pause menu lists, as groups of actions that share a line.
+const KEY_LINES: [(&[Action], &str); 11] = [
+    (
+        &[Action::Forward, Action::Left, Action::Back, Action::Right],
+        "move",
+    ),
+    (&[Action::Jump], "jump (hold to keep hopping)"),
+    (&[Action::Pak], "jump pak, where the keys point"),
+    (&[Action::Grapple], "grapple (hold)"),
+    (&[Action::Boots], "mag boots on/off"),
+    (&[Action::Fire], "shoot"),
+    (
+        &[
+            Action::RocketLauncher,
+            Action::Shotgun,
+            Action::MachineGun,
+            Action::Hammer,
+        ],
+        "rocket launcher, shotgun, machine gun, sledgehammer",
+    ),
+    (&[Action::Reload], "reload"),
+    (
+        &[Action::RollLeft, Action::RollRight],
+        "roll, with the boots off",
+    ),
+    (&[Action::Scores], "scores"),
+    (&[Action::Chat], "chat; /mute NAME hides someone"),
 ];
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Screen>()
         .add_systems(Update, notice_trouble)
         .add_systems(EguiPrimaryContextPass, show.before(panel::show));
-    #[cfg(target_family = "wasm")]
     app.add_systems(Update, join_found_server.run_if(resource_exists::<Search>));
 }
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Screen {
+pub enum Screen {
     #[default]
     Main,
     Settings,
+    Keys,
 }
+
+/// The slot on the keys screen that waits for a key.
+#[derive(Debug, Default)]
+struct Waiting(Option<(Action, usize)>);
 
 /// What a click on the menu asks for.
 enum Wish {
@@ -74,6 +104,10 @@ enum Wish {
     /// Like [`Wish::Switch`], to the website's server.
     #[cfg(target_family = "wasm")]
     PlayOnline,
+    /// Like [`Wish::Switch`], to the server at this address or website. A website's server
+    /// needs a new ticket for every connection.
+    #[cfg(not(target_family = "wasm"))]
+    Find(String),
     Open(Screen),
     /// Back to where you choose what to play.
     Leave,
@@ -83,12 +117,10 @@ enum Wish {
     Quit,
 }
 
-/// Where the server is now, once the page knows.
-#[cfg(target_family = "wasm")]
+/// Where the server is now, once the page or the website knows.
 #[derive(Resource)]
 struct Search(bevy::tasks::Task<Result<Mode, String>>);
 
-#[cfg(target_family = "wasm")]
 fn join_found_server(
     mut search: ResMut<Search>,
     mut commands: Commands,
@@ -132,56 +164,94 @@ fn show(
     mut screen: ResMut<Screen>,
     players: Query<Has<Bot>, With<Player>>,
     mut exit: MessageWriter<AppExit>,
-    #[cfg(target_family = "wasm")] search: Option<Res<Search>>,
+    search: Option<Res<Search>>,
     mut updates: ResMut<Updates>,
     mut commands: Commands,
+    // Kept together, as a system can't have more than 16 parameters.
+    (keys, mouse, mut waiting, time): (
+        Res<ButtonInput<KeyCode>>,
+        Res<ButtonInput<MouseButton>>,
+        Local<Waiting>,
+        Res<Time<Real>>,
+    ),
 ) -> Result {
     if is_captured(&cursor) {
         screen.set_if_neq(Screen::Main);
+        waiting.0 = None;
         return Ok(());
     }
     let in_menu = *mode == Mode::Menu;
-    let busy = !joining.is_empty();
-    #[cfg(target_family = "wasm")]
-    let busy = busy || search.is_some();
+    let busy = !joining.is_empty() || search.is_some();
     let mut wish = None;
     // Next to the tuning panel, which is only there during a match.
     let playing = playing.is_some();
-    let aside = if playing { -panel::WIDTH / 2.0 } else { 0.0 };
+    // The keys screen is too wide for both, and the panel makes way.
+    let aside = if playing && *screen != Screen::Keys {
+        -panel::WIDTH / 2.0
+    } else {
+        0.0
+    };
     let context = contexts.ctx_mut()?;
+    // During a match the tuning panel is beside the menu, so the title is only as wide as
+    // the menu.
+    let widest = match *screen {
+        _ if !playing => TITLE,
+        Screen::Keys => KEYS_WIDTH + 32.0,
+        _ => WIDTH + 32.0,
+    };
+    let title = title_size(context.content_rect(), widest);
+    let taken = title.y + UNDER_TITLE;
     let frame = egui::Frame::window(&context.global_style()).inner_margin(16.0);
-    egui::Window::new("Menu")
+    let shown = egui::Window::new("Menu")
         .title_bar(false)
         .auto_sized()
         .frame(frame)
-        .anchor(Align2::CENTER_CENTER, [aside, 0.0])
+        .anchor(Align2::CENTER_CENTER, [aside, taken / 2.0])
         .show(context, |ui| {
-            panel::scroll_if_needed(ui, |ui| {
-                ui.set_width(WIDTH);
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.vertical_centered(|ui| {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("ORBIFRAG").size(30.0).strong());
-                    if !status.0.is_empty() {
-                        ui.label(RichText::new(&status.0).color(Color32::from_rgb(224, 176, 128)));
-                    }
-                    ui.add_space(4.0);
+            panel::scroll_if_needed(ui, taken, |ui| {
+                ui.set_width(match *screen {
+                    Screen::Keys => KEYS_WIDTH,
+                    _ => WIDTH,
                 });
+                ui.spacing_mut().item_spacing.y = 8.0;
+                if !status.0.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        let text = RichText::new(&status.0).color(Color32::from_rgb(224, 176, 128));
+                        ui.label(text);
+                        ui.add_space(4.0);
+                    });
+                }
                 // Only a real change should be saved.
                 let mut edited = settings.clone();
                 wish = match *screen {
                     Screen::Settings => show_settings(ui, &mut edited, &monitors),
+                    Screen::Keys => {
+                        let pressed = Pressed {
+                            button: keys::just_pressed_button(&keys, &mouse),
+                            escape: keys.just_pressed(KeyCode::Escape),
+                        };
+                        show_keys(ui, &mut edited.keys, &mut waiting, pressed)
+                    }
                     Screen::Main if in_menu => {
                         show_updates(ui, &mut updates);
                         show_start(ui, &mut edited, &mut status)
                     }
-                    Screen::Main => show_pause(ui, &mode, &status, busy, &players),
+                    Screen::Main => show_pause(ui, &mode, &status, busy, &players, &edited.keys),
                 };
                 settings.set_if_neq(edited);
             });
         });
+    if let Some(shown) = shown {
+        let menu = shown.response.rect;
+        let middle = egui::pos2(menu.center().x, menu.top() - UNDER_TITLE - title.y / 2.0);
+        let painter = context.layer_painter(LayerId::new(Order::Background, Id::new("title")));
+        logo::paint(
+            &painter,
+            Rect::from_center_size(middle, title),
+            time.elapsed_secs(),
+        );
+    }
     // Something else was chosen in the meantime.
-    #[cfg(target_family = "wasm")]
     if matches!(wish, Some(Wish::Switch(_) | Wish::Leave)) {
         commands.remove_resource::<Search>();
     }
@@ -195,6 +265,22 @@ fn show(
             if !busy {
                 status.0 = "Looking for the server...".into();
                 let search = bevy::tasks::IoTaskPool::get().spawn(find_server());
+                commands.insert_resource(Search(search));
+            }
+        }
+        #[cfg(not(target_family = "wasm"))]
+        Some(Wish::Find(address)) => {
+            if !busy {
+                status.0 = format!("Looking for {address}...");
+                let search = bevy::tasks::IoTaskPool::get().spawn(async move {
+                    let (host, ticket) = look_up(&address, DEFAULT_PORT)?;
+                    Ok(Mode::Join {
+                        host,
+                        way: crate::join::Way::Udp,
+                        from: ticket.is_some().then_some(address),
+                        ticket,
+                    })
+                });
                 commands.insert_resource(Search(search));
             }
         }
@@ -214,6 +300,13 @@ fn show(
     #[cfg(target_family = "wasm")]
     let _ = &mut exit;
     Ok(())
+}
+
+/// As wide as there's room for, and not too tall for a small window.
+fn title_size(screen: Rect, widest: f32) -> Vec2 {
+    let width = widest.min(screen.width() - 32.0);
+    let height = (width / logo::ASPECT).min(screen.height() * 0.15);
+    Vec2::new(height * logo::ASPECT, height)
 }
 
 fn button(ui: &mut Ui, text: &str) -> bool {
@@ -335,13 +428,7 @@ fn show_start(
         ui.add(egui::TextEdit::singleline(&mut settings.address).desired_width(f32::INFINITY));
     let entered = typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
     if button(ui, "Join") || entered {
-        match find(settings.address.trim(), DEFAULT_PORT) {
-            Ok(host) => {
-                let way = crate::join::Way::Udp;
-                wish = Some(Wish::Switch(Mode::Join { host, way }));
-            }
-            Err(problem) => status.0 = problem,
-        }
+        wish = Some(Wish::Find(settings.address.trim().to_owned()));
     }
     ui.add_space(6.0);
     if button(ui, "Host a match") {
@@ -369,6 +456,7 @@ fn show_pause(
     status: &ConnectionStatus,
     busy: bool,
     players: &Query<Has<Bot>, With<Player>>,
+    bindings: &Bindings,
 ) -> Option<Wish> {
     let mut wish = None;
     // Still joining, or it went wrong.
@@ -383,8 +471,14 @@ fn show_pause(
         wish = Some(Wish::RemoveBots);
     }
     if !connected && !busy && button(ui, "Try again") {
+        // A ticket is good for one connection only.
         #[cfg(not(target_family = "wasm"))]
-        let again = Wish::Switch(mode.clone());
+        let again = match mode {
+            Mode::Join {
+                from: Some(from), ..
+            } => Wish::Find(from.clone()),
+            _ => Wish::Switch(mode.clone()),
+        };
         #[cfg(target_family = "wasm")]
         let again = Wish::PlayOnline;
         wish = Some(again);
@@ -401,12 +495,132 @@ fn show_pause(
     }
     ui.add_space(4.0);
     egui::Grid::new("keys").num_columns(2).show(ui, |ui| {
-        for (key, what) in KEYS {
+        for (actions, what) in KEY_LINES {
+            ui.label(RichText::new(key_line(bindings, actions)).strong());
+            ui.label(what);
+            ui.end_row();
+        }
+        for (key, what) in [("Esc", "this menu"), ("F11", "fullscreen")] {
             ui.label(RichText::new(key).strong());
             ui.label(what);
             ui.end_row();
         }
     });
+    if ui.link("Change the keys").clicked() {
+        wish = Some(Wish::Open(Screen::Keys));
+    }
+    wish
+}
+
+/// "Middle click, C" for one action, "W, A, S, D" for a few: the first key of each.
+fn key_line(bindings: &Bindings, actions: &[Action]) -> String {
+    if let [action] = actions {
+        return Some(bindings.names(*action))
+            .filter(|it| !it.is_empty())
+            .unwrap_or("-".into());
+    }
+    let first = |action: &Action| {
+        (bindings.buttons(*action).first())
+            .and_then(|it| it.name())
+            .unwrap_or("-")
+    };
+    let names: Vec<_> = actions.iter().map(first).collect();
+    names.join(", ")
+}
+
+/// What went down this frame, for the keys screen.
+struct Pressed {
+    button: Option<keys::Button>,
+    escape: bool,
+}
+
+fn show_keys(
+    ui: &mut Ui,
+    bindings: &mut Bindings,
+    waiting: &mut Waiting,
+    pressed: Pressed,
+) -> Option<Wish> {
+    let mut wish = None;
+    // Tab and the arrows would move egui's focus, and Space or Enter would then press the
+    // box that has it: keys here are for choosing.
+    if let Some(focused) = ui.memory(|memory| memory.focused()) {
+        ui.memory_mut(|memory| memory.surrender_focus(focused));
+    }
+    // Above the list, which may need scrolling.
+    ui.columns(2, |columns| {
+        if button(&mut columns[0], "The usual keys") {
+            *bindings = Bindings::default();
+            waiting.0 = None;
+        }
+        if button(&mut columns[1], "Done") {
+            wish = Some(Wish::Open(Screen::Settings));
+            waiting.0 = None;
+        }
+    });
+    let slot_size = [130.0, 24.0];
+    let hint = match waiting.0 {
+        Some(_) => "Press a key, or click the box for a mouse button. Esc to stop.",
+        None => {
+            "Click a box, then press the key for it. Right click empties it. Orange keys do more than one thing."
+        }
+    };
+    ui.vertical_centered(|ui| ui.label(RichText::new(hint).weak()));
+    egui::Grid::new("bindings")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            for action in Action::ALL {
+                ui.label(action.describe());
+                for slot in 0..keys::SLOTS {
+                    let name = (bindings.buttons(action).get(slot))
+                        .and_then(|it| it.name())
+                        .unwrap_or("");
+                    if waiting.0 == Some((action, slot)) {
+                        // A label, not a button, so that the key doesn't also press it.
+                        let text =
+                            RichText::new("press a key").color(Color32::from_rgb(90, 220, 255));
+                        let frame = egui::Frame::new()
+                            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(90, 220, 255)))
+                            .corner_radius(3.0);
+                        let shown = frame.show(ui, |ui| {
+                            ui.add_sized(slot_size, egui::Label::new(text).selectable(false))
+                        });
+                        let over = shown.response.contains_pointer();
+                        match pressed.button {
+                            _ if pressed.escape => waiting.0 = None,
+                            // A click somewhere else stops waiting.
+                            Some(keys::Button::Mouse(_)) if !over => waiting.0 = None,
+                            Some(button) => {
+                                bindings.set(action, slot, button);
+                                waiting.0 = None;
+                            }
+                            None => {}
+                        }
+                    } else {
+                        let also = (bindings.buttons(action).get(slot))
+                            .map(|it| bindings.also(action, *it))
+                            .unwrap_or_default();
+                        let mut text = RichText::new(name);
+                        if !also.is_empty() {
+                            text = text.color(SHARED);
+                        }
+                        let mut response = ui.add_sized(slot_size, Button::new(text));
+                        if !also.is_empty() {
+                            let others: Vec<_> = also.iter().map(|it| it.describe()).collect();
+                            response =
+                                response.on_hover_text(format!("Also: {}", others.join(", ")));
+                        }
+                        if response.clicked() {
+                            waiting.0 = Some((action, slot));
+                        }
+                        if response.secondary_clicked() {
+                            bindings.clear(action, slot);
+                        }
+                    }
+                }
+                ui.end_row();
+            }
+        });
     wish
 }
 
@@ -455,10 +669,21 @@ fn show_settings(
             ui.label("Sharpness");
             ui.add(Slider::new(&mut settings.sharpness, SHARPNESSES).custom_formatter(percent));
             ui.end_row();
+            // Not a setting: the browser decides, and asks again on the next visit.
+            #[cfg(target_family = "wasm")]
+            {
+                use crate::web_page::{is_fullscreen, set_fullscreen};
+                ui.label("Fullscreen");
+                let mut full = is_fullscreen();
+                if ui.checkbox(&mut full, "F11").changed() {
+                    set_fullscreen(full);
+                }
+                ui.end_row();
+            }
             return;
         }
         ui.label("Fullscreen");
-        ui.checkbox(&mut settings.fullscreen, "");
+        ui.checkbox(&mut settings.fullscreen, "F11");
         ui.end_row();
         ui.label("Resolution");
         egui::ComboBox::from_id_salt("resolution")
@@ -484,9 +709,14 @@ fn show_settings(
         ui.end_row();
     });
     ui.add_space(4.0);
+    if button(ui, "Keys") {
+        return Some(Wish::Open(Screen::Keys));
+    }
     if button(ui, "Back to the defaults") {
+        // The keys have their own.
         *settings = LocalSettings {
             address: settings.address.clone(),
+            keys: settings.keys.clone(),
             ..default()
         };
     }

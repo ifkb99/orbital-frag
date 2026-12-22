@@ -5,6 +5,14 @@ use std::ops::RangeInclusive;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+/// The public server's website, and the address to join it by: the desktop game gets a ticket
+/// there (`website.rs`).
+pub const PUBLIC: &str = "orbifrag.nyaaa.fun";
+
+/// The public server's address from before it wanted tickets. Saved settings with it mean
+/// [`PUBLIC`].
+const OLD_PUBLIC: &str = "72.62.114.183";
+
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalSettings {
@@ -29,6 +37,8 @@ pub struct LocalSettings {
     pub address: String,
     /// What others see. Without one, the host picks one.
     pub name: String,
+    /// Which keys do what. Last, because TOML wants tables after everything else.
+    pub keys: crate::keys::Bindings,
 }
 
 pub const SENSITIVITIES: RangeInclusive<f32> = 0.5..=40.0;
@@ -51,9 +61,9 @@ impl Default for LocalSettings {
             sharpness: 1.0,
             volume: 0.7,
             music: 0.6,
-            // The public server.
-            address: "72.62.114.183".into(),
+            address: PUBLIC.into(),
             name: String::new(),
+            keys: default(),
         }
     }
 }
@@ -93,6 +103,10 @@ impl LocalSettings {
             && (width < 640 || height < 360 || width > 16384 || height > 16384)
         {
             self.resolution = None;
+        }
+        // The public server's address, which only lets in who comes through its website now.
+        if self.address.trim() == OLD_PUBLIC {
+            self.address = PUBLIC.into();
         }
         self
     }
@@ -240,5 +254,9 @@ mod tests {
             ..default()
         };
         assert_eq!(read, expected);
+
+        // Saved before the public server wanted tickets from its website.
+        let read = toml::from_str::<LocalSettings>("address = \"72.62.114.183\"").unwrap();
+        assert_eq!(read.sane().address, PUBLIC);
     }
 }

@@ -2,14 +2,16 @@
 
 A fast arena shooter in an asteroid field, for two to four players. Mag boots hold you to whichever asteroid is
 nearest; turn them off and you drift with all the speed you had, so the fights happen on the ground, in the air and
-in between. A jump pak and a grapple get you across the gaps. You fight with a rocket launcher, a shotgun and a
-machine gun. Bots fill in when friends aren't around.
+in between. A jump pak and a grapple get you across the gaps. You fight with a rocket launcher, a shotgun, a
+machine gun, and a sledgehammer that hits as hard as you're fast. Bots fill in when friends aren't around.
 
-**Play:** open https://orbifrag.nyaaa.fun in a browser, or download the desktop version for Windows or Linux from
-there. Both join the same public server. The menu says when a new version is out: the desktop version updates
+**Play:** open https://orbifrag.nyaaa.fun in a browser, or download the desktop version for Windows, Linux or Macs
+with Apple silicon from there. Both join the same public server. The menu says when a new version is out: the desktop version updates
 itself and starts again, and the browser loads the page again.
 
 ## Controls
+
+The usual keys. Settings, then Keys, changes them: two for each action, keyboard or mouse.
 
 | Key | |
 |---|---|
@@ -18,17 +20,18 @@ itself and starts again, and the browser loads the page again.
 | Shift | jump pak: a burst where the movement keys point |
 | Middle click, C | grapple: hold it to hook on to what you aim at |
 | Right click, F | mag boots on and off |
-| Left click | shoot |
-| 1, 2, 3 | rocket launcher, shotgun, machine gun |
+| Left click | shoot. With the sledgehammer: swing, and hold it to keep it out in front of you |
+| 1, 2, 3, 4 | rocket launcher, shotgun, machine gun, sledgehammer |
 | R | reload |
 | Q, E | roll, with the boots off |
 | Tab | scores |
 | Enter, T | chat: Enter sends, Esc closes (in the browser, Esc also opens the menu). `/mute NAME` hides what someone says, `/unmute NAME` shows it again |
 | Esc | menu |
+| F11 | fullscreen |
 
 ## Playing with friends
 
-- **Online:** everyone opens the website or runs `orbifrag join 72.62.114.183`. Type a name on the start screen,
+- **Online:** everyone opens the website or runs `orbifrag join orbifrag.nyaaa.fun`. Type a name on the start screen,
   or the server picks one; a second "Ana" becomes "Ana 2".
 - **On your own network:** one of you clicks "Host a match" in the menu (or runs `orbifrag host`), and the others
   join the address it shows. The host's firewall has to let in UDP port 5888.
@@ -60,8 +63,41 @@ cargo serve              # a server, with the same settings files
 cargo test               # everything; the network tests run in real time
 ```
 
+### On a Mac
+
+The download is for Macs with Apple silicon (M1 or newer). Apple hasn't checked it, so the first start is refused:
+open System Settings, Privacy & Security, and click "Open Anyway" next to orbifrag. Or, in Terminal, in the folder
+it was unpacked to: `xattr -dr com.apple.quarantine orbifrag`.
+
+To build it yourself, on any Mac, Intel ones too:
+
+```sh
+xcode-select --install                                           # Apple's compilers, once
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust, once
+git clone https://github.com/ifkb99/orbital-frag && cd orbital-frag
+downloads/macos.sh
+```
+
+The game is then in `target/macos/orbifrag`: start `orbifrag` in that folder, from Finder or Terminal. The folder
+is also packed as `target/orbifrag-macos.tar.gz`, the same as the download. A game you build doesn't look for
+updates: `git pull` and build again. Everyone needs the same version to play together. `cargo play` works on a Mac
+too.
+
 `cargo play` and `cargo serve` build with the `dev` feature, which adds the debug menu: every setting as a slider,
 what the bots are thinking, and how long each frame takes. `client/web/build.sh` builds the browser version.
+
+To find out what takes time, a bot can play in your place, built like the downloads:
+
+```sh
+cargo fps                       # a match against bots, uncapped, for 30 seconds: how fast it ran
+cargo fps join 127.0.0.1        # the same, joined to a server
+cargo profile bench             # also what every system cost, as a table at the end
+cargo profile-server            # a server that logs that table every 10 seconds
+cargo test --profile profile -p orbifrag-core bots_think_this_fast -- --ignored --nocapture
+```
+
+The last one times the bots' thinking, and prints a fingerprint of every key they pressed: a change that keeps it
+leaves them doing exactly what they did. None of this is in what people download.
 
 ## How it's made
 

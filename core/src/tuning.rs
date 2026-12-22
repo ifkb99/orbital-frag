@@ -28,6 +28,9 @@ pub struct Tuning {
     pub pak_refill: f32,
     pub pak_push: f32,
     pub pak_length: f32,
+    pub pak_item_first: f32,
+    pub pak_item_every: f32,
+    pub pak_item_refill: f32,
     pub grapple_range: f32,
     pub grapple_delay: f32,
     pub weapon_switch: f32,
@@ -55,10 +58,18 @@ pub struct Tuning {
     pub machine_gun_recoil: f32,
     pub machine_gun_magazine: f32,
     pub machine_gun_reload: f32,
+    pub hammer_damage: f32,
+    pub hammer_swing: f32,
+    pub hammer_knockback: f32,
+    pub hammer_reach: f32,
+    pub hammer_delay: f32,
     pub health_recovery: f32,
     pub health_for_kill: f32,
     pub health_pack: f32,
     pub health_pack_delay: f32,
+    pub armor_pack: f32,
+    pub armor_most: f32,
+    pub armor_pack_delay: f32,
     pub lives: f32,
     pub bots: f32,
     pub bot_mode: f32,
@@ -86,13 +97,16 @@ impl Default for Tuning {
             jump_speed: 8.0,
             air_speed: 0.9,
             air_acceleration: 10.0,
-            pak_charges: 2.0,
-            pak_refill: 4.0,
+            pak_charges: 1.0,
+            pak_refill: 8.0,
             pak_push: 10.0,
             pak_length: 0.2,
+            pak_item_first: 5.0,
+            pak_item_every: 2.5,
+            pak_item_refill: 4.0,
             grapple_range: 25.0,
             grapple_delay: 1.0,
-            weapon_switch: 0.75,
+            weapon_switch: 0.5,
             rocket_speed: 50.0,
             rocket_delay: 0.8,
             rocket_damage: 90.0,
@@ -111,16 +125,24 @@ impl Default for Tuning {
             shotgun_magazine: 2.0,
             shotgun_reload: 1.0,
             machine_gun_speed: 180.0,
-            machine_gun_delay: 0.14,
-            machine_gun_damage: 10.0,
-            machine_gun_knockback: 0.75,
-            machine_gun_recoil: 0.85,
-            machine_gun_magazine: 20.0,
+            machine_gun_delay: 0.333,
+            machine_gun_damage: 20.0,
+            machine_gun_knockback: 1.8,
+            machine_gun_recoil: 2.0,
+            machine_gun_magazine: 12.0,
             machine_gun_reload: 1.33,
+            hammer_damage: 2.5,
+            hammer_swing: 10.0,
+            hammer_knockback: 1.2,
+            hammer_reach: 3.0,
+            hammer_delay: 0.8,
             health_recovery: 0.0,
             health_for_kill: 50.0,
             health_pack: 50.0,
             health_pack_delay: 30.0,
+            armor_pack: 25.0,
+            armor_most: 50.0,
+            armor_pack_delay: 30.0,
             lives: 20.0,
             bots: 4.0,
             bot_mode: 0.0,
@@ -128,7 +150,7 @@ impl Default for Tuning {
             match_minutes: 10.0,
             countdown: 5.0,
             results_delay: 12.0,
-            respawn_delay: 1.5,
+            respawn_delay: 5.0,
             arena_radius: 300.0,
             cover: 2.0,
             tick_rate: 64.0,
@@ -154,6 +176,7 @@ const WEAPONS: &str = "All weapons";
 const ROCKETS: &str = "Rocket launcher";
 const SHOTGUN: &str = "Shotgun";
 const MACHINE_GUN: &str = "Machine gun";
+const HAMMER: &str = "Sledgehammer";
 const HEALTH: &str = "Health";
 const MATCH: &str = "Match";
 const NETWORK: &str = "Network";
@@ -209,6 +232,16 @@ impl Tuning {
                  shotgun 9 and a rocket at your feet about 18."),
             setting(PAK, "pak_length", 0.0..=1.0, &mut self.pak_length,
                 "Seconds that a burst takes. 0 is a single kick."),
+            setting(PAK, "pak_item_first", 0.0..=15.0, &mut self.pak_item_first,
+                "Minutes into a match until the two upgrades for the jump pak appear: one more\n\
+                 charge, and a faster refill. map.toml says where. You keep them until you die.\n\
+                 In a match without an end, and in practice, they're there from the start."),
+            setting(PAK, "pak_item_every", 0.0..=10.0, &mut self.pak_item_every,
+                "Minutes between the times that new ones appear after that. One that nobody\n\
+                 took just stays. 0 means there are no upgrades at all."),
+            setting(PAK, "pak_item_refill", 0.5..=15.0, &mut self.pak_item_refill,
+                "Seconds until a burst is back for whoever has the faster refill, in place of\n\
+                 pak_refill."),
             setting(GRAPPLE, "grapple_range", 0.0..=150.0, &mut self.grapple_range,
                 "How far the grapple reaches, in m. Most gaps between the asteroids are about\n\
                  50 m. 0 turns the grapple off."),
@@ -269,6 +302,19 @@ impl Tuning {
                 "How many bullets you can fire before you have to reload. 0 never has to."),
             setting(MACHINE_GUN, "machine_gun_reload", 0.1..=5.0, &mut self.machine_gun_reload,
                 "Seconds that reloading takes."),
+            setting(HAMMER, "hammer_damage", 0.0..=10.0, &mut self.hammer_damage,
+                "Damage for each m/s that it hits with: as fast as you and the other pass each\n\
+                 other, plus hammer_swing if you hit them during a swing. With 2.5, 40 m/s kills\n\
+                 someone with full health."),
+            setting(HAMMER, "hammer_swing", 0.0..=40.0, &mut self.hammer_swing,
+                "Speed that a swing adds, in m/s. Held out in front of you after that, it adds none."),
+            setting(HAMMER, "hammer_knockback", 0.0..=3.0, &mut self.hammer_knockback,
+                "How fast it knocks them away, as a part of the speed it hits with. 1 is all of\n\
+                 it. Below that, whoever hits runs into them."),
+            setting(HAMMER, "hammer_reach", 1.0..=10.0, &mut self.hammer_reach,
+                "How far it reaches from your eyes, in m."),
+            setting(HAMMER, "hammer_delay", 0.1..=3.0, &mut self.hammer_delay,
+                "Seconds between swings."),
             setting(HEALTH, "health_recovery", 0.0..=20.0, &mut self.health_recovery,
                 "How much of your 100 health comes back each second while you're alive.\n\
                  0.0  never\n\
@@ -281,6 +327,14 @@ impl Tuning {
                  there are none."),
             setting(HEALTH, "health_pack_delay", 1.0..=120.0, &mut self.health_pack_delay,
                 "Seconds until a health pack is back after someone took it."),
+            setting(HEALTH, "armor_pack", 0.0..=100.0, &mut self.armor_pack,
+                "How much armor you get from an armor pack. Armor takes damage in place of health,\n\
+                 until it's used up or you die. map.toml says where they are. 0 means there are\n\
+                 none."),
+            setting(HEALTH, "armor_most", 0.0..=200.0, &mut self.armor_most,
+                "The most armor you can have."),
+            setting(HEALTH, "armor_pack_delay", 1.0..=120.0, &mut self.armor_pack_delay,
+                "Seconds until an armor pack is back after someone took it."),
             setting(MATCH, "lives", 0.0..=50.0, &mut self.lives,
                 "How often you can die before you're out, from the next match on. The last one\n\
                  standing wins. 0 means no matches, just fighting without an end."),
