@@ -150,7 +150,7 @@ Four matches of four middle bots on each, all with `cover` 2 and today's setting
 |---|---|---|---|---|---|
 | Someone in view | 86% | 65% | 82% | 89% | 63% |
 | Kills a minute | 8.2 | 8.5 | 4.8 | 9.3 | 7.2 |
-| Kills by machine gun | 54% | 36% | 79% | 42% | 32% |
+| Kills by machine gun (now the revolver) | 54% | 36% | 79% | 42% | 32% |
 
 Four matches are few. The same map gave 7.8 and 8.2 kills a minute, and 50% and 54%, after a change that only rounded
 numbers differently. So only big differences mean anything.

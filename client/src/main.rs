@@ -14,6 +14,7 @@ mod chat;
 mod command_line;
 mod dummies;
 mod effects;
+mod gun_models;
 mod hud;
 mod input;
 mod items;

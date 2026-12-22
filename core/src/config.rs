@@ -242,7 +242,7 @@ mod tests {
         let Ok(text) = fs::read_to_string(path) else {
             return;
         };
-        let prefixes = ["rocket", "shotgun", "machine_gun"];
+        let prefixes = ["rocket", "shotgun", "revolver"];
         for setting in Tuning::default().settings() {
             let named = text.contains(&format!("`{}`", setting.name))
                 || prefixes.iter().any(|prefix| {

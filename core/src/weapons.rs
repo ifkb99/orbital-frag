@@ -31,7 +31,7 @@ pub enum Weapon {
     #[default]
     RocketLauncher,
     Shotgun,
-    MachineGun,
+    Revolver,
     /// Everything it does is in [`hammer`](crate::hammer).
     Hammer,
 }
@@ -56,7 +56,7 @@ impl Weapon {
     pub const ALL: [Self; 4] = [
         Self::RocketLauncher,
         Self::Shotgun,
-        Self::MachineGun,
+        Self::Revolver,
         Self::Hammer,
     ];
 
@@ -64,7 +64,7 @@ impl Weapon {
         match self {
             Self::RocketLauncher => "Rocket launcher",
             Self::Shotgun => "Shotgun",
-            Self::MachineGun => "Machine gun",
+            Self::Revolver => "Revolver",
             Self::Hammer => "Sledgehammer",
         }
     }
@@ -89,14 +89,14 @@ impl Weapon {
                 magazine: tuning.shotgun_magazine,
                 reload: tuning.shotgun_reload,
             },
-            Self::MachineGun => Stats {
-                speed: tuning.machine_gun_speed,
-                delay: tuning.machine_gun_delay,
-                recoil: tuning.machine_gun_recoil,
-                damage: tuning.machine_gun_damage,
-                knockback: tuning.machine_gun_knockback,
-                magazine: tuning.machine_gun_magazine,
-                reload: tuning.machine_gun_reload,
+            Self::Revolver => Stats {
+                speed: tuning.revolver_speed,
+                delay: tuning.revolver_delay,
+                recoil: tuning.revolver_recoil,
+                damage: tuning.revolver_damage,
+                knockback: tuning.revolver_knockback,
+                magazine: tuning.revolver_magazine,
+                reload: tuning.revolver_reload,
             },
             // It fires nothing, and how hard it hits depends on more than settings.
             Self::Hammer => Stats {
@@ -122,7 +122,7 @@ impl Weapon {
         match self {
             Self::RocketLauncher => f32::INFINITY,
             Self::Shotgun => 80.0,
-            Self::MachineGun => 160.0,
+            Self::Revolver => 160.0,
             Self::Hammer => 0.0,
         }
     }
@@ -132,14 +132,14 @@ impl Weapon {
     pub fn loads_one_by_one(self) -> bool {
         match self {
             Self::RocketLauncher => true,
-            Self::Shotgun | Self::MachineGun | Self::Hammer => false,
+            Self::Shotgun | Self::Revolver | Self::Hammer => false,
         }
     }
 
     fn projectiles(self) -> usize {
         match self {
             Self::Shotgun => PELLETS,
-            Self::RocketLauncher | Self::MachineGun => 1,
+            Self::RocketLauncher | Self::Revolver => 1,
             Self::Hammer => 0,
         }
     }
@@ -148,7 +148,7 @@ impl Weapon {
     fn direction(self, look: Quat, projectile: usize, tuning: &Tuning) -> Vec3 {
         match self {
             Self::Shotgun => pellet_direction(look, projectile, tuning.shotgun_spread),
-            Self::RocketLauncher | Self::MachineGun | Self::Hammer => look * Vec3::NEG_Z,
+            Self::RocketLauncher | Self::Revolver | Self::Hammer => look * Vec3::NEG_Z,
         }
     }
 }

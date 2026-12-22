@@ -538,7 +538,7 @@ fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
     let players = if dedicated { 3 } else { 4 };
     let world = game.machines[0].world_mut();
     // Many shots, to have many to compare.
-    world.resource_mut::<Tuning>().machine_gun_delay = 0.14;
+    world.resource_mut::<Tuning>().revolver_delay = 0.14;
     world.run_system_cached(host::add_bot).unwrap();
     // It only presses what it's told to here.
     let mut planners = world.query_filtered::<Entity, With<Planner>>();
@@ -570,7 +570,7 @@ fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
             grapple: step % 4 == 2,
             // Away from each other, so that nobody dies.
             fire: step % 6 == 4,
-            weapon: Weapon::MachineGun,
+            weapon: Weapon::Revolver,
             ..default()
         };
         game.control(1, |controls| controls.0 = keys.clone());
@@ -1556,7 +1556,7 @@ fn the_host_hits_what_it_sees() {
     shoot_someone_flying_past(0, 0.0);
 }
 
-/// Someone who joined empties a machine gun and reloads it, and everyone counts the same.
+/// Someone who joined empties a revolver and reloads it, and everyone counts the same.
 #[test]
 fn everyone_agrees_on_when_a_gun_is_reloaded() {
     let mut game = Match::new(false, 1, BAD_WIFI);
@@ -1564,7 +1564,7 @@ fn everyone_agrees_on_when_a_gun_is_reloaded() {
     let since = game.tick(0);
     game.aim(1, Vec3::ZERO, Vec3::NEG_Y);
     game.control(1, |controls| {
-        controls.weapon = Weapon::MachineGun;
+        controls.weapon = Weapon::Revolver;
         controls.fire = true;
     });
     game.run_until("the magazine to be empty", |game| {
@@ -1585,7 +1585,7 @@ fn everyone_agrees_on_when_a_gun_is_reloaded() {
         fired.iter().filter(|(_, tick, _)| *tick >= since).count()
     });
     // More than a magazine holds.
-    let magazine = Tuning::default().machine_gun_magazine as usize;
+    let magazine = Tuning::default().revolver_magazine as usize;
     assert!(shots[1] > magazine, "only {} shots", shots[1]);
     // The host is told everything, so it never guesses for long.
     assert!(shots[0].abs_diff(shots[1]) <= 2, "{shots:?} shots");
@@ -1670,9 +1670,9 @@ fn four_people_shooting_do_not_flood_the_network() {
         let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
         tuning.shotgun_speed = pellet_speed;
         // The worst case: many bullets, and nobody ever has to stop.
-        tuning.machine_gun_delay = 0.14;
+        tuning.revolver_delay = 0.14;
         tuning.shotgun_magazine = 0.0;
-        tuning.machine_gun_magazine = 0.0;
+        tuning.revolver_magazine = 0.0;
         for guest in 1..=4 {
             game.place(
                 &format!("Player {guest}"),
@@ -1704,11 +1704,11 @@ fn four_people_shooting_do_not_flood_the_network() {
             .map(|guest| format!("Player {guest}"))
             .map(|who| game.get::<InFlight>(0, &who).unwrap().0.len())
             .sum();
-        if weapon == Some(Weapon::MachineGun) {
+        if weapon == Some(Weapon::Revolver) {
             let names = [1, 2, 3, 4].map(|guest| game.own_name(guest));
             // Each flies 160 m. Most of what four can have in flight at once.
             let tuning = game.machines[0].world().resource::<Tuning>();
-            let each = 160.0 / tuning.machine_gun_speed / tuning.machine_gun_delay;
+            let each = 160.0 / tuning.revolver_speed / tuning.revolver_delay;
             assert!(
                 in_flight as f32 > 4.0 * each * 0.75,
                 "only {in_flight} bullets in flight from {names:?}"
@@ -1743,7 +1743,7 @@ fn four_people_shooting_do_not_flood_the_network() {
     assert!(calm < 30.0, "{calm} kB/s while nothing happens");
     let faster = measure(128, (None, 0.0));
     assert!(faster < 40.0, "{faster} kB/s while nothing happens");
-    for case in [(Weapon::MachineGun, 0.0), (Weapon::Shotgun, 120.0)] {
+    for case in [(Weapon::Revolver, 0.0), (Weapon::Shotgun, 120.0)] {
         let extra = measure(64, (Some(case.0), case.1)) - calm;
         println!("{extra:.1} kB/s more than when nobody shoots");
         // On a busy computer, this varies by 20.
@@ -1762,7 +1762,7 @@ fn aiming_ahead_works_on_a_bad_connection() {
         let (me, target) = (names[shooter], names[1 - shooter]);
         let floor = test_map().start(0);
         game.control(1 - shooter, |controls| controls.boots = false);
-        game.control(shooter, |controls| controls.weapon = Weapon::MachineGun);
+        game.control(shooter, |controls| controls.weapon = Weapon::Revolver);
         game.place(me, floor + Vec3::new(8.0, -0.9, 0.0), Vec3::ZERO);
         game.run(0.5);
         game.place(
@@ -1778,7 +1778,7 @@ fn aiming_ahead_works_on_a_bad_connection() {
         for _ in 0..40 {
             let eye = game.whereabouts(shooter, me) + up * player::EYE_OFFSET;
             let at = game.whereabouts(shooter, target);
-            let flight = at.distance(eye) / Tuning::default().machine_gun_speed;
+            let flight = at.distance(eye) / Tuning::default().revolver_speed;
             game.aim(shooter, eye, at + Vec3::X * SPEED * flight);
             game.run(0.02);
         }
@@ -2139,7 +2139,7 @@ fn fight_for_long(tick_rate: u32, pellet_speed: f32) {
     tuning.weapon_switch = 0.2;
     tuning.rocket_reload = 0.5;
     tuning.shotgun_reload = 0.5;
-    tuning.machine_gun_reload = 0.5;
+    tuning.revolver_reload = 0.5;
     let names = ["Player 1", "Player 2", "Player 3"];
     let since = game.tick(0);
     let mut costs = Vec::new();
@@ -2248,7 +2248,7 @@ fn fight_for_long(tick_rate: u32, pellet_speed: f32) {
         let missed = truth.iter().filter(|it| !shown.contains(it)).count();
         let extra = shown.iter().filter(|it| !truth.contains(it));
         // Until others hear that someone let go of the trigger, reloaded or switched
-        // weapons, they can only guess that nothing changed. That's one or two bullets of the machine gun.
+        // weapons, they can only guess that nothing changed. That's one or two bullets.
         let (guessed, wrong): (Vec<_>, Vec<_>) =
             extra.partition(|(who, tick, _)| game.just_changed_their_mind(who, *tick));
         println!(

@@ -263,7 +263,7 @@ fn hear_shots(
         let (sound, loudness) = match shot.weapon {
             Weapon::RocketLauncher => (Sound::Rocket, 0.42),
             Weapon::Shotgun => (Sound::Shotgun, 0.38),
-            Weapon::MachineGun => (Sound::MachineGun, 0.3),
+            Weapon::Revolver => (Sound::Revolver, 0.34),
             Weapon::Hammer => (Sound::Swing, 0.3),
         };
         let speed = vary(shot.fired_at);

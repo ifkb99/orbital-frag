@@ -97,7 +97,7 @@ weapon_switch = 0.5
 # ---- Rocket launcher ----
 
 # How fast rockets fly, in m/s.
-rocket_speed = 50.0
+rocket_speed = 75.0
 
 # Seconds between rockets.
 rocket_delay = 0.8
@@ -127,8 +127,8 @@ rocket_reload = 1.0
 
 # ---- Shotgun ----
 
-# How fast the pellets fly, in m/s. The slower, the further ahead of someone you have
-# to aim. 0 is instant.
+# How fast the pellets fly, in m/s. 0 is instant. Then you aim at someone instead of
+# ahead of them.
 shotgun_speed = 180.0
 
 # Seconds between shots.
@@ -152,29 +152,29 @@ shotgun_magazine = 2.0
 # Seconds that reloading takes.
 shotgun_reload = 1.0
 
-# ---- Machine gun ----
+# ---- Revolver ----
 
 # How fast bullets fly, in m/s. The slower, the further ahead of someone you have
 # to aim. 0 is instant.
-machine_gun_speed = 180.0
+revolver_speed = 180.0
 
 # Seconds between bullets.
-machine_gun_delay = 0.333
+revolver_delay = 0.5
 
 # Damage from each bullet.
-machine_gun_damage = 20.0
+revolver_damage = 20.0
 
 # Speed each bullet gives whoever it hits, in m/s.
-machine_gun_knockback = 1.8
+revolver_knockback = 1.8
 
 # Speed that each bullet pushes you back by, in m/s. Holding the trigger adds up.
-machine_gun_recoil = 2.0
+revolver_recoil = 2.0
 
 # How many bullets you can fire before you have to reload. 0 never has to.
-machine_gun_magazine = 12.0
+revolver_magazine = 6.0
 
 # Seconds that reloading takes.
-machine_gun_reload = 1.33
+revolver_reload = 1.33
 
 # ---- Sledgehammer ----
 

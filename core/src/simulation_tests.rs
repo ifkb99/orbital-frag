@@ -295,7 +295,7 @@ fn played_at(rate: f32) -> Vec<(String, f32)> {
     for (weapon, recoil) in [
         (Weapon::RocketLauncher, Tuning::default().rocket_recoil),
         (Weapon::Shotgun, Tuning::default().shotgun_recoil),
-        (Weapon::MachineGun, Tuning::default().machine_gun_recoil),
+        (Weapon::Revolver, Tuning::default().revolver_recoil),
     ] {
         let mut shooter = floating();
         shooter.input(|input| (input.weapon, input.fire) = (weapon, true));
@@ -551,7 +551,7 @@ fn recoil_pushes_you_by_exactly_the_set_speed() {
     for (weapon, recoil) in [
         (Weapon::RocketLauncher, Tuning::default().rocket_recoil),
         (Weapon::Shotgun, Tuning::default().shotgun_recoil),
-        (Weapon::MachineGun, Tuning::default().machine_gun_recoil),
+        (Weapon::Revolver, Tuning::default().revolver_recoil),
     ] {
         let mut game = floating();
         game.aim(Vec3::X);
@@ -612,13 +612,13 @@ fn switching_weapons_takes_a_second() {
     assert_eq!(wait(&mut game), 1.0);
     game.run(2.0);
     // Changing your mind halfway doesn't make it any shorter.
-    switch(&mut game, Weapon::MachineGun);
+    switch(&mut game, Weapon::Revolver);
     game.run(0.5);
     switch(&mut game, Weapon::Shotgun);
     assert_eq!(wait(&mut game), 1.0);
     game.run(2.0);
     game.tune(|tuning| tuning.weapon_switch = 0.0);
-    switch(&mut game, Weapon::MachineGun);
+    switch(&mut game, Weapon::Revolver);
     assert_eq!(wait(&mut game), 0.0);
 }
 
@@ -1083,13 +1083,13 @@ fn left_in(game: &Game, weapon: Weapon) -> u32 {
 
 #[test]
 fn an_empty_gun_reloads_by_itself() {
-    for weapon in [Weapon::RocketLauncher, Weapon::Shotgun, Weapon::MachineGun] {
+    for weapon in [Weapon::RocketLauncher, Weapon::Shotgun, Weapon::Revolver] {
         let mut game = floating();
         // Enough to count the shots, but not to leave the arena.
         game.tune(|tuning| {
             tuning.rocket_recoil = 0.5;
             tuning.shotgun_recoil = 0.5;
-            tuning.machine_gun_recoil = 0.5;
+            tuning.revolver_recoil = 0.5;
         });
         game.aim(Vec3::Y);
         let full = left_in(&game, weapon);
@@ -1110,7 +1110,7 @@ fn an_empty_gun_reloads_by_itself() {
         let takes = f64::from(match weapon {
             Weapon::RocketLauncher => tuning.rocket_reload,
             Weapon::Shotgun => tuning.shotgun_reload,
-            Weapon::MachineGun => tuning.machine_gun_reload,
+            Weapon::Revolver => tuning.revolver_reload,
             Weapon::Hammer => unreachable!("it's never empty"),
         });
         game.run(takes - 0.1);
@@ -1223,14 +1223,14 @@ fn switching_weapons_cancels_reloading() {
     game.run(0.5);
     game.input(|input| {
         input.reload = false;
-        input.weapon = Weapon::MachineGun;
+        input.weapon = Weapon::Revolver;
     });
     game.run(2.0);
     assert_eq!(game.get::<Gun>().reload, None);
     // Nothing was gained by waiting with another weapon in hand.
     assert_eq!(left_in(&game, Weapon::Shotgun), 1);
-    game.shoot(Weapon::MachineGun);
-    assert_eq!(left_in(&game, Weapon::MachineGun), 11);
+    game.shoot(Weapon::Revolver);
+    assert_eq!(left_in(&game, Weapon::Revolver), 5);
 
     // Rockets that are already in stay in.
     let mut game = out_of_rockets();
@@ -1244,18 +1244,18 @@ fn switching_weapons_cancels_reloading() {
 #[test]
 fn a_magazine_of_zero_never_runs_out() {
     let mut game = floating();
-    game.tune(|tuning| tuning.machine_gun_magazine = 0.0);
+    game.tune(|tuning| tuning.revolver_magazine = 0.0);
     game.aim(Vec3::Y);
     game.input(|input| {
-        input.weapon = Weapon::MachineGun;
+        input.weapon = Weapon::Revolver;
         input.fire = true;
         input.reload = true;
     });
     game.run(6.0);
     assert_eq!(game.get::<Gun>().reload, None);
     // It has been shooting all the time.
-    let shots = game.velocity().length() / Tuning::default().machine_gun_recoil;
-    assert!((shots - 18.5).abs() < 1.5, "{shots} shots");
+    let shots = game.velocity().length() / Tuning::default().revolver_recoil;
+    assert!((shots - 12.5).abs() < 1.5, "{shots} shots");
 }
 
 /// Damage the shotgun does to someone with this much space between the two bodies.
@@ -1312,10 +1312,10 @@ fn bullets_only_hit_someone_who_moves_if_you_aim_ahead_of_them() {
         world.get_mut::<LinearVelocity>(dummy).unwrap().0 = Vec3::Z * SPEED;
         let eye = game.position() + game.get::<Rotation>().0 * Vec3::Y * player::EYE_OFFSET;
         let at = game.app.world().get::<Position>(dummy).unwrap().0;
-        let flight = AWAY / Tuning::default().machine_gun_speed;
+        let flight = AWAY / Tuning::default().revolver_speed;
         let lead = Vec3::Z * SPEED * flight * f32::from(u8::from(ahead));
         game.aim(at + lead - eye);
-        game.shoot(Weapon::MachineGun);
+        game.shoot(Weapon::Revolver);
         game.run(1.0);
         assert_eq!(game.health(dummy) < FULL_HEALTH, ahead, "ahead: {ahead}");
     }
@@ -1329,14 +1329,14 @@ fn bullets_fly_far_but_not_forever() {
     world.get_mut::<PlayerInput>(dummy).unwrap().boots = false;
     world.get_mut::<LinearVelocity>(dummy).unwrap().0 = Vec3::ZERO;
     game.aim_at(dummy);
-    game.shoot(Weapon::MachineGun);
+    game.shoot(Weapon::Revolver);
     game.run(1.5);
     assert_eq!(game.health(dummy), 80.0);
 
     // Until they've flown 160 m.
-    let flies = f64::from(160.0 / Tuning::default().machine_gun_speed);
+    let flies = f64::from(160.0 / Tuning::default().revolver_speed);
     game.aim(Vec3::NEG_X);
-    game.shoot(Weapon::MachineGun);
+    game.shoot(Weapon::Revolver);
     game.run(flies - 0.15);
     assert_eq!(game.in_flight(), 1);
     game.run(0.3);
@@ -1354,15 +1354,15 @@ fn damage_per_second(weapon: Weapon, gap: f32, reloading: bool) -> f32 {
             &mut tuning.rocket_recoil,
             &mut tuning.shotgun_knockback,
             &mut tuning.shotgun_recoil,
-            &mut tuning.machine_gun_knockback,
-            &mut tuning.machine_gun_recoil,
+            &mut tuning.revolver_knockback,
+            &mut tuning.revolver_recoil,
         ] {
             *push = 0.0;
         }
         if !reloading {
             tuning.rocket_magazine = 0.0;
             tuning.shotgun_magazine = 0.0;
-            tuning.machine_gun_magazine = 0.0;
+            tuning.revolver_magazine = 0.0;
         }
     });
     let dummy = game.add_target(Vec3::new(gap + 2.0 * RADIUS, -100.0, 0.0));
@@ -1378,26 +1378,26 @@ fn damage_per_second(weapon: Weapon, gap: f32, reloading: bool) -> f32 {
 }
 
 #[test]
-fn the_machine_gun_wins_at_a_distance_and_the_shotgun_up_close() {
+fn the_revolver_wins_at_a_distance_and_the_shotgun_up_close() {
     for gap in [2.0, 5.0, 10.0, 15.0, 30.0, 60.0] {
-        let [_, shotgun, machine_gun, _] = Weapon::ALL.map(|it| damage_per_second(it, gap, false));
+        let [_, shotgun, revolver, _] = Weapon::ALL.map(|it| damage_per_second(it, gap, false));
         let all = Weapon::ALL.map(|it| damage_per_second(it, gap, true));
         println!(
-            "at {gap} m: shotgun {shotgun:.0} a second, machine gun {machine_gun:.0}. With \
-             reloading, rockets, shotgun, machine gun and hammer: {all:.0?}"
+            "at {gap} m: shotgun {shotgun:.0} a second, revolver {revolver:.0}. With \
+             reloading, rockets, shotgun, revolver and hammer: {all:.0?}"
         );
         if gap <= 5.0 {
-            assert!(shotgun > machine_gun * 1.3);
+            assert!(shotgun > revolver * 1.3);
         }
-        if gap >= 15.0 {
-            assert!(machine_gun > shotgun * 1.3);
+        if gap >= 30.0 {
+            assert!(revolver > shotgun * 1.3);
         }
     }
 }
 
 #[test]
-fn the_machine_gun_pushes_steadily_but_less_than_the_shotgun() {
-    let [rockets, shotgun, machine_gun, _] = Weapon::ALL.map(|weapon| {
+fn rockets_and_the_revolver_push_less_than_the_shotgun() {
+    let [rockets, shotgun, revolver, _] = Weapon::ALL.map(|weapon| {
         let mut game = floating();
         game.aim(Vec3::NEG_Y);
         game.input(|input| {
@@ -1413,7 +1413,7 @@ fn the_machine_gun_pushes_steadily_but_less_than_the_shotgun() {
         println!("{weapon:?}: m/s after every 0.9 s of holding fire: {speeds:.0?}");
         speeds[2]
     });
-    assert!(rockets < machine_gun && machine_gun < shotgun);
+    assert!(rockets.max(revolver) < shotgun);
 }
 
 #[test]
