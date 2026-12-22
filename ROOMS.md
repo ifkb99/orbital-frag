@@ -126,11 +126,9 @@ Each ends with something that works, and is tested here.
 `bot_plans` in `server.toml`, 2 unless you change it. A bot whose regular turn it is goes first, then those without a plan. A bot alone does exactly what
 it did.
 
-### 2. The map vote
+### 2. The map vote (built)
 
-- In every match with others in it, also one hosted from the game. `map NAME` does it for admins.
-- Tests: most votes win, one vote for each person, whoever leaves takes theirs along, nobody votes, and the new map reaches everyone before the countdown.
-  Every map loads without problems, and bots play a match on it.
+`core/src/vote.rs`, for every match with others in it, also one hosted from the game. `map NAME` does it for admins.
 
 ### 3. The doorman and its rooms
 

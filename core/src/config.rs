@@ -14,6 +14,7 @@ use crate::{
     rules,
     trial::Trial,
     tuning::Tuning,
+    vote::Atlas,
 };
 
 pub const FILE: &str = "server.toml";
@@ -88,7 +89,12 @@ fn load_from<'a>(tuning: &mut Tuning, files: impl IntoIterator<Item = &'a Path>)
 struct LastRead(Option<(&'static str, SystemTime)>);
 
 /// Only when the file has changed. Without one, the game uses its own.
-fn load_map(mut map: ResMut<Map>, mut trouble: ResMut<MapTrouble>, mut last: ResMut<LastRead>) {
+fn load_map(
+    mut map: ResMut<Map>,
+    mut atlas: ResMut<Atlas>,
+    mut trouble: ResMut<MapTrouble>,
+    mut last: ResMut<LastRead>,
+) {
     let changed = |file| fs::metadata(file).and_then(|it| it.modified()).ok();
     let Some((file, changed)) = [OWN_MAP_FILE, MAP_FILE]
         .into_iter()
@@ -104,6 +110,7 @@ fn load_map(mut map: ResMut<Map>, mut trouble: ResMut<MapTrouble>, mut last: Res
     let problem = match read.and_then(|text| Map::read(&text)) {
         Ok(new) => {
             info!("Loaded {file}");
+            atlas.first_changed();
             map.set_if_neq(new);
             String::new()
         }

@@ -15,11 +15,13 @@ use crate::{
     combat::Referee,
     config,
     host::{MOST_PLAYERS, clean_line},
+    map::Map,
     net::{Chat, ChatChannel, Farewell},
     player::Player,
     rules::{Absent, Phase, Practice, Restart, Score},
     simulation::CurrentTick,
     tuning::Tuning,
+    vote::{Atlas, Ballot, MAPS},
 };
 
 pub const HELP: &str = "\
@@ -27,7 +29,9 @@ Commands:
   status        the match and who is in it, with their ping
   kick NAME     removes someone from the match. They can join again.
   restart       starts a new match, without results for this one
-  map           reads the map file again. It also does that whenever it's saved.
+  map           which maps there are
+  map NAME      a new match on that map, such as: map slingshot
+  map file      reads the map file again. It also does that whenever it's saved.
   say TEXT      tells everyone, in the chat
   settings      every setting and its value
   NAME          a setting's value and what it does, such as: bots
@@ -63,7 +67,9 @@ fn answer(world: &mut World, line: &str) -> String {
         ("kick", "") => "Kick whom? status lists who's there.".into(),
         ("kick", name) => kick(world, name),
         ("restart", "") => restart(world),
-        ("map", "") => config::reload_map(world),
+        ("map", "") => maps(world),
+        ("map", "file") => config::reload_map(world),
+        ("map", name) => go_to(world, name),
         ("say", "") => "Say what?".into(),
         ("say", text) => say(world, text),
         ("settings", "") => settings(world),
@@ -123,7 +129,11 @@ fn status(world: &mut World) -> String {
     }
     rows.sort();
     let width = rows.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
-    let mut text = format!("Match: {phase}\nPlayers: {} of {MOST_PLAYERS}", rows.len());
+    let map = MAPS[world.resource::<Atlas>().playing()].title;
+    let mut text = format!(
+        "Match: {phase}\nMap: {map}\nPlayers: {} of {MOST_PLAYERS}",
+        rows.len()
+    );
     for (name, row) in rows {
         text.push_str(&format!("\n  {name:<width$}  {row}"));
     }
@@ -203,6 +213,34 @@ fn restart(world: &mut World) -> String {
                 .into()
         }
     }
+}
+
+fn maps(world: &mut World) -> String {
+    let playing = world.resource::<Atlas>().playing();
+    let names = MAPS.iter().enumerate().map(|(i, map)| {
+        let on = if i == playing { " (on now)" } else { "" };
+        format!("  {}{on}", map.name)
+    });
+    let names: Vec<String> = names.collect();
+    format!("Maps:\n{}\nmap NAME goes to one.", names.join("\n"))
+}
+
+/// The match starts again there, without waiting for a vote.
+fn go_to(world: &mut World, name: &str) -> String {
+    let name = name.to_lowercase().replace([' ', '-'], "_");
+    let Some(to) = MAPS.iter().position(|it| it.name == name) else {
+        return format!("There's no map called {name}. map lists them.");
+    };
+    world.resource_scope(|world, mut atlas: Mut<Atlas>| {
+        atlas.switch(to, &mut world.resource_mut::<Map>());
+    });
+    // Or else the votes so far would still decide.
+    let mut ballots = world.query::<&mut Ballot>();
+    for mut ballot in ballots.iter_mut(world) {
+        ballot.open = false;
+    }
+    let restarted = restart(world);
+    format!("On to {}. {restarted}", MAPS[to].title)
 }
 
 fn say(world: &mut World, text: &str) -> String {
@@ -292,12 +330,12 @@ fn setting(world: &mut World, name: &str, value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use avian3d::prelude::Position;
     use bevy::time::TimeUpdateStrategy;
 
     use super::*;
     use crate::{
         host::{self, Host},
-        map::Map,
         simulation::TickRate,
         windowless,
     };
@@ -392,7 +430,7 @@ mod tests {
         let names = bots(&mut app);
         let answer = run(app.world_mut(), "status");
         assert!(
-            answer.starts_with("Match: starts in 5 s\nPlayers: 2 of 8"),
+            answer.starts_with("Match: starts in 5 s\nMap: Arch\nPlayers: 2 of 8"),
             "{answer}"
         );
         for name in names {
@@ -439,6 +477,34 @@ mod tests {
         );
         let scores: Vec<Score> = world.query::<&Score>().iter(world).copied().collect();
         assert_eq!(scores, [Score::default(); 2]);
+    }
+
+    #[test]
+    fn an_admin_can_pick_the_map() {
+        let mut app = server(2);
+        let world = app.world_mut();
+        assert!(run(world, "map").contains("  arch (on now)\n  slingshot\n"));
+        assert!(run(world, "map bananas").starts_with("There's no map called bananas"));
+        let answer = run(world, "map Two Worlds");
+        assert!(answer.starts_with("On to Two Worlds. Starting a new match"));
+        for _ in 0..5 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let map = world.resource::<Map>().clone();
+        assert_eq!(map, MAPS[4].read());
+        assert!(run(world, "status").contains("Map: Two Worlds"));
+        // Everyone is there, and nobody where someone else is.
+        let mut places: Vec<Vec3> = (world.query_filtered::<&Position, With<Player>>())
+            .iter(world)
+            .map(|it| it.0)
+            .collect();
+        assert_eq!(places.len(), 2);
+        assert!(places[0].distance(places[1]) > 10.0);
+        for place in places.drain(..) {
+            let nearest = (0..map.starts.len()).map(|it| map.start(it).distance(place));
+            assert!(nearest.fold(f32::MAX, f32::min) < 1.0);
+        }
     }
 
     #[test]

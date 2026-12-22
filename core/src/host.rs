@@ -31,6 +31,7 @@ use crate::{
     rules::{self, Absent, Phase, Practice, Score},
     simulation::{CurrentTick, TickRate},
     tuning::Tuning,
+    vote::{self, Ballot},
     weapons::{Exploded, Shot},
 };
 #[cfg(not(target_family = "wasm"))]
@@ -101,6 +102,7 @@ pub fn plugin(app: &mut App) {
             hear_introductions,
             name_players,
             pass_on_chat,
+            vote::hear_votes,
         )
             .run_if(resource_exists::<Referee>),
     )
@@ -155,6 +157,7 @@ pub fn open(world: &mut World, host: Host) -> Entity {
         SharedTuning(tuning),
         SharedMap(map),
         Phase::Waiting,
+        Ballot::default(),
         Items::default(),
         Replicate::to_clients(NetworkTarget::All),
     ));

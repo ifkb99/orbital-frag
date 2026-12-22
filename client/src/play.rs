@@ -22,6 +22,7 @@ use orbifrag_core::{
     simulation::TickRate,
     trial::Trial,
     tuning::Tuning,
+    vote::Atlas,
     weapons::Announced,
 };
 
@@ -201,6 +202,12 @@ fn leave(world: &mut World) {
     if let Some(Own(tuning, map)) = world.remove_resource() {
         world.insert_resource(tuning);
         world.insert_resource(map);
+    } else {
+        // After hosting, votes may have led to another map.
+        world.resource_scope(|world, mut atlas: Mut<Atlas>| {
+            atlas.switch(0, &mut world.resource_mut::<Map>());
+            atlas.everyone_moves = false;
+        });
     }
 }
 

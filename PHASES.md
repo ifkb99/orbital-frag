@@ -699,11 +699,21 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - Runs belong to a course: the map and the settings for movement. When either changes, your old times don't count any more, and the bots have to run again. A test says so, and `core/src/bots/course.rs` how.
 - Later: times of other people. For that a server would have to check a run, not just believe it.
 
+## Map vote (built, needs a playtest)
+
+**The question:** does a new map after each match keep people for another one?
+
+- While the results show (12 s), 1 to 5 vote for the next map. Most votes win, a tie is drawn, and without votes the next one in the list comes. Bots don't vote.
+- Weapons don't change in the meantime, as they're on the same keys.
+- The new map comes when the results end. Everyone moves to a starting place on it and warms up until the countdown is over, which also names the map.
+- On screen you're there at once. Mistakes of up to 10 m are still smoothed over; further than that, everyone would fly across the map for two seconds.
+- Bots play a minute on each map in a test: 6 to 11 kills, and nobody gets lost in space.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
 
-Next for playing with strangers: commands in the game for admins (33 in `IDEAS.md`), or a vote among the players. Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), chat, commands from the server's machine, a kill feed in the top right, and settings from outside the image (`SERVER.md`).
+Next: rooms with invite links ([ROOMS.md](ROOMS.md)). For playing with strangers: commands in the game for admins (33 in `IDEAS.md`), or a vote to remove someone. Already built: names chosen on the start screen (a second "Ana" becomes "Ana 2"), chat, commands from the server's machine, a kill feed in the top right, and settings from outside the image (`SERVER.md`).
 
 ## Decided
 

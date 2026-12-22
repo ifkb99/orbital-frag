@@ -36,6 +36,11 @@ The server reads its files from the folder it was started in:
 - `settings/server.toml`: your own changes on top of `server.toml`. Only the settings you put in it count, so it can
   be just a few lines, such as `bots = 2.0`.
 - `settings/map.toml`: a map of your own, used instead of `map.toml`.
+
+After each match the players vote for the next map, among Arch, Slingshot, Leviathan, Shoal and Two Worlds. Arch is the one
+in `map.toml`, or in `settings/map.toml` if there is one; the others are built in. If nobody votes, the next one in that order
+comes. Saving a map file goes to that map right away, whichever is on.
+
 - `logs/`: what happened, one file each time the server starts.
 
 `server.toml` is only read when the server starts, so restart it after a change.
@@ -84,7 +89,9 @@ Without Docker, run `orbifrag-server command status` from the folder the server 
 | `status` | the match, and who is in it with their ping |
 | `kick NAME` | removes someone. Their game says so, and everyone else is told. They can join again: there's no ban yet |
 | `restart` | a new match, without results for this one |
-| `map` | reads the map file again. It also does that by itself whenever it's saved |
+| `map` | which maps there are, and which one is on |
+| `map NAME` | a new match on that map, such as `map slingshot`, without waiting for a vote |
+| `map file` | reads the map file again. It also does that by itself whenever it's saved |
 | `say TEXT` | tells everyone, in the chat, as `[server] TEXT` |
 | `settings` | every setting and its value |
 | `NAME` | a setting's value and what it does, such as `bots` |
@@ -189,7 +196,7 @@ And some of their own:
   start of a match. 1 suits the smallest computers: then the last of eight bots starts moving an eighth of a second later.
 - `match_minutes`: the longest a match lasts (next match). Then most lives wins, then most kills. 0 is no limit.
 - `countdown`: seconds to warm up once there are two players.
-- `results_delay`: seconds the results stay up before the next match.
+- `results_delay`: seconds the results stay up before the next match, which is also how long people can vote for a map.
 - `respawn_delay`: seconds between dying and coming back.
 - `arena_radius`: drift further than this from the middle, and you die.
 

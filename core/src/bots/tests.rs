@@ -4,6 +4,7 @@ use avian3d::prelude::*;
 use bevy::{
     ecs::{schedule::ScheduleConfigs, system::ScheduleSystem},
     prelude::*,
+    time::TimeUpdateStrategy,
 };
 
 use super::{
@@ -23,6 +24,7 @@ use crate::{
     simulation_tests::windowless_at,
     tuning::Tuning,
     weapons::{Gun, InFlight, Weapon},
+    windowless,
 };
 
 /// The map that people play on, because that's where bots have to find their way.
@@ -782,4 +784,71 @@ fn how_long_bots_think() {
         at(0.99),
         at(1.0)
     );
+}
+
+/// Four bots play the first minute of a match on each map that people can vote for. They find
+/// each other, and nobody gets lost in space.
+#[test]
+fn bots_play_on_every_map() {
+    let play = |listed: &'static crate::vote::Listed| {
+        let mut app = App::new();
+        app.add_plugins((windowless::plugin, crate::host::plugin, crate::game))
+            .insert_resource(listed.read())
+            .insert_resource(TimeUpdateStrategy::ManualDuration(
+                TickRate::default().tick_length(),
+            ));
+        app.finish();
+        app.cleanup();
+        let world = app.world_mut();
+        crate::host::open(
+            world,
+            crate::host::Host {
+                port: None,
+                guests: 0,
+                trouble: default(),
+                key: default(),
+            },
+        );
+        let shared = (world.query_filtered::<Entity, With<Phase>>())
+            .single(world)
+            .unwrap();
+        (world.entity_mut(shared))
+            .remove::<Practice>()
+            .insert(Phase::Waiting);
+        app.update();
+        for _ in 0..4 {
+            (app.world_mut())
+                .run_system_cached(crate::host::add_bot)
+                .unwrap();
+        }
+        for _ in 0..64 * 65 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut scores = world.query::<&crate::rules::Score>();
+        let scores: Vec<_> = scores.iter(world).copied().collect();
+        let kills: u32 = scores.iter().map(|it| it.kills).sum();
+        let lost: u32 = (scores.iter())
+            .map(|it| Tuning::default().lives as u32 - it.lives)
+            .sum();
+        (listed.title, kills, lost)
+    };
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let games: Vec<_> = (crate::vote::MAPS.iter())
+            .map(|it| {
+                (std::thread::Builder::new().stack_size(64 << 20))
+                    .spawn_scoped(scope, move || play(it))
+                    .unwrap()
+            })
+            .collect();
+        games.into_iter().map(|it| it.join().unwrap()).collect()
+    });
+    println!("map, kills, lives lost: {results:?}");
+    for (map, kills, lost) in results {
+        assert!(kills >= 2, "{map}: only {kills} kills in a minute");
+        assert!(
+            lost <= kills + 1,
+            "{map}: {lost} lives lost for {kills} kills"
+        );
+    }
 }

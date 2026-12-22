@@ -44,6 +44,7 @@ mod trial;
 mod update;
 mod view;
 mod voice;
+mod vote;
 #[cfg(target_family = "wasm")]
 mod web_page;
 #[cfg(not(target_family = "wasm"))]
@@ -160,7 +161,7 @@ fn threads() -> TaskPoolPlugin {
 /// Everything you see and touch.
 fn presentation(app: &mut App) {
     app.add_plugins((
-        (input::plugin, chat::plugin),
+        (input::plugin, chat::plugin, vote::plugin),
         view::plugin,
         scenery::plugin,
         structures::plugin,

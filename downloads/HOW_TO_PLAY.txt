@@ -34,6 +34,10 @@ Things to pick up
   Green ring        a faster jump pak refill  /  every 2.5 minutes, under a beam of
                     light. You keep them until you die
 
+After a match
+  Press 1 to 5 to vote for the next map. While the scores show, you can change
+  your mind.
+
 Time trial
   Touch every checkpoint, in any order. The clock starts when you move. The ghost is
   whoever is just ahead of your best time.
@@ -51,6 +55,6 @@ Updates
 
 Files
   server.toml       the rules for matches you host, with an explanation for each
-  map.toml          the map for matches you host. Change it while you play: it updates
+  map.toml          the first map for matches you host. Change it while you play: it updates
                     as soon as you save it
   logs              if something goes wrong, the newest file in here says why
