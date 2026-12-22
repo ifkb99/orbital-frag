@@ -141,9 +141,10 @@ Each weapon has the same kinds of settings, with the prefix `rocket_`, `shotgun_
 - `_delay`: seconds between shots.
 - `_damage`: per rocket, pellet or bullet. Players have 100 health.
 - `_knockback`: the speed a hit gives whoever it hits. A rocket at your feet is the rocket jump.
-- `_recoil`: the speed firing pushes you back by.
+- `_recoil`: the speed firing pushes you back by (not for rockets).
 - `_magazine`: shots before reloading. 0 never has to.
 - `_reload`: seconds to reload. Rockets go in one at a time.
+- `rocket_backblast` and `rocket_backblast_reach`: damage right behind the rocket launcher when it fires, and how far that reaches.
 
 The sledgehammer works differently:
 

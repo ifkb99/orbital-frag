@@ -178,7 +178,7 @@ fn heat_up(
     mut shots: MessageReader<Shot>,
     mut strikes: MessageReader<Struck>,
     local: Option<Single<(Entity, &Transform), With<LocalPlayer>>>,
-    players: Query<&PlayerInput>,
+    players: Query<&PlayerInput, With<Player>>,
     rockets: Query<(&RocketModel, &Transform)>,
     tuning: Res<Tuning>,
 ) {

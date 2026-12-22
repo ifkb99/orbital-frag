@@ -78,6 +78,12 @@ const KEY_LINES: [(&[Action], &str); 11] = [
     (&[Action::Chat], "chat; /mute NAME hides someone"),
 ];
 
+/// Before those, in the time trial.
+const TRIAL_LINES: [(&[Action], &str); 2] = [
+    (&[Action::Restart], "start again"),
+    (&[Action::Ghost], "ghost on/off"),
+];
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<Screen>()
         .add_systems(Update, notice_trouble)
@@ -184,7 +190,7 @@ fn show(
     let busy = !joining.is_empty() || search.is_some();
     let mut wish = None;
     // Next to the tuning panel, which is only there during a match.
-    let playing = playing.is_some();
+    let playing = playing.is_some() && *mode != Mode::Trial;
     // The keys screen is too wide for both, and the panel makes way.
     let aside = if playing && *screen != Screen::Keys {
         -panel::WIDTH / 2.0
@@ -409,6 +415,9 @@ fn show_start(ui: &mut Ui, settings: &mut LocalSettings, _: &mut ConnectionStatu
     if button(ui, "Practice alone") {
         wish = Some(Wish::Switch(Mode::Solo));
     }
+    if button(ui, "Time trial") {
+        wish = Some(Wish::Switch(Mode::Trial));
+    }
     if button(ui, "Settings") {
         wish = Some(Wish::Open(Screen::Settings));
     }
@@ -441,6 +450,9 @@ fn show_start(
     if button(ui, "Practice alone") {
         wish = Some(Wish::Switch(Mode::Solo));
     }
+    if button(ui, "Time trial") {
+        wish = Some(Wish::Switch(Mode::Trial));
+    }
     if button(ui, "Settings") {
         wish = Some(Wish::Open(Screen::Settings));
     }
@@ -464,10 +476,11 @@ fn show_pause(
     if connected && button(ui, "Play") {
         wish = Some(Wish::Play);
     }
-    if mode.decides() && players.iter().len() < MOST_PLAYERS && button(ui, "Add a bot") {
+    let with_bots = mode.decides() && *mode != Mode::Trial;
+    if with_bots && players.iter().len() < MOST_PLAYERS && button(ui, "Add a bot") {
         wish = Some(Wish::AddBot);
     }
-    if mode.decides() && players.iter().any(|is_bot| is_bot) && button(ui, "Send the bots away") {
+    if with_bots && players.iter().any(|is_bot| is_bot) && button(ui, "Send the bots away") {
         wish = Some(Wish::RemoveBots);
     }
     if !connected && !busy && button(ui, "Try again") {
@@ -495,9 +508,10 @@ fn show_pause(
     }
     ui.add_space(4.0);
     egui::Grid::new("keys").num_columns(2).show(ui, |ui| {
-        for (actions, what) in KEY_LINES {
+        let trial_lines = TRIAL_LINES.iter().filter(|_| *mode == Mode::Trial);
+        for (actions, what) in trial_lines.chain(&KEY_LINES) {
             ui.label(RichText::new(key_line(bindings, actions)).strong());
-            ui.label(what);
+            ui.label(*what);
             ui.end_row();
         }
         for (key, what) in [("Esc", "this menu"), ("F11", "fullscreen")] {

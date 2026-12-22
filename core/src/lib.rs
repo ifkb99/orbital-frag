@@ -38,6 +38,7 @@ mod simulation_tests;
 pub mod tally;
 #[cfg(not(target_family = "wasm"))]
 pub mod tokens;
+pub mod trial;
 pub mod tuning;
 pub mod weapons;
 pub mod windowless;

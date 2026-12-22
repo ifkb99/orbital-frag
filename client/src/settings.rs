@@ -33,6 +33,8 @@ pub struct LocalSettings {
     pub volume: f32,
     /// Of the music, from 0 to 1, under the volume of everything.
     pub music: f32,
+    /// Whether a ghost flies along in the time trial, and is heard.
+    pub ghost: bool,
     /// Where to join, as last typed.
     pub address: String,
     /// What others see. Without one, the host picks one.
@@ -61,6 +63,7 @@ impl Default for LocalSettings {
             sharpness: 1.0,
             volume: 0.7,
             music: 0.6,
+            ghost: true,
             address: PUBLIC.into(),
             name: String::new(),
             keys: default(),
@@ -113,7 +116,7 @@ impl LocalSettings {
 
     /// The ones from last time, if there are any.
     pub fn load() -> Self {
-        let Some(text) = storage::read() else {
+        let Some(text) = storage::read("settings") else {
             return Self::default();
         };
         match toml::from_str::<Self>(&text) {
@@ -131,7 +134,7 @@ impl LocalSettings {
         storage::write_name(&self.name);
         let result = toml::to_string(self)
             .map_err(|error| error.to_string())
-            .and_then(|text| storage::write(&text));
+            .and_then(|text| storage::write("settings", &text));
         if let Err(error) = result {
             warn!("Can't save your settings: {error}");
         }
@@ -165,21 +168,23 @@ fn keep(
     }
 }
 
+/// What this machine keeps for the next time, each under a name of its own.
 #[cfg(not(target_family = "wasm"))]
-mod storage {
+pub mod storage {
     use std::{fs, path::PathBuf};
 
     /// In the place this system has for it, so it doesn't matter where the game is started.
-    fn file() -> Option<PathBuf> {
-        Some(dirs::config_dir()?.join("orbifrag").join("settings.toml"))
+    fn file(name: &str) -> Option<PathBuf> {
+        let folder = dirs::config_dir()?.join("orbifrag");
+        Some(folder.join(format!("{name}.toml")))
     }
 
-    pub fn read() -> Option<String> {
-        fs::read_to_string(file()?).ok()
+    pub fn read(name: &str) -> Option<String> {
+        fs::read_to_string(file(name)?).ok()
     }
 
-    pub fn write(text: &str) -> Result<(), String> {
-        let file = file().ok_or("this system has no place for settings")?;
+    pub fn write(name: &str, text: &str) -> Result<(), String> {
+        let file = file(name).ok_or("this system has no place for settings")?;
         let folder = file.parent().expect("it's in a folder");
         fs::create_dir_all(folder)
             .and_then(|()| fs::write(&file, text))
@@ -188,21 +193,23 @@ mod storage {
 }
 
 #[cfg(target_family = "wasm")]
-mod storage {
-    const KEY: &str = "orbifrag-settings";
+pub mod storage {
+    fn key(name: &str) -> String {
+        format!("orbifrag-{name}")
+    }
 
     fn storage() -> Option<web_sys::Storage> {
         web_sys::window()?.local_storage().ok()?
     }
 
-    pub fn read() -> Option<String> {
-        storage()?.get_item(KEY).ok()?
+    pub fn read(name: &str) -> Option<String> {
+        storage()?.get_item(&key(name)).ok()?
     }
 
-    pub fn write(text: &str) -> Result<(), String> {
+    pub fn write(name: &str, text: &str) -> Result<(), String> {
         let storage = storage().ok_or("this browser doesn't allow it")?;
         storage
-            .set_item(KEY, text)
+            .set_item(&key(name), text)
             .map_err(|_| "this browser has no room for them".into())
     }
 

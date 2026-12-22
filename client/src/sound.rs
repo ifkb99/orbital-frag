@@ -19,6 +19,7 @@ use orbifrag_core::{
     player::{Footing, LocalPlayer, Player, RADIUS},
     rules::Phase,
     simulation::CurrentTick,
+    trial::Trial,
     tuning::Tuning,
     weapons::{Exploded, Gun, Reload, Shot, Struck, Weapon},
 };
@@ -27,6 +28,7 @@ use crate::{
     effects::RocketModel,
     settings::LocalSettings,
     synth::{RATE, Sound},
+    trial::Ghost,
     voice::{Bus, Desk, Levels, Voice},
 };
 
@@ -59,6 +61,7 @@ pub fn listening(app: &mut App) {
                     hear_items,
                     hear_boots,
                     (hear_the_pull, hear_slingshots).chain(),
+                    (hear_checkpoints, hear_the_ghost),
                     hear_landings,
                 ),
                 (
@@ -623,6 +626,46 @@ fn hear_slingshots(
         *told = Some(here.asteroid);
         speakers.play(Sound::Closest, 0.3, 1.0);
     }
+}
+
+/// Each one you get sounds a little higher than the last.
+fn hear_checkpoints(trial: Option<Res<Trial>>, mut before: Local<usize>, mut speakers: Speakers) {
+    let now = trial.as_ref().map_or(0, |it| it.run.splits.len());
+    if now > *before {
+        if trial.is_some_and(|it| it.finished) {
+            speakers.tell(Sound::MatchOver, None, 0.35, 1.0);
+        } else {
+            speakers.tell(Sound::Upgrade, None, 0.28, 0.85 + 0.09 * now as f32);
+        }
+    }
+    *before = now;
+}
+
+/// What it does with its boots and its jump pak, from where it is. So you learn when to do it
+/// yourself.
+fn hear_the_ghost(
+    ghosts: Query<(&Ghost, &Transform, &PlayerInput)>,
+    mut before: Local<Option<(bool, bool)>>,
+    mut speakers: Speakers,
+) {
+    const REACH: f32 = 25.0;
+
+    let ghost = ghosts.iter().find(|(ghost, ..)| ghost.flies);
+    if let (Some((_, place, input)), Some((boots, pak))) = (ghost, *before) {
+        let at = place.translation;
+        if input.boots != boots {
+            let sound = if input.boots {
+                Sound::BootsOn
+            } else {
+                Sound::BootsOff
+            };
+            speakers.play_at(sound, at, 0.5, REACH, 1.0);
+        }
+        if input.pak && !pak {
+            speakers.play_at(Sound::Burst, at, 0.3, REACH, 1.0);
+        }
+    }
+    *before = ghost.map(|(_, _, input)| (input.boots, input.pak));
 }
 
 /// What someone's feet did.

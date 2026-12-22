@@ -9,6 +9,7 @@ use orbifrag_core::{
     player::{LocalPlayer, Player},
     rules::{self, Phase, Score},
     simulation::CurrentTick,
+    trial::Trial,
 };
 
 use super::seconds_until;
@@ -18,12 +19,13 @@ use crate::{
 };
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, spawn).add_systems(Update, show);
+    app.add_systems(Startup, spawn)
+        .add_systems(Update, show.run_if(not(resource_exists::<Trial>)));
 }
 
-const CYAN: Color = Color::srgb(0.13, 0.78, 1.0);
-const PALE: Color = Color::srgb(0.8, 0.83, 0.88);
-const DIM: Color = Color::srgb(0.5, 0.53, 0.6);
+pub const CYAN: Color = Color::srgb(0.13, 0.78, 1.0);
+pub const PALE: Color = Color::srgb(0.8, 0.83, 0.88);
+pub const DIM: Color = Color::srgb(0.5, 0.53, 0.6);
 const RED: Color = Color::srgb(1.0, 0.18, 0.39);
 
 const WIDTH: f32 = 520.0;
@@ -203,7 +205,7 @@ fn show(
         });
 }
 
-fn row_node(background: Option<Color>) -> (BackgroundColor, Node) {
+pub fn row_node(background: Option<Color>) -> (BackgroundColor, Node) {
     (
         BackgroundColor(background.unwrap_or(Color::NONE)),
         Node {
@@ -217,7 +219,7 @@ fn row_node(background: Option<Color>) -> (BackgroundColor, Node) {
 }
 
 /// Text in a column. The one that grows takes what's left; numbers are on the right.
-fn cell(
+pub fn cell(
     row: &mut ChildSpawnerCommands,
     text: &str,
     size: f32,

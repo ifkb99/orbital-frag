@@ -4,6 +4,7 @@ mod death;
 mod marks;
 mod panels;
 mod scores;
+mod trial;
 
 use std::cmp::Ordering;
 
@@ -23,6 +24,7 @@ use orbifrag_core::{
     player::{LocalPlayer, Player, RADIUS},
     rules::{self, Phase, Score},
     simulation::CurrentTick,
+    trial::Trial,
     tuning::Tuning,
     weapons::{Gun, Weapon},
 };
@@ -36,6 +38,7 @@ pub fn plugin(app: &mut App) {
         scores::plugin,
         marks::plugin,
         panels::plugin,
+        trial::plugin,
     ))
     .add_systems(Startup, (spawn_hud, crate::chat::spawn_draft))
     .add_systems(
@@ -335,13 +338,16 @@ fn update_clock(
     mut text: Single<&mut Text, With<ClockText>>,
     phase: Option<Single<&Phase>>,
     now: Res<CurrentTick>,
+    trial: Option<Res<Trial>>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
 ) {
+    let trial = trial.filter(|_| is_captured(&cursor));
     let clock = match phase.as_deref() {
         Some(phase @ Phase::Playing { .. }) => phase.ends_at().map(|end| {
             let left = seconds_until(end, *now);
             format!("{}:{:02}", left / 60, left % 60)
         }),
-        _ => None,
+        _ => trial.map(|trial| crate::trial::written(trial.clock(*now))),
     };
     text.set_if_neq(Text(clock.unwrap_or_default()));
 }

@@ -79,7 +79,7 @@ pub const MOVEMENT_STEPS: f32 = 7.0;
 
 /// Leaves out one part, which follows from the others because the length is 1. Without the
 /// largest, none of them can be more than 1/√2.
-fn pack_look(look: Quat, left_out: usize) -> u64 {
+pub(crate) fn pack_look(look: Quat, left_out: usize) -> u64 {
     let parts = look.to_array();
     // Turning everything around is the same rotation. So the missing part is never negative.
     let sign = if parts[left_out] < 0.0 { -1.0 } else { 1.0 };
@@ -91,7 +91,7 @@ fn pack_look(look: Quat, left_out: usize) -> u64 {
     })
 }
 
-fn unpack_look(packed: u64) -> Quat {
+pub(crate) fn unpack_look(packed: u64) -> Quat {
     let left_out = (packed >> 45 & 3) as usize;
     let mut parts = [0.0; 4];
     let mut rest = 1.0;

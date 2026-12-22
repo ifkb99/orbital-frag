@@ -132,7 +132,7 @@ a bot without it never misses you. With it, the pak and the grapple are how you 
 also the lesson we want it to teach.
 
 **2. Move by planning,** as in the satellite paper. No map of paths. Eight times a second the bot
-imagines a few dozen things it could do: run left, jump, let go, pak that way, grapple there. It
+imagines a few dozen things it could do: run left, jump, let go, pak that way, grapple there, a rocket at the ground, the shotgun the other way. It
 works out roughly where each ends up in a second or two, with the game's own formula for the
 pull, and takes the best: nearer to the range its weapon likes, behind cover when hurt, never out
 of the arena. Three things to copy:

@@ -40,6 +40,7 @@ mod sound_scenes;
 mod soundtrack;
 mod structures;
 mod synth;
+mod trial;
 mod update;
 mod view;
 mod voice;
@@ -164,7 +165,7 @@ fn presentation(app: &mut App) {
         scenery::plugin,
         structures::plugin,
         astronaut::plugin,
-        items::plugin,
+        (items::plugin, trial::plugin),
         effects::plugin,
         sound::plugin,
         soundtrack::plugin,

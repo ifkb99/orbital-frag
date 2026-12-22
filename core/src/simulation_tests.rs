@@ -292,18 +292,13 @@ fn played_at(rate: f32) -> Vec<(String, f32)> {
         pusher.position().distance(Vec3::NEG_Y * 100.0),
     );
 
-    for (weapon, recoil) in [
-        (Weapon::RocketLauncher, Tuning::default().rocket_recoil),
-        (Weapon::Shotgun, Tuning::default().shotgun_recoil),
-        (Weapon::Revolver, Tuning::default().revolver_recoil),
-    ] {
+    for weapon in [Weapon::RocketLauncher, Weapon::Shotgun, Weapon::Revolver] {
         let mut shooter = floating();
         shooter.input(|input| (input.weapon, input.fire) = (weapon, true));
         let mut shots = Vec::new();
         for tick in 0..20 * per_second as usize {
-            let before = shooter.velocity();
             shooter.app.update();
-            if shooter.velocity().distance(before) > recoil / 2.0 {
+            if shooter.has_just_fired() {
                 shots.push(tick as f32 / per_second as f32);
             }
         }
@@ -499,6 +494,13 @@ impl Game {
             .length()
     }
 
+    /// In the last tick, and not with the hammer.
+    fn has_just_fired(&self) -> bool {
+        let now = self.app.world().resource::<CurrentTick>().0;
+        let volleys = self.get::<InFlight>().0;
+        volleys.iter().any(|it| it.fired_at == now)
+    }
+
     /// Rockets, bullets and flying pellets.
     fn in_flight(&mut self) -> usize {
         let world = self.app.world_mut();
@@ -549,7 +551,7 @@ fn floating() -> Game {
 #[test]
 fn recoil_pushes_you_by_exactly_the_set_speed() {
     for (weapon, recoil) in [
-        (Weapon::RocketLauncher, Tuning::default().rocket_recoil),
+        (Weapon::RocketLauncher, 0.0),
         (Weapon::Shotgun, Tuning::default().shotgun_recoil),
         (Weapon::Revolver, Tuning::default().revolver_recoil),
     ] {
@@ -590,10 +592,9 @@ fn switching_weapons_does_not_skip_the_wait() {
 fn switching_weapons_takes_a_second() {
     /// Seconds from now until the weapon in hand shoots.
     fn wait(game: &mut Game) -> f64 {
-        let speed = game.velocity().length();
         game.input(|input| input.fire = true);
         let mut ticks = 0;
-        while game.velocity().length() == speed {
+        while ticks == 0 || !game.has_just_fired() {
             game.run(1.0 / TICK_RATE);
             ticks += 1;
             assert!(ticks < 500, "it never shoots");
@@ -649,6 +650,36 @@ fn rocket_jumping_beats_jumping_and_costs_some_health() {
     assert!(top > 5.0, "only {top} m");
     let health = game.health(game.player);
     assert!((60.0..90.0).contains(&health), "{health} health left");
+}
+
+/// Someone at this place, seen from someone who fires a rocket forwards. What they lose, and
+/// how fast they fly.
+fn behind_the_launcher(place: Vec3) -> (f32, f32) {
+    let mut game = floating();
+    let eye = game.position() + game.get::<Rotation>().0 * Vec3::Y * player::EYE_OFFSET;
+    let other = game.add_target(eye + place);
+    game.aim(Vec3::NEG_Z);
+    game.shoot(Weapon::RocketLauncher);
+    game.run(1.0 / TICK_RATE);
+    assert_eq!(game.health(game.player), 100.0);
+    assert_eq!(game.velocity(), Vec3::ZERO);
+    (100.0 - game.health(other), game.speed_of(other))
+}
+
+#[test]
+fn the_back_blast_hurts_whoever_is_behind() {
+    let (close, pushed) = behind_the_launcher(Vec3::Z * 2.0);
+    let (further, _) = behind_the_launcher(Vec3::Z * 3.5);
+    println!("{close:.0} damage at 2 m, {further:.0} at 3.5 m, {pushed:.1} m/s");
+    assert!(close > further && further > 3.0 && close < 40.0 && pushed > 3.0);
+    for safe in [
+        Vec3::Z * 6.0,
+        Vec3::X * 2.5,
+        Vec3::new(2.5, 0.0, 1.5),
+        Vec3::Y * 3.0,
+    ] {
+        assert_eq!(behind_the_launcher(safe).0, 0.0, "{safe}");
+    }
 }
 
 /// Presses the key for a moment, and waits until the burst is over.
@@ -840,7 +871,7 @@ fn rocket_jumps_go_higher_than_the_jump_pak() {
         "jump {jump:.1} m, with a burst {pak:.1} m, with both bursts {both:.1} m, with a \
          rocket {rocket:.1} m"
     );
-    assert!(pak > jump * 2.0 && rocket > both * 1.3);
+    assert!(pak > jump * 2.0 && rocket > pak * 2.0 && rocket > both);
 }
 
 /// Below the big asteroid with the boots off. It's straight up from there.
@@ -1087,7 +1118,6 @@ fn an_empty_gun_reloads_by_itself() {
         let mut game = floating();
         // Enough to count the shots, but not to leave the arena.
         game.tune(|tuning| {
-            tuning.rocket_recoil = 0.5;
             tuning.shotgun_recoil = 0.5;
             tuning.revolver_recoil = 0.5;
         });
@@ -1121,7 +1151,7 @@ fn an_empty_gun_reloads_by_itself() {
         );
         game.run(0.2);
         // It goes on by itself, as the trigger is still held.
-        assert!(game.velocity().length() > speed);
+        assert!(game.velocity().length() > speed || weapon == Weapon::RocketLauncher);
         let loaded = if weapon.loads_one_by_one() { 1 } else { full };
         assert_eq!(left_in(&game, weapon), loaded - 1);
         println!(
@@ -1134,7 +1164,6 @@ fn an_empty_gun_reloads_by_itself() {
 /// Floating with an empty rocket launcher, and the trigger let go of.
 fn out_of_rockets() -> Game {
     let mut game = floating();
-    game.tune(|tuning| tuning.rocket_recoil = 0.5);
     game.aim(Vec3::NEG_Y);
     game.input(|input| input.fire = true);
     while game.get::<Gun>().reload.is_none() {
@@ -1161,15 +1190,14 @@ fn rockets_go_in_one_at_a_time() {
 #[test]
 fn shooting_interrupts_loading_rockets() {
     let mut game = out_of_rockets();
-    let speed = game.velocity().length();
     // There's nothing to shoot yet, and trying doesn't make it take longer.
     game.run(0.5);
     game.shoot(Weapon::RocketLauncher);
-    assert_eq!(game.velocity().length(), speed);
+    assert!(!game.has_just_fired());
     game.run(2.0);
     assert_eq!(left_in(&game, Weapon::RocketLauncher), 2);
     game.shoot(Weapon::RocketLauncher);
-    assert!(game.velocity().length() > speed);
+    assert!(game.has_just_fired());
     assert_eq!(left_in(&game, Weapon::RocketLauncher), 1);
     // It doesn't go on until you ask.
     assert_eq!(game.get::<Gun>().reload, None);
@@ -1351,7 +1379,6 @@ fn damage_per_second(weapon: Weapon, gap: f32, reloading: bool) -> f32 {
     game.tune(|tuning| {
         for push in [
             &mut tuning.rocket_knockback,
-            &mut tuning.rocket_recoil,
             &mut tuning.shotgun_knockback,
             &mut tuning.shotgun_recoil,
             &mut tuning.revolver_knockback,

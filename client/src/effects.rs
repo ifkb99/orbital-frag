@@ -1,6 +1,7 @@
 //! Shows what happened in the simulation: your gun, shots, flashes and blasts.
 //! Nothing here affects the game.
 
+use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::{
     light::NotShadowCaster,
     platform::collections::{HashMap, HashSet},
@@ -15,7 +16,7 @@ use orbifrag_core::{
     player::{LocalPlayer, Player, RADIUS},
     simulation::CurrentTick,
     tuning::Tuning,
-    weapons::{Exploded, Gun, InFlight, Shot, Struck, Weapon},
+    weapons::{BACKBLAST_WIDE, Exploded, Gun, InFlight, Shot, Struck, Weapon},
 };
 
 use crate::gun_models::GunModels;
@@ -61,6 +62,10 @@ struct Looks {
     smoke: Handle<StandardMaterial>,
     spark: Handle<StandardMaterial>,
     rope: Handle<StandardMaterial>,
+    /// 1 long and as wide as the back blast hurts, from its tip at the middle towards +Z.
+    cone: Handle<Mesh>,
+    fire: Handle<StandardMaterial>,
+    haze: Handle<StandardMaterial>,
 }
 
 impl FromWorld for Looks {
@@ -71,7 +76,22 @@ impl FromWorld for Looks {
         let streak = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
         let rocket = meshes.add(Cuboid::new(0.12, 0.12, 0.5));
 
+        let cone = meshes.add(fire_cone());
+
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
+        let fire = materials.add(StandardMaterial {
+            base_color: LinearRgba::rgb(1.0, 0.42, 0.1).into(),
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            cull_mode: None,
+            ..default()
+        });
+        let haze = materials.add(StandardMaterial {
+            base_color: Color::srgba(0.62, 0.58, 0.56, 0.22),
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        });
         let mut unlit = |r, g, b| {
             materials.add(StandardMaterial {
                 base_color: LinearRgba::rgb(r, g, b).into(),
@@ -91,6 +111,9 @@ impl FromWorld for Looks {
             smoke,
             spark,
             rope,
+            cone,
+            fire,
+            haze,
         }
     }
 }
@@ -417,6 +440,8 @@ fn show_shots(
     players: Query<(&PlayerInput, Has<LocalPlayer>)>,
     camera: Single<(&Transform, &Projection), With<Camera3d>>,
     looks: Res<Looks>,
+    (space, bodies): (SpatialQuery, Query<Entity, With<Player>>),
+    tuning: Res<Tuning>,
 ) {
     let (camera, projection) = *camera;
     for shot in shots.read() {
@@ -443,6 +468,26 @@ fn show_shots(
             Transform::from_translation(muzzle).with_scale(Vec3::splat(0.07)),
             0.06,
         ));
+        if shot.weapon == Weapon::RocketLauncher {
+            let tail = muzzle + look * Vec3::Z * LAUNCHER_LENGTH;
+            let reach = tuning.rocket_backblast_reach;
+            let filter = SpatialQueryFilter::from_excluded_entities(bodies.iter());
+            let back = Dir3::new(look * Vec3::Z).unwrap_or(Dir3::Z);
+            let hit = space.cast_ray(eye, back, reach, true, &filter);
+            let reach = hit.map_or(reach, |it| it.distance);
+            commands.spawn(flash(tail + back * 0.5, 500_000.0, 0.12, 12.0));
+            // Three in one another: white-hot in the middle, and out to where it hurts.
+            let cone = Transform::from_translation(tail).with_rotation(look);
+            for (wide, long, life) in [(1.0, 1.0, 0.16), (0.55, 0.85, 0.2), (0.3, 0.6, 0.24)] {
+                let shape = cone.with_scale(Vec3::new(wide, wide, long) * reach.min(9.0));
+                commands.spawn(puff(&looks.cone, &looks.fire, shape, life));
+            }
+            for (at, size) in haze(reach) {
+                let shape =
+                    Transform::from_translation(tail + look * at).with_scale(Vec3::splat(size));
+                commands.spawn(puff(&looks.ball, &looks.haze, shape, 0.7));
+            }
+        }
         for &end in &shot.ends {
             let length = muzzle.distance(end);
             let Ok(direction) = Dir3::new(end - muzzle) else {
@@ -455,6 +500,44 @@ fn show_shots(
             commands.spawn(mark(&looks, end));
         }
     }
+}
+
+/// How far the back of the rocket launcher is behind its front, in m.
+const LAUNCHER_LENGTH: f32 = 1.0;
+
+/// Brightest at the tip, and nothing is left at the far end.
+fn fire_cone() -> Mesh {
+    let wide = BACKBLAST_WIDE.acos().tan();
+    let mut mesh = Cone::new(wide, 1.0)
+        .mesh()
+        .resolution(20)
+        .build()
+        .translated_by(Vec3::NEG_Y * 0.5)
+        .rotated_by(Quat::from_rotation_arc(Vec3::NEG_Y, Vec3::Z));
+    let colors: Vec<[f32; 4]> = (mesh.attribute(Mesh::ATTRIBUTE_POSITION))
+        .and_then(|it| it.as_float3())
+        .into_iter()
+        .flatten()
+        .map(|at| [1.0 - at[2], 1.0 - at[2], 1.0 - at[2], 1.0])
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh
+}
+
+/// The smoke that hangs in the back blast for a moment: where, and how large. Thicker further
+/// back.
+fn haze(reach: f32) -> Vec<(Vec3, f32)> {
+    const PUFFS: usize = 9;
+
+    let long = (reach - 0.3).max(0.1);
+    (0..PUFFS)
+        .map(|i| {
+            let part = (i as f32 + 0.5) / PUFFS as f32;
+            // By the golden angle, so that they don't line up.
+            let out = Quat::from_rotation_z(i as f32 * 2.4) * Vec3::X * 0.22 * part;
+            ((Vec3::Z * part + out) * long, (0.08 + 0.17 * part) * long)
+        })
+        .collect()
 }
 
 fn show_strikes(mut commands: Commands, mut strikes: MessageReader<Struck>, looks: Res<Looks>) {

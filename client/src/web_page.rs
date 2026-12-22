@@ -88,6 +88,9 @@ pub fn name() -> Option<String> {
 
 /// What the player chose on the page.
 pub fn mode() -> Mode {
+    if on_canvas("data-trial").is_some() {
+        return Mode::Trial;
+    }
     server().unwrap_or(Mode::Solo)
 }
 

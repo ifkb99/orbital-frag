@@ -19,7 +19,7 @@ use orbifrag_core::{
     weapons::Weapon,
 };
 
-use crate::gun_models::GunModels;
+use crate::{gun_models::GunModels, trial::Ghost};
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Glows>()
@@ -141,6 +141,8 @@ fn glow(
 pub struct Paint {
     pub trim: LinearRgba,
     pub boots: LinearRgba,
+    /// Whether it's only a ghost, made of light.
+    pub ghost: bool,
 }
 
 impl Paint {
@@ -148,6 +150,13 @@ impl Paint {
     pub const ALONE: Self = Self {
         trim: LinearRgba::rgb(0.25, 0.9, 0.05),
         boots: LinearRgba::rgb(0.1, 0.65, 1.0),
+        ghost: false,
+    };
+
+    pub const GHOST: Self = Self {
+        trim: LinearRgba::rgb(0.55, 0.4, 1.0),
+        boots: LinearRgba::rgb(0.6, 0.45, 1.0),
+        ghost: true,
     };
 
     /// For teams, in this order. Each one far from the others, from the asteroids, and from
@@ -156,18 +165,22 @@ impl Paint {
         Self {
             trim: LinearRgba::rgb(0.95, 0.3, 0.02),
             boots: LinearRgba::rgb(1.0, 0.45, 0.05),
+            ghost: false,
         },
         Self {
             trim: LinearRgba::rgb(0.05, 0.3, 0.95),
             boots: LinearRgba::rgb(0.1, 0.65, 1.0),
+            ghost: false,
         },
         Self {
             trim: LinearRgba::rgb(0.9, 0.8, 0.05),
             boots: LinearRgba::rgb(1.0, 0.9, 0.2),
+            ghost: false,
         },
         Self {
             trim: LinearRgba::rgb(0.6, 0.1, 0.9),
             boots: LinearRgba::rgb(0.8, 0.3, 1.0),
+            ghost: false,
         },
     ];
 }
@@ -185,6 +198,8 @@ struct Coats {
     /// The soles of boots that are on.
     lit: Handle<StandardMaterial>,
     halo: Handle<StandardMaterial>,
+    /// Everything else, for a ghost. Players wear what's in the [`Wardrobe`].
+    rest: Option<Handle<StandardMaterial>>,
 }
 
 /// Which of the [`Coats`] something wears.
@@ -203,11 +218,24 @@ impl Paints {
         if let Some((_, coats)) = self.0.iter().find(|(it, _)| *it == paint) {
             return coats.clone();
         }
-        let coats = Coats {
-            trim: materials.add(StandardMaterial {
-                base_color: paint.trim.into(),
-                perceptual_roughness: 0.6,
+        let mut light = |color: LinearRgba| {
+            materials.add(StandardMaterial {
+                base_color: color.into(),
+                unlit: true,
+                alpha_mode: AlphaMode::Add,
                 ..default()
+            })
+        };
+        let rest = paint.ghost.then(|| light(paint.trim * 0.14));
+        let bright = paint.ghost.then(|| light(paint.trim * 0.4));
+        let coats = Coats {
+            rest,
+            trim: bright.unwrap_or_else(|| {
+                materials.add(StandardMaterial {
+                    base_color: paint.trim.into(),
+                    perceptual_roughness: 0.6,
+                    ..default()
+                })
             }),
             lit: materials.add(StandardMaterial {
                 base_color: (paint.boots * 1.5).into(),
@@ -229,16 +257,14 @@ impl Paints {
 
 /// When a figure is new, or its player's [`Paint`] changes.
 fn repaint(
+    mut commands: Commands,
     players: Query<Ref<Paint>>,
     mut figures: Query<(Entity, &mut Figure, &ChildOf)>,
-    mut parts: Query<
-        (
-            Option<&Painted>,
-            Option<&Limb>,
-            &mut MeshMaterial3d<StandardMaterial>,
-        ),
-        Or<(With<Painted>, With<Limb>)>,
-    >,
+    mut parts: Query<(
+        Option<&Painted>,
+        Option<&Limb>,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
     children: Query<&Children>,
     mut paints: ResMut<Paints>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -258,8 +284,14 @@ fn repaint(
             let wanted = match (painted, limb) {
                 (Some(Painted::Halo), _) => &coats.halo,
                 (Some(Painted::Trim), _) | (_, Some(Limb::Knee(_))) => &coats.trim,
-                _ => continue,
+                _ => match &coats.rest {
+                    Some(rest) => rest,
+                    None => continue,
+                },
             };
+            if paint.ghost {
+                commands.entity(part).insert(NotShadowCaster);
+            }
             material.0 = wanted.clone();
         }
         dressed.coats = Some(coats);
@@ -364,7 +396,7 @@ const LEG_WIDTH: f32 = 0.115;
 
 fn dress_players(
     mut commands: Commands,
-    new: Query<Entity, Added<Player>>,
+    new: Query<Entity, Or<(Added<Player>, Added<Ghost>)>>,
     looks: Res<Wardrobe>,
     guns: Res<GunModels>,
     glows: Res<Glows>,
@@ -708,6 +740,9 @@ fn move_limbs(
                 transform.translation = pose.legs[side][2];
                 let wanted = match coats {
                     Some(coats) if input.boots => &coats.lit,
+                    Some(Coats {
+                        rest: Some(rest), ..
+                    }) => rest,
                     _ => &looks.dark,
                 };
                 for child in children {
