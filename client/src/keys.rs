@@ -33,11 +33,13 @@ pub enum Action {
     RollRight,
     Scores,
     Chat,
+    Restart,
+    Ghost,
 }
 
 impl Action {
     /// In the order the menu lists them.
-    pub const ALL: [Action; 18] = [
+    pub const ALL: [Action; 20] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -56,6 +58,8 @@ impl Action {
         Action::RollRight,
         Action::Scores,
         Action::Chat,
+        Action::Restart,
+        Action::Ghost,
     ];
 
     /// Its name in the settings file.
@@ -79,6 +83,8 @@ impl Action {
             Action::RollRight => "roll_right",
             Action::Scores => "scores",
             Action::Chat => "chat",
+            Action::Restart => "restart",
+            Action::Ghost => "ghost",
         }
     }
 
@@ -103,6 +109,8 @@ impl Action {
             Action::RollRight => "Roll right, with the boots off",
             Action::Scores => "Scores (hold)",
             Action::Chat => "Chat",
+            Action::Restart => "Time trial: start again",
+            Action::Ghost => "Time trial: ghost on/off",
         }
     }
 
@@ -127,6 +135,8 @@ impl Action {
             Action::RollRight => vec![Key(KeyCode::KeyE)],
             Action::Scores => vec![Key(KeyCode::Tab)],
             Action::Chat => vec![Key(KeyCode::Enter), Key(KeyCode::KeyT)],
+            Action::Restart => vec![Key(KeyCode::KeyB)],
+            Action::Ghost => vec![Key(KeyCode::KeyG)],
         }
     }
 }

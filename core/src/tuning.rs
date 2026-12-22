@@ -40,7 +40,8 @@ pub struct Tuning {
     pub rocket_self_damage: f32,
     pub rocket_blast_radius: f32,
     pub rocket_knockback: f32,
-    pub rocket_recoil: f32,
+    pub rocket_backblast: f32,
+    pub rocket_backblast_reach: f32,
     pub rocket_magazine: f32,
     pub rocket_reload: f32,
     pub shotgun_speed: f32,
@@ -113,7 +114,8 @@ impl Default for Tuning {
             rocket_self_damage: 0.3,
             rocket_blast_radius: 5.0,
             rocket_knockback: 18.0,
-            rocket_recoil: 3.0,
+            rocket_backblast: 40.0,
+            rocket_backblast_reach: 4.0,
             rocket_magazine: 4.0,
             rocket_reload: 1.0,
             shotgun_speed: 180.0,
@@ -166,6 +168,21 @@ pub struct Setting<'a> {
     /// What the slider covers. Typing a number or editing the file can go further.
     pub range: RangeInclusive<f32>,
     pub value: &'a mut f32,
+}
+
+impl Setting<'_> {
+    /// Whether someone could get around the map faster or slower because of it.
+    pub fn changes_movement(&self) -> bool {
+        let is = |endings: &[&str]| endings.iter().any(|it| self.name.ends_with(it));
+        match self.section {
+            HAMMER | HEALTH | MATCH | NETWORK => false,
+            // It only hurts others.
+            _ if self.name.contains("backblast") => false,
+            // Their recoil pushes whoever fires, but what they do to others doesn't matter.
+            SHOTGUN | REVOLVER => is(&["_recoil", "_delay", "_magazine", "_reload"]),
+            _ => true,
+        }
+    }
 }
 
 const MAP: &str = "Map";
@@ -263,8 +280,11 @@ impl Tuning {
                 "How far the blast reaches, in m."),
             setting(ROCKETS, "rocket_knockback", 0.0..=60.0, &mut self.rocket_knockback,
                 "Speed a direct hit gives, in m/s. This is also your rocket jump."),
-            setting(ROCKETS, "rocket_recoil", 0.0..=30.0, &mut self.rocket_recoil,
-                "Speed that firing pushes you back by, in m/s."),
+            setting(ROCKETS, "rocket_backblast", 0.0..=200.0, &mut self.rocket_backblast,
+                "Damage to whoever stands right behind the launcher when it fires. Fades to nothing\n\
+                 with distance. That's also why it doesn't push you back."),
+            setting(ROCKETS, "rocket_backblast_reach", 0.0..=15.0, &mut self.rocket_backblast_reach,
+                "How far the fire out of the back reaches, in m."),
             setting(ROCKETS, "rocket_magazine", 0.0..=20.0, &mut self.rocket_magazine,
                 "How many rockets you can fire before you have to reload. 0 never has to."),
             setting(ROCKETS, "rocket_reload", 0.1..=5.0, &mut self.rocket_reload,

@@ -13,6 +13,7 @@ use orbifrag_core::{
     player::{Grounded, LocalPlayer},
     rules::{Phase, Score},
     simulation::CurrentTick,
+    trial::Trial,
     tuning::Tuning,
     weapons::Gun,
 };
@@ -330,8 +331,11 @@ fn update_lives(
     me: Option<Single<&Score, With<LocalPlayer>>>,
     phase: Option<Single<&Phase>>,
     mut text: Single<&mut Text, With<LivesText>>,
+    trial: Option<Res<Trial>>,
 ) {
     let line = match (me, phase.as_deref()) {
+        // Nobody is there.
+        _ if trial.is_some() => String::new(),
         (Some(score), Some(Phase::Playing { .. })) => {
             format!("Lives {}    Kills {}", score.lives, score.kills)
         }

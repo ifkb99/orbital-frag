@@ -4,6 +4,8 @@
 //! Every machine works out everyone's movement from the keys they press. A bot has no machine
 //! of its own to send them, so the host does that.
 
+#[cfg(test)]
+mod course;
 pub mod fighter;
 pub mod foresight;
 pub mod planner;

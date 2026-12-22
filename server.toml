@@ -115,8 +115,12 @@ rocket_blast_radius = 5.0
 # Speed a direct hit gives, in m/s. This is also your rocket jump.
 rocket_knockback = 18.0
 
-# Speed that firing pushes you back by, in m/s.
-rocket_recoil = 3.0
+# Damage to whoever stands right behind the launcher when it fires. Fades to nothing
+# with distance. That's also why it doesn't push you back.
+rocket_backblast = 40.0
+
+# How far the fire out of the back reaches, in m.
+rocket_backblast_reach = 4.0
 
 # How many rockets you can fire before you have to reload. 0 never has to.
 rocket_magazine = 4.0

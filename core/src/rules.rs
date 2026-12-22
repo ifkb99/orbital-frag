@@ -15,6 +15,7 @@ use crate::{
     pak::Pak,
     player::{self, Appeared, Player, SpawnPoint},
     simulation::CurrentTick,
+    trial::Trial,
     tuning::Tuning,
     weapons::{Gun, InFlight},
 };
@@ -200,8 +201,9 @@ pub fn start_afresh(
         With<Player>,
     >,
     tick: Res<CurrentTick>,
+    trial: Option<Res<Trial>>,
 ) {
-    if !phase.starts_on(tick.0) {
+    if !phase.starts_on(tick.0) && !trial.is_some_and(|it| it.is_starting()) {
         return;
     }
     for (

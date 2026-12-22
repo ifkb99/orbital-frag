@@ -982,6 +982,104 @@ fn bots_play_against_someone_who_practises_alone() {
     assert_eq!(players(&mut machine), ["Player 1"]);
 }
 
+#[test]
+fn the_time_trial_has_its_own_map_and_settings_and_nobody_else() {
+    use orbifrag_core::trial::Trial;
+
+    let mut machine = player(Mode::Solo, default());
+    let mine = Tuning {
+        gravity: 11.0,
+        ..default()
+    };
+    machine.insert_resource(mine.clone());
+    let my_map = machine.world().resource::<Map>().clone();
+    assert_ne!(my_map, Map::default(), "tests have a map of their own");
+    let update = |machine: &mut App, times: usize| {
+        for _ in 0..times {
+            machine.update();
+            sleep(Duration::from_millis(2));
+        }
+    };
+    let go = |machine: &mut App, mode: Mode| {
+        machine.world_mut().resource_mut::<Switch>().to(mode);
+        for _ in 0..500 {
+            machine.update();
+            sleep(Duration::from_millis(2));
+            if !machine.world().resource::<Switch>().is_waiting() {
+                break;
+            }
+        }
+        update(machine, 150);
+    };
+    go(&mut machine, Mode::Trial);
+    let world = machine.world_mut();
+    assert_eq!(*world.resource::<Map>(), Map::default());
+    assert_eq!(
+        world.resource::<Tuning>().gravity,
+        Tuning::default().gravity
+    );
+    let me = (world.query_filtered::<Entity, With<Player>>())
+        .single(world)
+        .expect("nobody but you");
+    let places = world.resource::<Trial>().places().to_vec();
+    let start = world.get::<Position>(me).unwrap().0;
+    assert!(start.distance(Map::default().start(0)) < 0.1);
+    machine.init_resource::<LocalSettings>();
+    machine.world_mut().spawn(Camera3d::default());
+    sound::listening(&mut machine);
+    crate::trial::with_ghost(&mut machine);
+    let count = |machine: &App, wanted: &[Sound], from_somewhere: bool| {
+        let played = &machine.world().resource::<Played>().0;
+        (played.iter())
+            .filter(|(sound, place)| wanted.contains(sound) && place.is_some() == from_somewhere)
+            .count()
+    };
+    let ghostly = [
+        Sound::BootsOn,
+        Sound::BootsOff,
+        Sound::Burst,
+        Sound::Explosion,
+        Sound::Rocket,
+        Sound::Shotgun,
+    ];
+    // The ghost is picked before the clock starts.
+    update(&mut machine, 5);
+    let world = machine.world_mut();
+    world.resource_mut::<Controls>().movement = Vec2::Y;
+    update(&mut machine, 20);
+    assert!(machine.world().resource::<Trial>().began().is_some());
+    machine.world_mut().resource_mut::<Controls>().movement = Vec2::ZERO;
+    let listen_for = |machine: &mut App, seconds: f32| {
+        let start = Instant::now();
+        while start.elapsed().as_secs_f32() < seconds {
+            update(machine, 1);
+        }
+    };
+    // You hear the ghost, unless it's off.
+    listen_for(&mut machine, 5.0);
+    let heard = count(&machine, &ghostly, true);
+    assert!(heard >= 2, "only {heard} sounds from the ghost");
+    machine.world_mut().resource_mut::<LocalSettings>().ghost = false;
+    update(&mut machine, 5);
+    let heard = count(&machine, &ghostly, true);
+    listen_for(&mut machine, 5.0);
+    assert_eq!(count(&machine, &ghostly, true), heard);
+    for place in places.iter().rev() {
+        let mut moves = machine.world_mut().resource_mut::<Moves>();
+        moves.0.push((me, *place, Vec3::ZERO));
+        update(&mut machine, 40);
+    }
+    assert!(machine.world().resource::<Trial>().finished);
+    assert!(count(&machine, &[Sound::Upgrade], false) >= places.len() - 1);
+    assert_eq!(count(&machine, &[Sound::MatchOver], false), 1);
+    // And back to how it was.
+    go(&mut machine, Mode::Menu);
+    let world = machine.world();
+    assert!(world.get_resource::<Trial>().is_none());
+    assert_eq!(*world.resource::<Tuning>(), mine);
+    assert_eq!(*world.resource::<Map>(), my_map);
+}
+
 /// Bots that go wherever they like, with someone watching from a ping of 60 ms.
 #[test]
 fn bots_that_think_are_easy_to_follow_too() {

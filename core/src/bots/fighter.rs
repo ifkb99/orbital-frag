@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use super::{
     AHEAD, Bot, Random,
     foresight::Terrain,
-    planner::{EAGER, Fight, Planner, THERE},
+    planner::{EAGER, Fight, Planner, THERE, Tricks},
     senses::{Known, Senses},
 };
 use crate::{
@@ -143,6 +143,23 @@ impl Habit {
             Self::Marksman => Some(Weapon::Revolver),
             Self::Rocketeer => Some(Weapon::RocketLauncher),
             _ => None,
+        }
+    }
+
+    /// Everyone knows how to rocket jump, but not everyone likes to pay for it.
+    fn tricks(self) -> Tricks {
+        let usual = Tricks::default();
+        match self {
+            Self::Rocketeer => Tricks {
+                price: usual.price / 2.0,
+                ..usual
+            },
+            Self::Careful => Tricks {
+                price: usual.price * 2.0,
+                spare: 70.0,
+                ..usual
+            },
+            _ => usual,
         }
     }
 
@@ -284,6 +301,8 @@ pub fn choose(
         let (hurt_below, wounded_below) = habit.hurt_below();
         let here = planner.foreseen;
         planner.there = THERE;
+        planner.weapon = fighter.weapon;
+        planner.tricks = habit.tricks();
         let mut nearest = |wanted: &[Item]| {
             let kinds = (wanted.iter().copied())
                 .filter(|it| it.exists(&tuning) && it.helps(health, armor, pak, &tuning));
@@ -667,6 +686,10 @@ pub fn shoot(
     tuning: Res<Tuning>,
 ) {
     for (mut bot, planner, fighter) in &mut bots {
+        if planner.shooting {
+            // It needs its gun to get somewhere.
+            continue;
+        }
         bot.keys.weapon = fighter.weapon;
         bot.keys.reload = fighter.reload;
         bot.keys.fire = false;

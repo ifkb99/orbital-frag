@@ -167,6 +167,27 @@ fn everyone_can_get_to_the_items() {
     }
 }
 
+/// Also the ones on top of something, where nothing may be in the way either.
+#[test]
+fn everyone_can_get_to_the_checkpoints() {
+    for (file, map) in every_map() {
+        for place in &map.checkpoints {
+            let here = map.standing(place);
+            let gaps = map
+                .built(MOST_COVER)
+                .map(|it| distance_to(&it, here) - RADIUS);
+            let nearest = gaps.fold(f32::MAX, f32::min);
+            assert!(nearest > -0.05, "{file}: {place:?} is in a wall");
+            assert!(
+                place.height == 0.0 || nearest < 0.5,
+                "{file}: {place:?} floats"
+            );
+            let from_start = here.distance(map.start(0));
+            assert!(from_start > 15.0, "{file}: {place:?} is at the start");
+        }
+    }
+}
+
 #[test]
 fn floating_pieces_float() {
     for (file, map) in every_map() {

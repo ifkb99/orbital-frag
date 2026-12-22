@@ -9,7 +9,9 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{arena, combat, grapple, hammer, items, movement, pak, rules, tally, tuning, weapons};
+use crate::{
+    arena, combat, grapple, hammer, items, movement, pak, rules, tally, trial, tuning, weapons,
+};
 
 /// How often a second machines talk to each other, whatever the [`TickRate`].
 pub const STEPS: u32 = 64;
@@ -87,6 +89,7 @@ pub fn plugin(app: &mut App) {
             combat::plugin,
             weapons::plugin,
             tally::plugin,
+            trial::plugin,
         ))
         // In a fixed order, so that the same inputs always give the same result. The
         // physics step follows in FixedPostUpdate.

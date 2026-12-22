@@ -20,6 +20,7 @@ use orbifrag_core::{
     },
     player::{LocalPlayer, Player},
     simulation::TickRate,
+    trial::Trial,
     tuning::Tuning,
     weapons::Announced,
 };
@@ -36,6 +37,8 @@ pub enum Mode {
     Menu,
     /// Alone, with dummies.
     Solo,
+    /// Alone, against the clock.
+    Trial,
     /// Plays, and lets others join. Browsers can't.
     #[cfg(not(target_family = "wasm"))]
     Host { port: u16 },
@@ -76,7 +79,8 @@ impl Switch {
     }
 }
 
-/// This machine's own settings and map, while the ones of someone else's match are in use.
+/// This machine's own settings and map, while the ones of someone else's match or of the time
+/// trial are in use.
 #[derive(Resource)]
 struct Own(Tuning, Map);
 
@@ -131,7 +135,7 @@ type OfTheMatch = Or<(
     With<LinkOf>,
 )>;
 
-fn switch(world: &mut World) {
+pub fn switch(world: &mut World) {
     /// Updates it takes at most to say goodbye to everyone.
     const PATIENCE: u32 = 10;
 
@@ -188,6 +192,7 @@ fn leave(world: &mut World) {
     join::forget(world);
     net::use_tick_rate(world, TickRate::default());
     world.remove_resource::<Referee>();
+    world.remove_resource::<Trial>();
     world.insert_resource(Hits::default());
     world.insert_resource(Announced::default());
     world.insert_resource(ConnectionStatus::default());
@@ -203,6 +208,19 @@ fn enter(world: &mut World, mode: &Mode) -> Result {
     let port = match mode {
         Mode::Menu => return Ok(()),
         Mode::Solo => None,
+        Mode::Trial => {
+            // The same for everyone, whatever is in the files here.
+            let (map, tuning) = (Map::default(), crate::trial::tuning());
+            world.insert_resource(Trial::new(&map, &tuning));
+            let own = Own(
+                world.resource::<Tuning>().clone(),
+                world.resource::<Map>().clone(),
+            );
+            world.insert_resource(own);
+            world.insert_resource(tuning);
+            world.insert_resource(map);
+            None
+        }
         #[cfg(not(target_family = "wasm"))]
         Mode::Host { port } => Some(*port),
         Mode::Join {

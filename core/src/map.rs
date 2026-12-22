@@ -12,6 +12,7 @@ use crate::{
     items::Item,
     player::RADIUS,
     shapes::{Kind, Part},
+    trial::MOST_CHECKPOINTS,
 };
 
 /// Each field is explained in `map.toml`, where the names are the same.
@@ -33,6 +34,9 @@ pub struct Map {
     pub pak_charge: Vec<Place>,
     #[serde(default)]
     pub pak_refill: Vec<Place>,
+    /// For the time trial. See [`crate::trial`].
+    #[serde(default)]
+    pub checkpoints: Vec<Place>,
     #[serde(default)]
     pub dummies: Vec<Place>,
     /// Runs around this point and the one opposite it.
@@ -193,7 +197,14 @@ impl Map {
             format!("{count} things are too many, the most is {MOST}"),
         );
 
+        let count = self.checkpoints.len();
+        check(
+            count <= MOST_CHECKPOINTS,
+            format!("{count} checkpoints are too many, the most is {MOST_CHECKPOINTS}"),
+        );
+
         let places = (self.starts.iter())
+            .chain(&self.checkpoints)
             .chain(Item::ALL.into_iter().flat_map(|it| self.places(it)))
             .chain(&self.dummies)
             .chain(&self.runner)

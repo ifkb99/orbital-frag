@@ -16,13 +16,14 @@ Controls (Settings, then Keys, changes them)
   Shift             jump pak: a burst where the movement keys point
   Middle click, C   grapple: hold it to hook on to what you aim at
   Right click, F    mag boots on/off
-  Left click        shoot
+  Left click        shoot. Stay clear of the back of a rocket launcher
   1, 2, 3, 4        rocket launcher, shotgun, revolver, sledgehammer. Switching
                     takes 0.5 s
   R                 reload (an empty weapon does it by itself). Rockets go in one
                     at a time, and you can shoot before they're all in
   Q, E              roll, with the boots off
   Tab               scores
+  B, G              time trial: start again, ghost on/off
   Esc               menu
   F11               fullscreen
 
@@ -32,6 +33,10 @@ Things to pick up
   Orange tanks      a second jump pak charge \  one of each, after 5 minutes and then
   Green ring        a faster jump pak refill  /  every 2.5 minutes, under a beam of
                     light. You keep them until you die
+
+Time trial
+  Touch every checkpoint, in any order. The clock starts when you move. The ghost is
+  whoever is just ahead of your best time.
 
 Playing on your own network
   One of you clicks "Host a match". The menu then shows an address, and the others

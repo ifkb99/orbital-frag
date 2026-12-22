@@ -15,7 +15,7 @@ use crate::{
     controls::PlayerInput,
     map::Built,
     player::{EYE_OFFSET, HITBOX, Hitbox, Player},
-    simulation::CurrentTick,
+    simulation::{CurrentTick, TickRate},
     tuning::Tuning,
 };
 
@@ -74,7 +74,8 @@ impl Weapon {
             Self::RocketLauncher => Stats {
                 speed: tuning.rocket_speed,
                 delay: tuning.rocket_delay,
-                recoil: tuning.rocket_recoil,
+                // What would push you back goes out of the back.
+                recoil: 0.0,
                 damage: tuning.rocket_damage,
                 knockback: tuning.rocket_knockback,
                 magazine: tuning.rocket_magazine,
@@ -114,6 +115,11 @@ impl Weapon {
     /// How fast what it fires is, in m/s. 0 hits at once.
     pub fn speed(self, tuning: &Tuning) -> f32 {
         self.stats(tuning).speed
+    }
+
+    /// How much a shot pushes whoever fires it, in m/s.
+    pub fn recoil(self, tuning: &Tuning) -> f32 {
+        self.stats(tuning).recoil
     }
 
     /// Of its pellets or bullets in flight, in m. The shorter, the fewer there are to keep
@@ -267,6 +273,64 @@ impl Gun {
                 began_at: now,
                 done_at: now + takes,
             });
+        }
+    }
+
+    /// What becomes of it in this tick, and whether it shoots. With the hammer it never does.
+    pub fn after(
+        mut self,
+        input: &PlayerInput,
+        now: CurrentTick,
+        dt: f32,
+        tuning: &Tuning,
+    ) -> (Self, bool) {
+        let weapon = input.weapon;
+        self.take_in_hand(weapon, now, tuning);
+        if self.switch.is_none() {
+            self.handle_magazine(input.reload, weapon, now.0, dt, tuning);
+        }
+        if weapon == Weapon::Hammer || !input.fire || !self.can_shoot(weapon, now.0, tuning) {
+            return (self, false);
+        }
+        self.reload = None;
+        let used = &mut self.used[weapon as usize];
+        *used = used.saturating_add(1);
+        let delay = weapon.stats(tuning).delay;
+        self.ready_at_tick = now.0 + (delay / dt).round().max(1.0) as u32;
+        (self, true)
+    }
+
+    /// Seconds until a weapon could shoot, if it's taken in hand now. Also if it has to be
+    /// loaded first.
+    pub fn ready_in(&self, weapon: Weapon, now: CurrentTick, tuning: &Tuning) -> f32 {
+        let in_hand = match self.switch {
+            _ if self.held.is_some_and(|held| held != weapon) => now.after(tuning.weapon_switch),
+            Some(switch) => switch.done_at,
+            None => now.0,
+        };
+        let empty = (self.loaded(weapon, tuning)).is_some_and(|(left, _)| left == 0);
+        let loaded = match self.reload.filter(|it| it.weapon == weapon) {
+            Some(reload) if empty || !weapon.loads_one_by_one() => reload.done_at,
+            None if empty => in_hand + now.count(weapon.stats(tuning).reload),
+            _ => in_hand,
+        };
+        now.seconds_until(in_hand.max(loaded).max(self.ready_at_tick)) as f32
+    }
+
+    /// As if the match ran at [`STEPS`](crate::simulation::STEPS) all along.
+    pub fn in_steps(self, rate: TickRate) -> Self {
+        Self {
+            ready_at_tick: rate.step(self.ready_at_tick),
+            switch: self.switch.map(|it| Switch {
+                began_at: rate.step(it.began_at),
+                done_at: rate.step(it.done_at),
+            }),
+            reload: self.reload.map(|it| Reload {
+                began_at: rate.step(it.began_at),
+                done_at: rate.step(it.done_at),
+                ..it
+            }),
+            ..self
         }
     }
 
@@ -567,16 +631,11 @@ pub fn fire(
 ) {
     for (shooter, input, position, rotation, mut velocity, mut gun, mut in_flight) in &mut players {
         let weapon = input.weapon;
-        let mut handled = *gun;
-        handled.take_in_hand(weapon, *tick, &tuning);
-        if handled.switch.is_none() {
-            handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
-        }
+        let (handled, shoots) = gun.after(input, *tick, time.delta_secs(), &tuning);
         gun.set_if_neq(handled);
-        if weapon == Weapon::Hammer || !input.fire || !gun.can_shoot(weapon, tick.0, &tuning) {
+        if !shoots {
             continue;
         }
-        gun.reload = None;
         let eye = position.0 + rotation.0 * Vec3::Y * EYE_OFFSET;
         let stats = weapon.stats(&tuning);
         let mut ends = Vec::new();
@@ -585,6 +644,9 @@ pub fn fire(
             // They go exactly where you aim, whatever your own speed, as in Quake.
             let volley = Volley::new(weapon, eye, input.look, stats.speed, tick.0);
             in_flight.0.push(volley);
+            if weapon == Weapon::RocketLauncher {
+                blow_back(&targets, &mut hits, shooter, eye, input.look, &tuning);
+            }
         } else {
             let hitboxes = targets.hitboxes();
             let mut victims = Victims::default();
@@ -603,9 +665,6 @@ pub fn fire(
         }
 
         velocity.0 -= input.look * Vec3::NEG_Z * stats.recoil;
-        let used = &mut gun.used[weapon as usize];
-        *used = used.saturating_add(1);
-        gun.ready_at_tick = tick.0 + (stats.delay / time.delta_secs()).round().max(1.0) as u32;
         let shot = Shot {
             shooter,
             weapon,
@@ -616,6 +675,45 @@ pub fn fire(
         if announced.is_new_shot(&shot, tick.0) {
             shots.write(shot);
         }
+    }
+}
+
+/// How far to the side the fire out of the back of a rocket launcher goes. The cosine of the
+/// angle.
+pub const BACKBLAST_WIDE: f32 = 0.85;
+
+/// What the back of a rocket launcher does to whoever is there. Never to the one who fires it,
+/// not even with their back to a wall.
+fn blow_back(
+    targets: &Targets,
+    hits: &mut Hits,
+    shooter: Entity,
+    eye: Vec3,
+    look: Quat,
+    tuning: &Tuning,
+) {
+    /// In m/s, from right behind.
+    const PUSH: f32 = 10.0;
+
+    let back = look * Vec3::Z;
+    for (victim, hitbox) in targets.hitboxes() {
+        let at = hitbox.closest(eye + back * hitbox.middle.distance(eye));
+        let (way, distance) = (at - eye).normalize_and_length();
+        let strength = 1.0 - distance / tuning.rocket_backblast_reach.max(0.01);
+        if victim == shooter
+            || strength <= 0.0
+            || way.dot(back) < BACKBLAST_WIDE
+            || !targets.is_open(eye, at)
+        {
+            continue;
+        }
+        hits.0.push(Hit {
+            victim,
+            attacker: Some(shooter),
+            weapon: Some(Weapon::RocketLauncher),
+            damage: tuning.rocket_backblast * strength,
+            push: back * PUSH * strength,
+        });
     }
 }
 

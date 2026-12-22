@@ -17,6 +17,7 @@ Usage: orbifrag [MODE] [OPTIONS]
 Modes:
   (none)               Choose in the menu
   practice             Play alone, with dummies to shoot at
+  trial                Race against the clock, and the ghosts of bots
   host                 Play, and let others on your network join
   join ADDRESS[:PORT]  Join someone who hosts, such as: join 192.168.1.20
                        The public server: join orbifrag.nyaaa.fun
@@ -51,6 +52,7 @@ fn mode(Options { words, port, .. }: Options) -> Result<Mode, String> {
         ["bench", "join", address] => joining(address, port),
         [] => Ok(Mode::Menu),
         ["practice"] => Ok(Mode::Solo),
+        ["trial"] => Ok(Mode::Trial),
         ["host"] => Ok(Mode::Host { port }),
         ["join", address] => joining(address, port),
         ["join"] => Err("join needs the address of the machine that hosts".into()),
@@ -94,6 +96,7 @@ mod tests {
         };
         assert_eq!(read(""), Ok(Mode::Menu));
         assert_eq!(read("practice"), Ok(Mode::Solo));
+        assert_eq!(read("trial"), Ok(Mode::Trial));
         assert_eq!(read("host"), Ok(Mode::Host { port: 5888 }));
         assert_eq!(read("host --port 7000"), Ok(Mode::Host { port: 7000 }));
         for (line, host) in [
