@@ -15,6 +15,7 @@ pub mod config;
 pub mod controls;
 pub mod grapple;
 pub mod ground;
+pub mod hammer;
 pub mod host;
 pub mod items;
 pub mod logging;

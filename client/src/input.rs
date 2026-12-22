@@ -144,6 +144,7 @@ pub fn read_keys(
         (Action::RocketLauncher, Weapon::RocketLauncher),
         (Action::Shotgun, Weapon::Shotgun),
         (Action::MachineGun, Weapon::MachineGun),
+        (Action::Hammer, Weapon::Hammer),
     ] {
         if actions.just_pressed(action) {
             input.weapon = weapon;

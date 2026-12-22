@@ -363,6 +363,38 @@ fn landing() -> Scene {
     scene
 }
 
+/// Falling past an asteroid with the boots on, and letting go when it says so.
+fn slingshot() -> Scene {
+    let mut scene = Scene::new(&[around(0.0, 40.0)]);
+    let up = around(0.0, 0.0).normalize();
+    let aside = up.any_orthonormal_vector().cross(up);
+    scene.input(0, |input| input.boots = true);
+    scene.set(
+        0,
+        LinearVelocity((aside * 0.85 - up * 0.53).normalize() * 35.0),
+    );
+    scene.note("falling past, boots on");
+    while scene.count(Sound::Closest) == 0 && scene.seconds() < 6.0 {
+        scene.run(1.0 / TICK_RATE);
+    }
+    scene.run(0.2);
+    scene.note("letting go");
+    scene.input(0, |input| input.boots = false);
+    scene.run(1.5);
+    scene
+}
+
+#[test]
+fn a_slingshot_tells_you_when_and_how_well() {
+    let scene = slingshot();
+    assert_eq!(scene.count(Sound::Closest), 1);
+    assert_eq!(scene.count(Sound::Kept), 1);
+    // Running, hopping, falling and a slow burst are none.
+    let scene = landing();
+    assert_eq!(scene.count(Sound::Closest), 0);
+    assert_eq!(scene.count(Sound::Kept), 0);
+}
+
 /// Four machine guns at once, and then someone's rocket comes for you through all of it.
 fn crowd() -> Scene {
     let places =

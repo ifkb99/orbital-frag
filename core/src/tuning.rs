@@ -58,6 +58,11 @@ pub struct Tuning {
     pub machine_gun_recoil: f32,
     pub machine_gun_magazine: f32,
     pub machine_gun_reload: f32,
+    pub hammer_damage: f32,
+    pub hammer_swing: f32,
+    pub hammer_knockback: f32,
+    pub hammer_reach: f32,
+    pub hammer_delay: f32,
     pub health_recovery: f32,
     pub health_for_kill: f32,
     pub health_pack: f32,
@@ -120,12 +125,17 @@ impl Default for Tuning {
             shotgun_magazine: 2.0,
             shotgun_reload: 1.0,
             machine_gun_speed: 180.0,
-            machine_gun_delay: 0.14,
-            machine_gun_damage: 10.0,
-            machine_gun_knockback: 0.75,
-            machine_gun_recoil: 0.85,
-            machine_gun_magazine: 20.0,
+            machine_gun_delay: 0.333,
+            machine_gun_damage: 20.0,
+            machine_gun_knockback: 1.8,
+            machine_gun_recoil: 2.0,
+            machine_gun_magazine: 12.0,
             machine_gun_reload: 1.33,
+            hammer_damage: 2.5,
+            hammer_swing: 10.0,
+            hammer_knockback: 1.2,
+            hammer_reach: 3.0,
+            hammer_delay: 0.8,
             health_recovery: 0.0,
             health_for_kill: 50.0,
             health_pack: 50.0,
@@ -166,6 +176,7 @@ const WEAPONS: &str = "All weapons";
 const ROCKETS: &str = "Rocket launcher";
 const SHOTGUN: &str = "Shotgun";
 const MACHINE_GUN: &str = "Machine gun";
+const HAMMER: &str = "Sledgehammer";
 const HEALTH: &str = "Health";
 const MATCH: &str = "Match";
 const NETWORK: &str = "Network";
@@ -291,6 +302,19 @@ impl Tuning {
                 "How many bullets you can fire before you have to reload. 0 never has to."),
             setting(MACHINE_GUN, "machine_gun_reload", 0.1..=5.0, &mut self.machine_gun_reload,
                 "Seconds that reloading takes."),
+            setting(HAMMER, "hammer_damage", 0.0..=10.0, &mut self.hammer_damage,
+                "Damage for each m/s that it hits with: as fast as you and the other pass each\n\
+                 other, plus hammer_swing if you hit them during a swing. With 2.5, 40 m/s kills\n\
+                 someone with full health."),
+            setting(HAMMER, "hammer_swing", 0.0..=40.0, &mut self.hammer_swing,
+                "Speed that a swing adds, in m/s. Held out in front of you after that, it adds none."),
+            setting(HAMMER, "hammer_knockback", 0.0..=3.0, &mut self.hammer_knockback,
+                "How fast it knocks them away, as a part of the speed it hits with. 1 is all of\n\
+                 it. Below that, whoever hits runs into them."),
+            setting(HAMMER, "hammer_reach", 1.0..=10.0, &mut self.hammer_reach,
+                "How far it reaches from your eyes, in m."),
+            setting(HAMMER, "hammer_delay", 0.1..=3.0, &mut self.hammer_delay,
+                "Seconds between swings."),
             setting(HEALTH, "health_recovery", 0.0..=20.0, &mut self.health_recovery,
                 "How much of your 100 health comes back each second while you're alive.\n\
                  0.0  never\n\

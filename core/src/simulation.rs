@@ -9,7 +9,7 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{arena, combat, grapple, items, movement, pak, rules, tally, tuning, weapons};
+use crate::{arena, combat, grapple, hammer, items, movement, pak, rules, tally, tuning, weapons};
 
 /// How often a second machines talk to each other, whatever the [`TickRate`].
 pub const STEPS: u32 = 64;
@@ -107,7 +107,7 @@ pub fn plugin(app: &mut App) {
                     movement::move_players,
                 )
                     .chain(),
-                (weapons::fire, weapons::fly).chain(),
+                (weapons::fire, weapons::fly, hammer::swing).chain(),
                 (
                     combat::forget_landed_hits.run_if(rules::decides),
                     combat::kill_lost_players.run_if(rules::decides),

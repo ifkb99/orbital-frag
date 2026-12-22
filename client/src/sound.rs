@@ -14,6 +14,7 @@ use orbifrag_core::{
     grapple::Grapple,
     items::{self, Item, Items},
     map::Map,
+    movement,
     pak::Pak,
     player::{Footing, LocalPlayer, Player, RADIUS},
     rules::Phase,
@@ -57,7 +58,7 @@ pub fn listening(app: &mut App) {
                     hear_low_health,
                     hear_items,
                     hear_boots,
-                    hear_the_pull,
+                    (hear_the_pull, hear_slingshots).chain(),
                     hear_landings,
                 ),
                 (
@@ -262,7 +263,8 @@ fn hear_shots(
         let (sound, loudness) = match shot.weapon {
             Weapon::RocketLauncher => (Sound::Rocket, 0.42),
             Weapon::Shotgun => (Sound::Shotgun, 0.38),
-            Weapon::MachineGun => (Sound::MachineGun, 0.2),
+            Weapon::MachineGun => (Sound::MachineGun, 0.3),
+            Weapon::Hammer => (Sound::Swing, 0.3),
         };
         let speed = vary(shot.fired_at);
         if local.contains(shot.shooter) {
@@ -368,6 +370,20 @@ fn hear_hits(
     let me = local.as_ref().map(|local| local.0);
     for event in hurt.read() {
         let to_me = Some(event.victim) == me;
+        if event.weapon == Some(Weapon::Hammer)
+            && let Ok(body) = places.get(event.victim)
+        {
+            // The harder, the louder and deeper.
+            let hard = (event.damage / 100.0).clamp(0.0, 1.0);
+            let loudness = 0.25 + 0.3 * hard;
+            speakers.play_at(
+                Sound::Smash,
+                body.translation,
+                loudness,
+                GUN_REACH,
+                1.2 - 0.35 * hard,
+            );
+        }
         if event.killed {
             if to_me {
                 speakers.tell(Sound::Death, None, 0.45, 1.0);
@@ -531,6 +547,81 @@ fn hear_the_pull(
     hum.loudness += (wanted - hum.loudness) * part;
     if let Some((_, pitch)) = pulled {
         hum.levels.set_speed(pitch);
+    }
+}
+
+/// Seconds until someone who falls past an asteroid is as close to it as they'll get. None if
+/// they already were, or if they'll hit the ground first. All of it is seen from the middle of
+/// the ball that the ground is part of there.
+fn closest_in(radius: f32, height: f32, velocity: Vec3, up: Vec3, pull: f32) -> Option<f32> {
+    let closing = -velocity.dot(up);
+    let sideways = velocity.reject_from(up).length_squared();
+    // What flying straight on past a ball does to the height, less what the boots take back.
+    let slows = sideways / (radius + height) - pull;
+    let deepest = closing * closing / (2.0 * slows);
+    (closing > 0.0 && slows > 0.0 && deepest < height).then(|| closing / slows)
+}
+
+/// The note for letting go at this speed, compared to the lowest. Only ones that go with the
+/// music, and higher ones for more speed.
+fn kept_note(speed: f32) -> f32 {
+    /// In m/s between two notes.
+    const APART: f32 = 5.0;
+    /// Semitones above A, without any that sound wrong.
+    const NOTES: [f32; 8] = [0.0, 3.0, 5.0, 7.0, 10.0, 12.0, 15.0, 17.0];
+
+    let which = ((speed - SLINGSHOT) / APART).max(0.0) as usize;
+    (NOTES[which.min(NOTES.len() - 1)] / 12.0).exp2()
+}
+
+/// In m/s. Slower than this, it's just a hop.
+const SLINGSHOT: f32 = 15.0;
+
+/// When to turn the boots off while falling past an asteroid, and how fast you were when you
+/// did. Only your own.
+fn hear_slingshots(
+    player: Option<
+        Single<
+            (&Position, &LinearVelocity, &Footing, &Grapple),
+            (With<LocalPlayer>, Without<Dead>),
+        >,
+    >,
+    field: AsteroidField,
+    controls: Res<Controls>,
+    tuning: Res<Tuning>,
+    mut boots_were_on: Local<bool>,
+    // The asteroid it already told you about, until you leave it.
+    mut told: Local<Option<Entity>>,
+    mut speakers: Speakers,
+) {
+    /// In seconds. About as long as it takes to hear it and press the button.
+    const EARLY: f32 = 0.2;
+
+    let let_go = std::mem::replace(&mut *boots_were_on, controls.boots) && !controls.boots;
+    let flying = player.filter(|it| it.2.0.is_none() && it.3.hook.is_none());
+    let Some((position, velocity, ..)) = flying.map(Single::into_inner) else {
+        *told = None;
+        return;
+    };
+    let speed = velocity.length();
+    if speed < SLINGSHOT {
+        return;
+    }
+    if let_go {
+        speakers.play(Sound::Kept, 0.24, kept_note(speed));
+    }
+    let Some(here) = field.attraction(position.0).filter(|_| controls.boots) else {
+        return;
+    };
+    if told.is_some_and(|it| it != here.asteroid) {
+        *told = None;
+    }
+    let pull = movement::pull(&here, &tuning);
+    let height = here.height - RADIUS;
+    let soon = closest_in(here.radius + RADIUS, height, velocity.0, here.up, pull);
+    if told.is_none() && soon.is_some_and(|it| it < EARLY) {
+        *told = Some(here.asteroid);
+        speakers.play(Sound::Closest, 0.3, 1.0);
     }
 }
 
@@ -1049,6 +1140,53 @@ mod tests {
             let pass = [(0.5, -20.0, false), (0.5, 20.0, false)];
             assert_eq!(steps(&pass, fps), [], "at {fps}");
         }
+    }
+
+    /// The boots pull harder further down, so this follows a real fall, not only the formula.
+    #[test]
+    fn the_closest_point_is_known_in_time() {
+        let (radius, step) = (30.0_f32, 1.0 / 256.0);
+        let pull = |height: f32| 25.0 * radius / (radius + height);
+        for (speed, aside) in [(30.0, 70.0), (40.0, 58.0), (50.0, 52.0)] {
+            let mut place = Vec3::new(-100.0, aside, 0.0);
+            let mut velocity = Vec3::X * speed;
+            let (mut told, mut time) = (None, 0.0);
+            loop {
+                let (up, away) = place.normalize_and_length();
+                let height = away - radius;
+                assert!(height > 0.0, "{speed} m/s, {aside} m aside: hit the ground");
+                if velocity.dot(up) >= 0.0 {
+                    break;
+                }
+                let soon = closest_in(radius, height, velocity, up, pull(height));
+                if told.is_none() && soon.is_some_and(|it| it < 0.2) {
+                    told = Some(time);
+                }
+                velocity -= up * pull(height) * step;
+                place += velocity * step;
+                time += step;
+            }
+            let early = time - told.expect("never told");
+            assert!(
+                (0.1..0.3).contains(&early),
+                "{early} s early at {speed} m/s"
+            );
+        }
+        // Falling straight down, and already on the way up again.
+        assert_eq!(
+            closest_in(30.0, 10.0, Vec3::NEG_Y * 30.0, Vec3::Y, 20.0),
+            None
+        );
+        let leaving = Vec3::new(40.0, 5.0, 0.0);
+        assert_eq!(closest_in(30.0, 10.0, leaving, Vec3::Y, 20.0), None);
+    }
+
+    #[test]
+    fn letting_go_faster_sounds_higher() {
+        let notes = [15.0, 21.0, 26.0, 31.0, 36.0, 41.0].map(kept_note);
+        assert_eq!(notes[0], 1.0);
+        assert!(notes.is_sorted_by(|a, b| a < b), "{notes:?}");
+        assert!(kept_note(500.0) < 3.0);
     }
 
     #[test]

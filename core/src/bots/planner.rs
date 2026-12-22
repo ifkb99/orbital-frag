@@ -602,7 +602,13 @@ impl Thought<'_> {
         };
         // Whoever crosses their view quickly is hard to hit.
         let crossing = (body.velocity - fight.velocity).reject_from(way).length();
-        too_close + too_far + cover - crossing.min(20.0) * 0.04
+        // But whoever charges wants to meet them.
+        let crossing = if fight.near < 1.0 {
+            0.0
+        } else {
+            crossing.min(20.0)
+        };
+        too_close + too_far + cover - crossing * 0.04
     }
 
     /// With nothing to pull or push it, everything that happens for a while is a straight

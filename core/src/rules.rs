@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     combat::{Armor, Dead, FULL_HEALTH, Health, Referee},
     grapple::Grapple,
+    hammer::Hammer,
     map::Map,
     pak::Pak,
     player::{self, Appeared, Player, SpawnPoint},
@@ -193,6 +194,7 @@ pub fn start_afresh(
             &mut InFlight,
             &mut Pak,
             &mut Grapple,
+            &mut Hammer,
             &mut Appeared,
         ),
         With<Player>,
@@ -212,6 +214,7 @@ pub fn start_afresh(
         mut in_flight,
         mut pak,
         mut grapple,
+        mut hammer,
         mut seen,
     ) in &mut players
     {
@@ -223,6 +226,7 @@ pub fn start_afresh(
         *in_flight = InFlight::default();
         *pak = Pak::default();
         *grapple = Grapple::default();
+        *hammer = Hammer::default();
         seen.0 = tick.0;
         commands.entity(player).remove::<Dead>();
     }

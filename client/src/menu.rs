@@ -61,8 +61,13 @@ const KEY_LINES: [(&[Action], &str); 11] = [
     (&[Action::Boots], "mag boots on/off"),
     (&[Action::Fire], "shoot"),
     (
-        &[Action::RocketLauncher, Action::Shotgun, Action::MachineGun],
-        "rocket launcher, shotgun, machine gun",
+        &[
+            Action::RocketLauncher,
+            Action::Shotgun,
+            Action::MachineGun,
+            Action::Hammer,
+        ],
+        "rocket launcher, shotgun, machine gun, sledgehammer",
     ),
     (&[Action::Reload], "reload"),
     (

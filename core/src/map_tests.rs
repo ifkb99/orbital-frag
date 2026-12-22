@@ -497,6 +497,8 @@ fn shots_do_not_go_through_walls() {
         game.run(0.5);
         let target = *game.app.world().get::<Position>(dummy).unwrap();
         game.aim(target.0 - game.eye());
+        // Long enough for a hammer to get there too, if nothing were in the way.
+        game.tune(|tuning| tuning.hammer_reach = 20.0);
         game.input(|input| (input.fire, input.weapon) = (true, weapon));
         game.run(1.5);
         let health = game.app.world().get::<Health>(dummy).unwrap().0;

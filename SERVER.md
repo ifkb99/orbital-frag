@@ -145,6 +145,14 @@ Each weapon has the same kinds of settings, with the prefix `rocket_`, `shotgun_
 - `_magazine`: shots before reloading. 0 never has to.
 - `_reload`: seconds to reload. Rockets go in one at a time.
 
+The sledgehammer works differently:
+
+- `hammer_damage`: damage for each m/s it hits with, which is how fast you and the other pass each other.
+- `hammer_swing`: speed that a swing adds to that. Held out after the swing, it adds none.
+- `hammer_knockback`: how fast it knocks them away, as a part of the speed it hits with.
+- `hammer_reach`: how far it reaches, in m.
+- `hammer_delay`: seconds between swings.
+
 And some of their own:
 
 - `rocket_self_damage`: how much of its damage your own rocket does to you. 0.3 is 30%.

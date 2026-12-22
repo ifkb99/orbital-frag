@@ -32,6 +32,8 @@ pub enum Weapon {
     RocketLauncher,
     Shotgun,
     MachineGun,
+    /// Everything it does is in [`hammer`](crate::hammer).
+    Hammer,
 }
 
 /// The numbers of one weapon, from the settings.
@@ -51,13 +53,19 @@ struct Stats {
 }
 
 impl Weapon {
-    pub const ALL: [Self; 3] = [Self::RocketLauncher, Self::Shotgun, Self::MachineGun];
+    pub const ALL: [Self; 4] = [
+        Self::RocketLauncher,
+        Self::Shotgun,
+        Self::MachineGun,
+        Self::Hammer,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::RocketLauncher => "Rocket launcher",
             Self::Shotgun => "Shotgun",
             Self::MachineGun => "Machine gun",
+            Self::Hammer => "Sledgehammer",
         }
     }
 
@@ -90,6 +98,16 @@ impl Weapon {
                 magazine: tuning.machine_gun_magazine,
                 reload: tuning.machine_gun_reload,
             },
+            // It fires nothing, and how hard it hits depends on more than settings.
+            Self::Hammer => Stats {
+                speed: 0.0,
+                delay: tuning.hammer_delay,
+                recoil: 0.0,
+                damage: 0.0,
+                knockback: 0.0,
+                magazine: 0.0,
+                reload: 0.0,
+            },
         }
     }
 
@@ -105,6 +123,7 @@ impl Weapon {
             Self::RocketLauncher => f32::INFINITY,
             Self::Shotgun => 80.0,
             Self::MachineGun => 160.0,
+            Self::Hammer => 0.0,
         }
     }
 
@@ -113,7 +132,7 @@ impl Weapon {
     pub fn loads_one_by_one(self) -> bool {
         match self {
             Self::RocketLauncher => true,
-            Self::Shotgun | Self::MachineGun => false,
+            Self::Shotgun | Self::MachineGun | Self::Hammer => false,
         }
     }
 
@@ -121,6 +140,7 @@ impl Weapon {
         match self {
             Self::Shotgun => PELLETS,
             Self::RocketLauncher | Self::MachineGun => 1,
+            Self::Hammer => 0,
         }
     }
 
@@ -128,7 +148,7 @@ impl Weapon {
     fn direction(self, look: Quat, projectile: usize, tuning: &Tuning) -> Vec3 {
         match self {
             Self::Shotgun => pellet_direction(look, projectile, tuning.shotgun_spread),
-            Self::RocketLauncher | Self::MachineGun => look * Vec3::NEG_Z,
+            Self::RocketLauncher | Self::MachineGun | Self::Hammer => look * Vec3::NEG_Z,
         }
     }
 }
@@ -193,6 +213,16 @@ impl Gun {
             return 0.0;
         }
         (self.switch).map_or(1.0, |it| part_done(it.began_at, it.done_at, now))
+    }
+
+    /// Whether the last shot or swing was long enough ago.
+    pub fn is_ready(&self, now: u32) -> bool {
+        now >= self.ready_at_tick
+    }
+
+    /// Nothing can shoot or swing before this tick.
+    pub fn wait_until(&mut self, tick: u32) {
+        self.ready_at_tick = self.ready_at_tick.max(tick);
     }
 
     /// Starts or finishes switching weapons. Switching back takes just as long.
@@ -444,12 +474,23 @@ pub struct Targets<'w, 's> {
 }
 
 impl Targets<'_, '_> {
-    fn hitboxes(&self) -> Vec<(Entity, Hitbox)> {
+    pub fn hitboxes(&self) -> Vec<(Entity, Hitbox)> {
         (self.players.iter())
             .map(|(player, position, rotation, input)| {
                 (player, Hitbox::new(position.0, rotation.0, input.look))
             })
             .collect()
+    }
+
+    /// Whether nothing solid is between two places. Players don't count.
+    pub fn is_open(&self, from: Vec3, to: Vec3) -> bool {
+        let filter = SpatialQueryFilter::default();
+        let solid = |entity| !self.bodies.contains(entity);
+        Dir3::new_and_length(to - from).map_or(true, |(direction, distance)| {
+            (self.space)
+                .cast_ray_predicate(from, direction, distance, true, &filter, &solid)
+                .is_none()
+        })
     }
 
     /// The first thing a line meets: anything solid, or someone other than `shooter`. Bodies
@@ -532,7 +573,7 @@ pub fn fire(
             handled.handle_magazine(input.reload, weapon, tick.0, time.delta_secs(), &tuning);
         }
         gun.set_if_neq(handled);
-        if !input.fire || !gun.can_shoot(weapon, tick.0, &tuning) {
+        if weapon == Weapon::Hammer || !input.fire || !gun.can_shoot(weapon, tick.0, &tuning) {
             continue;
         }
         gun.reload = None;

@@ -537,6 +537,8 @@ fn watch_a_bot(tick_rate: u32, dedicated: bool, trouble: Trouble) {
     let mut game = Match::at(tick_rate, dedicated, 2, trouble);
     let players = if dedicated { 3 } else { 4 };
     let world = game.machines[0].world_mut();
+    // Many shots, to have many to compare.
+    world.resource_mut::<Tuning>().machine_gun_delay = 0.14;
     world.run_system_cached(host::add_bot).unwrap();
     // It only presses what it's told to here.
     let mut planners = world.query_filtered::<Entity, With<Planner>>();
@@ -1667,7 +1669,8 @@ fn four_people_shooting_do_not_flood_the_network() {
         let mut game = Match::at(tick_rate, true, 4, BAD_WIFI);
         let mut tuning = game.machines[0].world_mut().resource_mut::<Tuning>();
         tuning.shotgun_speed = pellet_speed;
-        // The worst case: nobody ever has to stop.
+        // The worst case: many bullets, and nobody ever has to stop.
+        tuning.machine_gun_delay = 0.14;
         tuning.shotgun_magazine = 0.0;
         tuning.machine_gun_magazine = 0.0;
         for guest in 1..=4 {
@@ -1704,7 +1707,7 @@ fn four_people_shooting_do_not_flood_the_network() {
         if weapon == Some(Weapon::MachineGun) {
             let names = [1, 2, 3, 4].map(|guest| game.own_name(guest));
             // Each flies 160 m. Most of what four can have in flight at once.
-            let tuning = Tuning::default();
+            let tuning = game.machines[0].world().resource::<Tuning>();
             let each = 160.0 / tuning.machine_gun_speed / tuning.machine_gun_delay;
             assert!(
                 in_flight as f32 > 4.0 * each * 0.75,
@@ -2434,5 +2437,44 @@ fn a_whole_match_goes_the_same_for_everyone() {
                 assert_eq!(out, lives == 0, "{name} on {i}");
             }
         }
+    }
+}
+
+/// Flying at someone with the hammer held out, once as the host, and once as someone who joined.
+#[test]
+fn a_hammer_hits_the_same_for_everyone_on_a_bad_connection() {
+    const SPEED: f32 = 20.0;
+    for attacker in 0..2 {
+        let mut game = Match::new(false, 1, BAD_WIFI);
+        let names = ["Player 1", "Player 2"];
+        let (me, target) = (names[attacker], names[1 - attacker]);
+        // High above everything, floating.
+        let middle = test_map().middle;
+        let there = middle + (test_map().start(0) - middle).normalize() * 200.0;
+        for machine in 0..2 {
+            game.control(machine, |controls| controls.boots = false);
+        }
+        game.control(attacker, |controls| controls.weapon = Weapon::Hammer);
+        game.place(target, there, Vec3::ZERO);
+        game.place(me, there - Vec3::X * 30.0, Vec3::ZERO);
+        game.aim(attacker, Vec3::ZERO, Vec3::X);
+        game.run(1.0);
+        game.place(me, there - Vec3::X * 30.0, Vec3::X * SPEED);
+        game.control(attacker, |controls| controls.fire = true);
+        game.run(2.5);
+        let shown = [game.shown(0).clone(), game.shown(1).clone()];
+        let lost = FULL_HEALTH - game.get::<Health>(0, target).unwrap().0;
+        // A guest's clock is ahead of the host's, so at the same moment for both.
+        let tick = game.tick(0).min(game.tick(1));
+        let places = [0, 1].map(|machine| {
+            let trace = &game.machines[machine].world().resource::<Trace>().0;
+            trace[&tick][target]
+        });
+        println!("{me} hits for {lost}, and {target} ends up at {places:?}");
+        assert_eq!(shown[0].hurt.len(), 1);
+        assert_eq!(shown[0].hurt, shown[1].hurt);
+        assert!((lost - SPEED * Tuning::default().hammer_damage).abs() < 1.5);
+        assert!(places[0].distance(there) > 10.0, "it knocks them away");
+        assert!(places[0].distance(places[1]) < 1.5);
     }
 }
