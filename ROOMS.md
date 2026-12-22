@@ -1,0 +1,215 @@
+# Rooms with invite links: the plan
+
+Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Nothing is built yet.
+
+**The question:** does one link get a friend into your match within a minute, in the browser and in the desktop game?
+
+**Not in it:** private rooms, waiting in a queue, servers on several machines, other people's servers in the list, accounts.
+
+## What players see
+
+- **The page** has "Play online", which picks a room for you, and under it the whole server: every room with its map, people and bots, and how
+  many are playing in all.
+- **A link** such as `https://orbifrag.nyaaa.fun/?room=vesta` opens the same page, with that room on top and one big button, "Join Vesta". So
+  whoever follows it sees everything that's going on. It still takes that click: browsers only allow sound and catching the mouse after one.
+- **Rooms are named after real asteroids:** Ceres, Vesta, Pallas, Juno and so on. Not after maps, because a room changes its map.
+- **After each match, the room votes** on the next map.
+- **In a room,** the browser's address bar is the link. The pause menu has "Copy invite link", in the desktop game too.
+- **The desktop game** has the same list, and takes the same link in three ways:
+  1. pasted into the box where the address goes now;
+  2. typed after its name: `orbifrag join "https://orbifrag.nyaaa.fun/?room=vesta"`;
+  3. clicked: "Open in the installed game" on the page. Windows and Linux first, then Macs.
+- There's one kind of link for everyone. Whoever gets it may not have the game, and then the page is the right place.
+
+The list doesn't show ping. All rooms are on one machine, so it would be the same for each.
+
+## How it works
+
+```
+page or desktop game
+  ├ which rooms are there? ─┐
+  ├ a ticket for this room ─┴→ nginx → the doorman ── starts, stops and listens to ──→ rooms
+  └ the match itself, UDP ───────────────────────────────────────────────────────────→ straight to the room
+```
+
+**A room** is a server program of its own, with one match and its own ports. One that crashes takes no other room with it, and
+the system spreads them over the cores.
+
+**The doorman** is one small program without a game in it. It does everything around joining:
+
+- It opens and closes rooms, and starts one again that crashed.
+- It knows them all: map, people, bots, places. The rooms tell it, and it answers with the list.
+- It picks the room for "Play online", and hands out the tickets. A ticket already says which address to go to and holds the keys, so
+  **the ticket is the routing**. Places it just gave away count as taken for a short while, so that friends who click together fit.
+
+**No packet router.** The doorman never sees a packet of a match. A router in the middle would have to receive and send every one again, which costs
+the most on exactly the small machines we want to support, adds delay, and hides from the rooms who is who. Browsers' packets are encrypted,
+so it couldn't even read them. What it would give us is one open port instead of two for each room. That isn't worth it.
+
+**Balancing and handing out tickets aren't separate programs either.** Both need to know the same thing: which rooms there are and who's in them.
+
+### When rooms come and go
+
+In `server.toml`, only read by the server:
+
+```toml
+# How many rooms are always open, and how many there can be at most.
+rooms_min = 1
+rooms_max = 4
+```
+
+- **Play online:** the open room with the most people and a free place. Bots don't count, as they make room. With nobody anywhere it's the first
+  one, so that the next person ends up in the same one.
+- **All full:** another opens, with the next free name and the next map in the list. At the maximum, the page says that everything is full.
+- **Players can't open rooms.** That only happens when the others are full. To play another map, they vote for it.
+- **A link to a room that's full or gone** opens the page and says so, with the other rooms below.
+- **Empty for 5 minutes, and more than the minimum are open:** it closes. Never with people in it, and nobody is ever moved.
+- `rooms_max = 1` starts no doorman: it's the one program it is today, for the smallest machines.
+- A server without a website stays at one room, because joining by address needs no tickets and no doorman. That's for playing at home.
+
+These two aren't ordinary settings: those are sent to everyone who joins, and nobody else needs these. The file is read twice, once for
+each kind, and saving the settings from the game must keep the lines it doesn't know.
+
+### Maps and the vote
+
+All five are on offer: **Arch** (a working title for `map.toml`), Slingshot, Leviathan, Shoal and Two Worlds. They're built into the program, so that hosting from
+the game has them too. As before, `settings/map.toml` replaces Arch. The name stays out of `Map`, which decides which ghosts count.
+
+The vote is the one in `MAPS.md`: during the 12 s of results, everyone picks a map with a key. Most votes win, and a tie is drawn. Bots don't vote. If nobody does, the
+next map in the list comes. The new one loads before the countdown. The map just played can be picked again.
+
+### Ports
+
+Two UDP ports for each room, from 5888: the game's, and the next one for browsers. Four rooms are 5888 to 5895. The doorman uses TCP 5890, where tickets
+come from today, so nginx and older desktop games need nothing new: without a room, a ticket is for quick play.
+
+Votes and `bot_plans` go over the network, so `PROTOCOL` is `..0019` now, and desktop games have to update once. The menu already offers that.
+
+## Small computers
+
+Measured on 22 December on the development PC, five empty servers at once, in an optimized build from the day before:
+
+| | Each |
+|---|---|
+| Start until it listens | about 20 ms (100 the first time) |
+| Processor, empty | 4 to 5% of a core |
+| Memory of its own | 10 MB, and about 45 MB that they share |
+| Processor, 7 bots and 1 person (measured before) | 12% of a core |
+
+So 16 busy rooms would be about two cores of that PC, and what an empty room costs matters most. Three things follow:
+
+- **Rooms close when empty,** and `rooms_min = 0` is allowed: with 20 ms, the first one can open when someone wants to play.
+- **Bots take turns planning.** (built) Planning is what costs a server most. Bots already took turns, but one without a plan made one at once, so at the start
+  of a match all eight did in the same tick. Now `bot_plans` in `server.toml` says how many can, 2 unless you change it. Measured on the development PC with 8
+  bots, where a tick may take 15.6 ms:
+
+  | Plans in one tick, at most | Slowest tick | On average |
+  |---|---|---|
+  | Before: all 8 | 14 to 20 ms | 1.4 ms |
+  | 2 | 4.5 ms | 1.4 ms |
+  | 1 | 4 ms | 1.4 ms |
+
+  It evens out the work, and doesn't make it less. If a Raspberry Pi needs less on average too, bots have to plan less often, or there have to be fewer of them.
+- **We measure the slowest ticks,** not only the average, and on a small computer too.
+
+**Restructuring the server into separate parts for packets and for the game?** Still no, also for 16 rooms. Bevy already keeps data in tables by kind, with separate
+stages for receiving, bots, the game and sending. Factorio gains from more because it has a huge number of things to update. We have 8 players and some
+rockets, and spreading a tick over threads took longer than the work itself. Many rooms are many small jobs, which separate programs already spread well. Worth asking again if
+a match gets far more than 8 players, or if a tick is slow without bots.
+
+## Steps
+
+Each ends with something that works, and is tested here.
+
+### 1. Bots take turns (built)
+
+`bot_plans` in `server.toml`, 2 unless you change it. A bot whose regular turn it is goes first, then those without a plan. A bot alone does exactly what
+it did.
+
+### 2. The map vote
+
+- In every match with others in it, also one hosted from the game. `map NAME` does it for admins.
+- Tests: most votes win, one vote for each person, whoever leaves takes theirs along, nobody votes, and the new map reaches everyone before the countdown.
+  Every map loads without problems, and bots play a match on it.
+
+### 3. The doorman and its rooms
+
+- The same program, `orbifrag-server`. The doorman starts itself again for each room, gives it its map, ports and key, and hears from it who's there. The key
+  never goes on the command line, where other programs could read it.
+- `server.toml` ships with 1 room, 4 at most. For trying things here, the root `compose.yml` has five rooms open, one on each map.
+- When the doorman stops, so do its rooms, with a goodbye to the players. Without it for any other reason, they stop too, so that none is left behind.
+- Tests: rooms open when full, close when empty, never go over the maximum, and come back after a crash. Two people who ask at the same moment get the same room.
+
+### 4. The page
+
+- The list, quick play, links, the address bar. `nginx.conf` passes on the list like the tickets, with the same limit for each visitor.
+- "Try again" and the reload after an update stay in the same room.
+- Tested in a real browser, not only compiled.
+
+### 5. Links in the desktop game: paste, type, copy
+
+- **Pasting doesn't work in the game at all today:** `bevy_egui`'s clipboard is switched off. Switch it on for the desktop and
+  see what it adds to the download. In the browser, the page can copy.
+- One function reads what was typed: a link, a website's name, or an address. `look_up` takes anything with `:` for an address now, so
+  a link fails.
+- The room is remembered for "Try again". "Update and restart" already passes on what was typed after the name, and gets the link
+  from the menu too, so that an update doesn't lose the room.
+- The room list in the menu. "Join" by address stays, for playing at home.
+- If the room runs another version, the game says "Update first", because the list has the protocol.
+
+### 6. Links you can click: Windows and Linux
+
+- The page's button opens `orbifrag://orbifrag.nyaaa.fun/?room=vesta`. The game tells the system that it opens those: in the
+  registry for this user on Windows, and with a `.desktop` file on Linux. No admin rights. It checks at every start, in case the
+  folder moved. Only downloaded versions do this, and a setting turns it off and takes it back.
+- **The game already runs:** the second one passes the link on and quits. A lock file says that one is running, and a file next to it
+  holds the link. Only for clicked links, so that two copies on one computer still work.
+- **Any website can use such a link,** so the game trusts nothing in it: a website's name and a room, and nothing else. During a match it asks first,
+  and for any other website than ours it always asks, with the name.
+- The page can't know if the game is installed, so the button says "Start the game once first".
+- **Like Zoom:** once you've used the button, the page offers "Always open links in the game". From then on it tries that as soon as
+  a link opens, and "Play in the browser" stays there in case nothing happens. The browser asks for permission first, and some may still
+  want a click, so this has to be tried in each.
+- Not a small web server inside the game that the page talks to. Zoom did that on Macs, and in 2019 it turned out that any website could use it to
+  put people into a call.
+
+### 7. Links you can click: Macs
+
+A step of its own, because it's the most work and it can't be tried here. A Mac only gives links to a real app (`Orbifrag.app`), and passes them
+to the running program instead of the command line. So the download changes from a bare program to an app, with its settings beside it, and so
+do `find_folder` and the updater, which has to bring older downloads along. The library for windows, winit, leaves room for this and has an example.
+**Doubt: high,** as Apple hasn't checked the app, and macOS treats such apps differently. Until then, Macs paste the link, and **the rest is released without waiting for this.**
+
+### 8. A server for small computers
+
+- A server to download, for ordinary PCs and for ARM, and the Docker image for both. Today there's only the image, for ordinary PCs.
+- **The smallest is a Raspberry Pi 4.** Measured on a real one: one room with 7 bots and a person, the average and the slowest ticks. Nobody here has one connected,
+  so it needs yours, or someone's who tries it.
+
+### 9. The real server
+
+**The ports have to be open before the version with rooms goes live.** Otherwise the second room opens where nobody can reach it. The deploy key can't
+change `compose.yml`, so this needs you once:
+
+1. See what the VPS can carry: `nproc`, `free -m`, `docker stats`, and the slowest ticks with 7 bots.
+2. Open UDP 5888 to 5895, if the provider has a firewall.
+3. Copy the new `compose.yml` and run `docker compose up -d`, which ends the match being played. It also works with the old version.
+
+Until that's done, `rooms_max = 1` in `settings/server.toml` on the VPS keeps everything as it is today.
+
+## What only people can tell
+
+- Send the link to someone who has never played. Are they in within a minute, without help?
+- Open the page on a phone: does the list read well?
+- Click a link on Windows, on Linux and, after step 7, on a Mac.
+- Do two people who both press "Play online" end up together?
+
+## Decided
+
+- One room at first and four at most, in the `server.toml` that everyone gets. Five for testing here.
+- Rooms change maps by a vote after each match. Players can't open rooms; a new one opens only when the others are full.
+- A link shows the whole server, not only its room.
+- All five maps are on offer, also on the real server. They can get better later.
+- The first map is called Arch, for now.
+- Releasing doesn't wait for links you can click on Macs.
+- Bots take turns planning, 2 in a tick unless the server says otherwise. The smallest computer for a server is a Raspberry Pi 4.

@@ -184,6 +184,9 @@ And some of their own:
   playing change at once. Each bot also has a habit, which is in its name: the **Grudge Bot** goes for whoever killed
   it last, the **Brawler** likes the shotgun and being close, the **Marksman** the revolver and keeping its
   distance, the **Careful** one heals early, and the **Rocket Bot** likes rockets.
+- `bot_plans`: how many bots can plan their next moves in the same tick, at most. Planning is what costs a server
+  most. Each bot has a turn of its own 8 times a second, so this only matters when many need a plan at once, as at the
+  start of a match. 1 suits the smallest computers: then the last of eight bots starts moving an eighth of a second later.
 - `match_minutes`: the longest a match lasts (next match). Then most lives wins, then most kills. 0 is no limit.
 - `countdown`: seconds to warm up once there are two players.
 - `results_delay`: seconds the results stay up before the next match.

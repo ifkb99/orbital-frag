@@ -75,6 +75,7 @@ pub struct Tuning {
     pub bots: f32,
     pub bot_mode: f32,
     pub bot_level: f32,
+    pub bot_plans: f32,
     pub match_minutes: f32,
     pub countdown: f32,
     pub results_delay: f32,
@@ -149,6 +150,7 @@ impl Default for Tuning {
             bots: 4.0,
             bot_mode: 0.0,
             bot_level: 2.0,
+            bot_plans: 2.0,
             match_minutes: 10.0,
             countdown: 5.0,
             results_delay: 12.0,
@@ -373,6 +375,10 @@ impl Tuning {
                  1  easy: slow and unsteady, and keeps fighting when hurt\n\
                  2  middle: shoots rockets at your feet, and backs off when hurt\n\
                  3  hard: quicker and steadier, and hides to reload when hurt"),
+            setting(MATCH, "bot_plans", 1.0..=8.0, &mut self.bot_plans,
+                "How many bots can plan their next moves in the same tick, at most. Planning is\n\
+                 what costs a server most. When many bots start at once, more means that they get\n\
+                 going sooner, and fewer that a slow computer keeps up. 1 suits the smallest ones."),
             setting(MATCH, "match_minutes", 0.0..=30.0, &mut self.match_minutes,
                 "How long a match lasts at most, from the next one on. Then whoever has the most\n\
                  lives wins, and after that the most kills. 0 means no limit."),

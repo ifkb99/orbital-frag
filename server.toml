@@ -253,6 +253,11 @@ bot_mode = 0.0
 # 3  hard: quicker and steadier, and hides to reload when hurt
 bot_level = 2.0
 
+# How many bots can plan their next moves in the same tick, at most. Planning is
+# what costs a server most. When many bots start at once, more means that they get
+# going sooner, and fewer that a slow computer keeps up. 1 suits the smallest ones.
+bot_plans = 2.0
+
 # How long a match lasts at most, from the next one on. Then whoever has the most
 # lives wins, and after that the most kills. 0 means no limit.
 match_minutes = 10.0
