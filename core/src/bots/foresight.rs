@@ -8,6 +8,7 @@ use crate::{
     arena::{Asteroid, Attraction, FLAT_ENOUGH, REACH, Rebuilt, strongest},
     controls::PlayerInput,
     grapple::{ARRIVED, Grapple},
+    ground::Ground,
     map::Built,
     movement,
     pak::Pak,
@@ -19,8 +20,8 @@ use crate::{
 /// Everything solid, where it can be asked quickly.
 #[derive(Resource, Default, Clone)]
 pub struct Terrain {
-    /// With their middle and their radius.
-    pub asteroids: Vec<(Entity, Vec3, f32)>,
+    /// With their middle and their shape.
+    pub asteroids: Vec<(Entity, Vec3, Ground)>,
     built: Vec<Piece>,
     /// The ball around each of them, in the same order. Looking at all of them in every step
     /// of looking ahead is quicker this way, without the rest of each in between.
@@ -48,10 +49,15 @@ pub fn survey(
         return;
     }
     terrain.asteroids = (asteroids.iter())
-        .map(|(entity, position, asteroid)| (entity, position.0, asteroid.radius))
+        .map(|(entity, position, asteroid)| (entity, position.0, asteroid.ground))
         .collect();
-    // So that a bot decides the same in every run.
-    (terrain.asteroids).sort_by(|a, b| b.2.total_cmp(&a.2).then(a.1.x.total_cmp(&b.1.x)));
+    // So that a bot decides the same in every run. Stretched ones come last, because most
+    // questions are answered before it takes a look at those.
+    (terrain.asteroids).sort_by(|a, b| {
+        (b.2.is_ball().cmp(&a.2.is_ball()))
+            .then(b.2.radius.total_cmp(&a.2.radius))
+            .then(a.1.x.total_cmp(&b.1.x))
+    });
     terrain.built = (built.iter())
         .map(|(position, rotation, collider)| {
             let bounds = collider.aabb(position.0, *rotation, 0.0);
@@ -90,6 +96,13 @@ impl Terrain {
         strongest(self.asteroids.iter().copied(), from)
     }
 
+    /// The middle and the shape of one of them.
+    pub fn shape_of(&self, asteroid: Entity) -> Option<(Vec3, Ground)> {
+        (self.asteroids.iter())
+            .find(|it| it.0 == asteroid)
+            .map(|it| (it.1, it.2))
+    }
+
     /// Whether a ball fits there.
     pub fn is_free(&self, at: Vec3, radius: f32) -> bool {
         self.touching(at, radius).next().is_none()
@@ -98,11 +111,12 @@ impl Terrain {
 
     /// Whether someone who flies that far in a straight line doesn't touch anything.
     pub fn is_clear(&self, from: Vec3, direction: Vec3, way: f32) -> bool {
-        let reaches = |middle, radius| {
-            meets(from, direction, middle, radius + RADIUS).is_some_and(|it| it <= way)
+        let reaches = |middle: Vec3, ground: Ground| {
+            let meets = ground.thicker(RADIUS).meets(from - middle, direction);
+            meets.is_some_and(|it| it <= way)
         };
-        !(self.asteroids.iter()).any(|(_, middle, radius)| reaches(*middle, *radius))
-            && !self.built.iter().any(|it| reaches(it.middle, it.reach))
+        !(self.asteroids.iter()).any(|(_, middle, ground)| reaches(*middle, *ground))
+            && !(self.built.iter()).any(|it| reaches(it.middle, Ground::ball(it.reach)))
     }
 
     /// Whether nothing solid is between two places.
@@ -142,7 +156,7 @@ impl Terrain {
     /// The first thing a line meets, and where.
     fn first_hit(&self, from: Vec3, direction: Vec3, range: f32) -> Option<(f32, Option<usize>)> {
         let asteroids = (self.asteroids.iter())
-            .filter_map(|(_, middle, radius)| meets(from, direction, *middle, *radius))
+            .filter_map(|(_, middle, ground)| ground.meets(from - *middle, direction))
             .map(|distance| (distance, None));
         let built = (self.built.iter().enumerate())
             .filter(|(_, it)| meets(from, direction, it.middle, it.reach).is_some())

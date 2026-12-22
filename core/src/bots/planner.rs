@@ -258,8 +258,18 @@ struct Route {
     /// How close to it is close enough.
     there: f32,
     goal_asteroid: usize,
-    /// From each asteroid to the goal's, in seconds, and the next one on the way.
-    from: Vec<(f32, usize)>,
+    /// From each asteroid, on the way to the goal's.
+    from: Vec<Leg>,
+}
+
+struct Leg {
+    /// Until it's on the goal's asteroid.
+    seconds: f32,
+    next: usize,
+    /// The ground that's closest to the next one, from the middle.
+    leave: Vec3,
+    /// Seconds on foot after landing. Which side you land on only matters on the last one.
+    last: f32,
 }
 
 impl Route {
@@ -273,25 +283,49 @@ impl Route {
         };
         let speed = (tuning.jump_speed + 0.4 * push).max(3.0);
         let asteroids = &terrain.asteroids;
-        let height = |i: usize| asteroids[i].1.distance(goal) - asteroids[i].2;
+        let height = |i: usize| asteroids[i].2.height(goal - asteroids[i].1);
         let goal_asteroid = (0..asteroids.len())
             .min_by(|a, b| height(*a).total_cmp(&height(*b)))
             .unwrap_or_default();
+        let leave = |a: usize, b: usize| asteroids[a].2.nearest(asteroids[b].1 - asteroids[a].1);
+        let jumps: Vec<f32> = (0..asteroids.len())
+            .flat_map(|a| (0..asteroids.len()).map(move |b| (a, b)))
+            .map(|(a, b)| {
+                let from = asteroids[a].1 + leave(a, b);
+                let gap = asteroids[b].2.height(from - asteroids[b].1).max(0.0);
+                // Long jumps go wrong more often.
+                2.0 + gap / speed + (gap / 60.0).powi(2)
+            })
+            .collect();
         let mut from = vec![(f32::INFINITY, goal_asteroid); asteroids.len()];
         from[goal_asteroid].0 = 0.0;
         for _ in 0..asteroids.len() {
             for a in 0..asteroids.len() {
                 for b in 0..asteroids.len() {
-                    let gap = asteroids[a].1.distance(asteroids[b].1);
-                    let gap = (gap - asteroids[a].2 - asteroids[b].2).max(0.0);
-                    // Long jumps go wrong more often.
-                    let through = from[b].0 + 2.0 + gap / speed + (gap / 60.0).powi(2);
+                    let through = from[b].0 + jumps[a * asteroids.len() + b];
                     if through < from[a].0 {
                         from[a] = (through, b);
                     }
                 }
             }
         }
+        let run_speed = tuning.run_speed.max(1.0);
+        let from = (from.iter().enumerate())
+            .map(|(i, &(seconds, next))| {
+                let (_, middle, ground) = asteroids[next];
+                let last = if next == goal_asteroid && next != i {
+                    ground.way_around(leave(next, i), goal - middle) / run_speed
+                } else {
+                    0.0
+                };
+                Leg {
+                    seconds,
+                    next,
+                    leave: leave(i, next),
+                    last,
+                }
+            })
+            .collect();
         Self {
             goal,
             there,
@@ -305,31 +339,24 @@ impl Route {
         if asteroid == self.goal_asteroid {
             self.goal
         } else {
-            terrain.asteroids[self.from[asteroid].1].1
+            terrain.asteroids[self.from[asteroid].next].1
         }
     }
 
     /// Seconds from a place on an asteroid.
     fn on_foot(&self, foresight: &Foresight, asteroid: usize, place: Vec3) -> f32 {
-        let (_, middle, radius) = foresight.terrain.asteroids[asteroid];
+        let (_, middle, ground) = foresight.terrain.asteroids[asteroid];
         let speed = foresight.tuning.run_speed.max(1.0);
-        let up = place - middle;
+        let place = place - middle;
         if asteroid == self.goal_asteroid {
-            let height = (up.length() - self.goal.distance(middle)).abs();
-            return (up.angle_between(self.goal - middle) * radius + height) / speed;
+            let goal = self.goal - middle;
+            let height = (ground.height(place) - ground.height(goal)).abs();
+            return (ground.way_around(place, goal) + height) / speed;
         }
-        let (seconds, next) = self.from[asteroid];
-        let (_, next_middle, _) = foresight.terrain.asteroids[next];
+        let leg = &self.from[asteroid];
         // You can see the next one from here, and so jump there, unless it's far around.
-        let around = (up.angle_between(next_middle - middle) - 0.6).max(0.0);
-        // Which side of it you land on only matters if it's the last one.
-        let last = if next == self.goal_asteroid {
-            let landing = (middle - next_middle).angle_between(self.goal - next_middle);
-            landing * foresight.terrain.asteroids[next].2 / speed
-        } else {
-            0.0
-        };
-        around * radius / speed + seconds + last
+        let around = (ground.way_around(place, leg.leave) - 0.6 * ground.radius).max(0.0);
+        around / speed + leg.seconds + leg.last
     }
 
     /// Seconds from any place in space, at any speed.
@@ -340,7 +367,7 @@ impl Route {
         let asteroids = &foresight.terrain.asteroids;
         let index = |entity| asteroids.iter().position(|it| it.0 == entity);
         let nearest = index(attraction.asteroid).unwrap_or_default();
-        let (_, middle, radius) = asteroids[nearest];
+        let (_, middle, ground) = asteroids[nearest];
 
         // Turning on the boots, and falling to whatever is nearest.
         let pull = movement::pull(&attraction, foresight.tuning).max(0.1);
@@ -348,15 +375,14 @@ impl Route {
         let height = (attraction.height - RADIUS).max(0.0);
         let fall = (rising + (rising * rising + 2.0 * pull * height).sqrt()) / pull;
         let sliding = body.velocity - attraction.up * rising;
-        let landing =
-            middle + (body.position + sliding * fall - middle).normalize_or(attraction.up) * radius;
+        let landing = middle + ground.nearest(body.position + sliding * fall - middle);
         let falling = fall + self.on_foot(foresight, nearest, landing);
 
         // Or flying on in a straight line.
         let (direction, speed) = body.velocity.normalize_and_length();
         let flying = (asteroids.iter().enumerate())
-            .filter_map(|(i, (_, middle, radius))| {
-                let way = meets(body.position, direction, *middle, radius + RADIUS)?;
+            .filter_map(|(i, (_, middle, ground))| {
+                let way = (ground.thicker(RADIUS)).meets(body.position - *middle, direction)?;
                 (speed > 0.5).then_some((way, i))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -646,7 +672,12 @@ impl Thought<'_> {
     /// What anyone would think of first.
     fn obvious(&self, body: &Body) -> Vec<Plan> {
         let (stop, up) = self.next_stop(body);
-        let there = (stop - body.position).reject_from(up).normalize_or_zero();
+        let terrain = self.foresight.terrain;
+        let ground =
+            (terrain.attraction(body.position)).and_then(|it| terrain.shape_of(it.asteroid));
+        let there = ground.map_or(Vec3::ZERO, |(middle, ground)| {
+            ground.towards(body.position - middle, stop - middle)
+        });
         let part = Part {
             seconds: 0.0,
             aim: Aim::At(stop),
@@ -666,6 +697,15 @@ impl Thought<'_> {
             ),
             Plan([Part { jump: true, ..part }; 3]),
         ];
+        // To the other side of something flat, looking at the goal only leads to right above it.
+        if ground.is_some_and(|it| !it.1.is_ball()) {
+            let around = Part {
+                seconds: 0.7,
+                aim: Aim::Along(there),
+                ..part
+            };
+            plans.push(Plan([around, around, part]));
+        }
         // Around whatever is in the way.
         for degrees in [-100.0_f32, -60.0, -30.0, 30.0, 60.0, 100.0] {
             let aside = Quat::from_axis_angle(up, degrees.to_radians()) * there;
@@ -750,9 +790,11 @@ impl Thought<'_> {
         let from = body.position + body.velocity * wait;
         let (stop, _) = self.next_stop(body);
         let asteroids = &self.foresight.terrain.asteroids;
-        let (_, middle, radius) = asteroids[(random.part() * asteroids.len() as f32) as usize];
-        let side = (from - middle).normalize_or(Vec3::Y) + random.direction() * 0.5;
-        let hook = middle + side.normalize_or(Vec3::Y) * (radius - 0.5);
+        let (_, middle, ground) = asteroids[(random.part() * asteroids.len() as f32) as usize];
+        let side = ground.on_ball(ground.nearest(from - middle)) + random.direction() * 0.5;
+        // Half a metre deep, so that it surely meets the ground.
+        let point = ground.point(side.normalize_or(Vec3::Y));
+        let hook = middle + point - ground.up_at(point) * 0.5;
         if hook.distance(from) > range {
             return None;
         }

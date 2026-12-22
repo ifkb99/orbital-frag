@@ -13,6 +13,9 @@
 middle = [15, 25, -35]
 
 # color is [red, green, blue], from 0 to 1.
+# stretch, if it's there, makes it longer or flatter: [3, 1, 2] is 3 times as long from west to
+# east (X), as high as before (Y), and twice as long from north to south (Z). Then [latitude,
+# longitude] are the ones on the ball before it was stretched.
 asteroids = [
     { name = "Big asteroid",    position = [0, 0, 0],       radius = 30, color = [0.55, 0.27, 0.15] },
     { name = "Medium asteroid", position = [85, 25, -40],   radius = 20, color = [0.22, 0.33, 0.52] },

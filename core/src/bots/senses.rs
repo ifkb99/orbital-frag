@@ -74,6 +74,13 @@ impl Known {
         if ground.height > RADIUS + 0.5 || rising.abs() > 2.0 {
             return straight;
         }
+        if let Some((middle, shape)) = terrain.shape_of(ground.asteroid)
+            && !shape.is_ball()
+        {
+            // Straight on, and then back down to the ground.
+            let (up, height) = shape.above(straight - middle);
+            return straight + up * (ground.height - height);
+        }
         let from_middle = ground.radius + ground.height;
         let sliding = self.velocity - ground.up * rising;
         let turned = sliding.length() * seconds / from_middle;

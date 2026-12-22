@@ -6,6 +6,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
     grapple::Grapple,
+    ground::Ground,
     map::{AsteroidSpec, Built, MOST_COVER, Map, MapTrouble},
     player::{Footing, Player, RADIUS, SpawnPoint},
     rules, shapes,
@@ -23,10 +24,10 @@ pub fn plugin(app: &mut App) {
         .add_systems(PreUpdate, build);
 }
 
-/// A sphere you can stand on, and the only thing that boots pull towards.
+/// Something round to stand on, and the only thing that boots pull towards.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct Asteroid {
-    pub radius: f32,
+    pub ground: Ground,
     pub color: [f32; 3],
 }
 
@@ -78,16 +79,14 @@ fn build(
         }
         for spec in &map.asteroids {
             let &AsteroidSpec {
-                position,
-                radius,
-                color,
-                ..
+                position, color, ..
             } = spec;
+            let ground = spec.ground();
             commands.spawn((
-                Asteroid { radius, color },
+                Asteroid { ground, color },
                 solid(
                     spec.name.clone(),
-                    Collider::sphere(radius),
+                    ground.collider(),
                     position,
                     Quat::IDENTITY,
                 ),
@@ -156,8 +155,9 @@ pub struct AsteroidField<'w, 's> {
 #[derive(Debug, Clone, Copy)]
 pub struct Attraction {
     pub asteroid: Entity,
+    /// Of a ball as big as the asteroid.
     pub radius: f32,
-    /// Directly away from the asteroid's centre.
+    /// Directly away from the nearest point of the ground.
     pub up: Vec3,
     /// Distance from the surface.
     pub height: f32,
@@ -168,30 +168,42 @@ impl AsteroidField<'_, '_> {
     pub fn attraction(&self, from: Vec3) -> Option<Attraction> {
         let asteroids = self.asteroids.iter();
         strongest(
-            asteroids.map(|(it, at, asteroid)| (it, at.0, asteroid.radius)),
+            asteroids.map(|(it, at, asteroid)| (it, at.0, asteroid.ground)),
             from,
         )
     }
 }
 
-/// Of asteroids with their middle and their radius. Bots ask it about places where they
+/// Of asteroids with their middle and their ground. Bots ask it about places where they
 /// aren't yet.
 pub fn strongest(
-    asteroids: impl Iterator<Item = (Entity, Vec3, f32)>,
+    asteroids: impl Iterator<Item = (Entity, Vec3, Ground)>,
     from: Vec3,
 ) -> Option<Attraction> {
-    // Only the nearest one needs its way up, which takes a division. Bots ask this thousands
-    // of times a tick.
-    let (asteroid, radius, offset, height) = asteroids
-        .map(|(asteroid, position, radius)| {
-            let offset = from - position;
-            (asteroid, radius, offset, offset.length() - radius)
-        })
-        .min_by(|a, b| a.3.total_cmp(&b.3))?;
+    // Bots ask this thousands of times a tick. So only the nearest one gets its way up, which
+    // takes a division, and stretched ones are only looked at if they could be the nearest.
+    let mut nearest: Option<(Entity, Ground, Vec3, Option<Vec3>, f32)> = None;
+    for (asteroid, position, ground) in asteroids {
+        let offset = from - position;
+        let distance = offset.length();
+        let least = nearest.map_or(f32::INFINITY, |it| it.4);
+        if ground.is_ball() {
+            let height = distance - ground.radius;
+            if height < least {
+                nearest = Some((asteroid, ground, offset, None, height));
+            }
+        } else if distance - ground.reach() < least {
+            let (up, height) = ground.above(offset);
+            if height < least {
+                nearest = Some((asteroid, ground, offset, Some(up), height));
+            }
+        }
+    }
+    let (asteroid, ground, offset, up, height) = nearest?;
     Some(Attraction {
         asteroid,
-        radius,
-        up: offset.try_normalize().unwrap_or(Vec3::Y),
+        radius: ground.radius,
+        up: up.unwrap_or_else(|| offset.try_normalize().unwrap_or(Vec3::Y)),
         height,
     })
 }

@@ -1,0 +1,135 @@
+# Leviathan. A sketch, to try the idea: one huge asteroid, long and flat like a skipping
+# stone, with a ring of small rocks around its edge. maps/leviathan.html has the design.
+#
+# The Town is on top, in the sun. The Ruins are underneath, in the dark. The Track goes around
+# the edge between them, with nothing in the way, only arches over it. Cross the edge
+# fast, hopping, and you sail around it and land on the other face.
+#
+# The rocks go up and down in waves around the edge: over the Town, down past the Track, under
+# the Ruins and up again. They have health, and the best view.
+#
+# To try it, in the folder of the project, also while a match is running:
+#     mkdir -p settings && cp maps/leviathan.toml settings/map.toml
+# And back to the usual map: rm settings/map.toml
+
+middle = [0, 0, 0]
+
+asteroids = [
+    { name = "Leviathan", position = [0, 0, 0], radius = 20, stretch = [3.1, 1, 1.9], color = [0.46, 0.27, 0.18] },
+    { name = "Rock 1", position = [4.8, 6.3, 55.6], radius = 6, color = [0.43, 0.39, 0.31] },
+    { name = "Rock 2", position = [23.2, 27.4, 44.3], radius = 5, color = [0.56, 0.44, 0.2] },
+    { name = "Rock 3", position = [50.8, 22.8, 38], radius = 7, color = [0.54, 0.43, 0.23] },
+    { name = "Rock 4", position = [66.7, -2, 29.7], radius = 5.5, color = [0.38, 0.38, 0.35] },
+    { name = "Rock 5", position = [66.6, -27.1, 13.1], radius = 6.5, color = [0.22, 0.32, 0.48] },
+    { name = "Rock 6", position = [66.4, -26.6, -13.2], radius = 6, color = [0.22, 0.32, 0.47] },
+    { name = "Rock 7", position = [66.2, -1.6, -29.5], radius = 5, color = [0.38, 0.38, 0.35] },
+    { name = "Rock 8", position = [50.5, 23, -38], radius = 7, color = [0.54, 0.43, 0.22] },
+    { name = "Rock 9", position = [23.1, 27.7, -44.7], radius = 5.5, color = [0.57, 0.44, 0.2] },
+    { name = "Rock 10", position = [4.6, 6.1, -56.1], radius = 6.5, color = [0.43, 0.39, 0.31] },
+    { name = "Rock 11", position = [-13.8, -18.3, -52.4], radius = 6, color = [0.27, 0.34, 0.43] },
+    { name = "Rock 12", position = [-36.5, -28.9, -38.2], radius = 5, color = [0.21, 0.32, 0.48] },
+    { name = "Rock 13", position = [-61.4, -11.7, -35.9], radius = 7, color = [0.32, 0.35, 0.4] },
+    { name = "Rock 14", position = [-69.2, 15.2, -23], radius = 5.5, color = [0.49, 0.41, 0.26] },
+    { name = "Rock 15", position = [-62, 33.3, 0.2], radius = 6.5, color = [0.6, 0.45, 0.17] },
+    { name = "Rock 16", position = [-69.5, 15.1, 23.4], radius = 6, color = [0.49, 0.41, 0.26] },
+    { name = "Rock 17", position = [-60, -11.2, 34.6], radius = 5, color = [0.32, 0.36, 0.4] },
+    { name = "Rock 18", position = [-36.7, -30.6, 39.3], radius = 7, color = [0.19, 0.31, 0.49] },
+    { name = "Rock 19", position = [-13.6, -17.8, 52.1], radius = 5.5, color = [0.28, 0.34, 0.43] },
+]
+
+starts = [
+    { on = "Leviathan", at = [65.1, 20.2] },
+    { on = "Leviathan", at = [59.2, -167.3] },
+    { on = "Leviathan", at = [42, 124.5] },
+    { on = "Leviathan", at = [42.2, -73.5] },
+    { on = "Leviathan", at = [31.4, 100.7] },
+    { on = "Leviathan", at = [-74.3, 107] },
+    { on = "Leviathan", at = [-70.7, -118.5] },
+    { on = "Leviathan", at = [-46.7, 98.8] },
+    { on = "Leviathan", at = [-49.7, -85.3] },
+    { on = "Leviathan", at = [-71.5, -5.8] },
+    { on = "Rock 1", at = [0, 5] },
+    { on = "Rock 10", at = [0, 175] },
+]
+
+structures = [
+    # The Track around the edge: arches to go through at full speed.
+    { cover = 1, kind = "arch", on = "Leviathan", at = [0, 0], turn = 90, size = [9, 7, 3] },
+    { cover = 1, kind = "arch", on = "Leviathan", at = [0, 90], turn = 90, size = [9, 7, 3] },
+    { cover = 1, kind = "arch", on = "Leviathan", at = [0, 180], turn = 90, size = [9, 7, 3] },
+    { cover = 1, kind = "arch", on = "Leviathan", at = [0, -90], turn = 90, size = [9, 7, 3] },
+    # The Town, around the high deck.
+    { cover = 1, kind = "deck", on = "Leviathan", at = [90, 0], turn = 90, size = [12, 4.5, 12] },
+    { cover = 1, kind = "deck", on = "Leviathan", at = [57.1, -78.8], turn = -169, size = [9, 4, 9] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [68, 129.2], turn = -141, size = [10, 3.5, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [66.9, 47.8], turn = 48, size = [8, 3.5, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [65.9, -140.7], turn = -141, size = [10, 3.5, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [65.2, -35.3], turn = 55, size = [8, 3.5, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [57.7, 84.4], turn = 104, size = [5, 5, 5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [41.6, 108.5], turn = -162, size = [8, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [41.9, 62.6], turn = 123, size = [8, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [38.8, -107.7], turn = -28, size = [8, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [54.6, 176.8], turn = -93, size = [10, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [52.8, 0], turn = 90, size = [10, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [47.6, -137.9], turn = -88, size = [8, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [43.6, 143], turn = 103, size = [7, 3, 1.5] },
+    { cover = 1, kind = "arch", on = "Leviathan", at = [45.9, 44.1], turn = 74, size = [8, 5, 3] },
+    # The Ruins: pillars, to swing around and to lose people behind.
+    { cover = 1, kind = "arch", on = "Leviathan", at = [-90, 0], turn = 90, size = [10, 6, 4] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-65.6, -59.3], turn = -121, size = [2.5, 9, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-69.7, 40.6], turn = 139, size = [2.5, 8, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-69.7, 139.4], turn = 41, size = [2.5, 8, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-68.3, -148.5], turn = -32, size = [2.5, 8, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-60.3, -17], turn = -163, size = [2.5, 7, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-65.2, 86.4], turn = 94, size = [2.5, 7, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-48.2, 113.2], turn = 67, size = [2.5, 7, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-46.6, 57.6], turn = 122, size = [2.5, 6, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-53, -105.2], turn = -75, size = [2.5, 7, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-39.5, -74.2], turn = -106, size = [2.5, 6, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-50.6, 174.2], turn = 6, size = [2.5, 6, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-49.2, -143.7], turn = -36, size = [2.5, 6, 2.5] },
+    { cover = 1, kind = "pillar", on = "Leviathan", at = [-47.2, 31.5], turn = 148, size = [2.5, 6, 2.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [-82.6, 90], turn = 90, size = [7, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [-78.4, -74.8], turn = -115, size = [7, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [-57.7, 133.6], turn = -14, size = [7, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [-48.7, -56.1], turn = -74, size = [7, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [-38.9, 84.2], turn = 96, size = [7, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [-57.6, 10.4], turn = 80, size = [7, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [-34.7, -101.1], turn = -89, size = [7, 3, 1.5] },
+    { cover = 1, kind = "block", on = "Leviathan", at = [-48.7, -163], turn = -107, size = [7, 3, 1.5] },
+    { cover = 2, kind = "block", on = "Leviathan", at = [66.7, 158.5], turn = -172, size = [7, 2.5, 1.2] },
+    { cover = 2, kind = "block", on = "Leviathan", at = [56.1, -48.7], turn = -49, size = [7, 2.5, 1.2] },
+    { cover = 2, kind = "block", on = "Leviathan", at = [32.6, 84.6], turn = 85, size = [7, 2.5, 1.2] },
+    { cover = 2, kind = "block", on = "Leviathan", at = [40.4, 14.7], turn = 105, size = [7, 2.5, 1.2] },
+    { cover = 2, kind = "block", on = "Leviathan", at = [-64.6, 42.6], turn = 97, size = [7, 2.5, 1.2] },
+    { cover = 2, kind = "block", on = "Leviathan", at = [-60.3, -77.7], turn = -102, size = [7, 2.5, 1.2] },
+]
+
+health = [
+    { on = "Leviathan", at = [68.7, -102.5] },
+    { on = "Leviathan", at = [-58.2, 78.5] },
+    { on = "Rock 15", at = [90, 0] },
+    { on = "Rock 9", at = [90, 0] },
+    { on = "Rock 18", at = [-90, 0] },
+    { on = "Rock 12", at = [-90, 0] },
+]
+
+armor = [
+    { on = "Leviathan", at = [90, 0], height = 4.5 },
+    { on = "Leviathan", at = [-65.6, -59.3], height = 9 },
+    { on = "Leviathan", at = [0, 180], height = 7 },
+]
+
+pak_charge = [
+    { on = "Leviathan", at = [0, 0], height = 7 },
+]
+
+pak_refill = [
+    { on = "Leviathan", at = [-90, 0], height = 6 },
+]
+
+# For practising alone.
+dummies = [
+    { on = "Rock 10", at = [0, 175] },
+    { on = "Rock 1", at = [0, 5] },
+]
