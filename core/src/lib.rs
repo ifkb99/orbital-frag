@@ -24,6 +24,8 @@ pub mod map;
 mod map_tests;
 pub mod movement;
 pub mod net;
+#[cfg(not(target_family = "wasm"))]
+pub mod pace;
 pub mod pak;
 pub mod player;
 #[cfg(feature = "profile")]

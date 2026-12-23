@@ -7,5 +7,6 @@ client/web/pkg
 deploy/*
 !deploy/nginx.conf
 *.md
+!SERVER.md
 compose.yml
 browsers
