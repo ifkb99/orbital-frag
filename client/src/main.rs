@@ -12,6 +12,7 @@ mod bot_match;
 mod chat;
 #[cfg(not(target_family = "wasm"))]
 mod clicked;
+mod comfort;
 #[cfg(not(target_family = "wasm"))]
 mod command_line;
 mod dummies;
@@ -47,6 +48,7 @@ mod sound_scenes;
 mod soundtrack;
 mod structures;
 mod synth;
+mod trails;
 mod trial;
 mod update;
 mod view;
@@ -60,7 +62,7 @@ mod website;
 use bevy::{
     app::{PluginGroup, TaskPoolOptions, TaskPoolPlugin},
     prelude::*,
-    window::{PresentMode, WindowResolution},
+    window::WindowResolution,
 };
 use orbifrag_core::logging;
 
@@ -151,8 +153,8 @@ fn window(settings: &LocalSettings) -> impl PluginGroup {
                 // view.rs takes care of fullscreen.
                 resolution: WindowResolution::new(width, height),
                 title: "Orbifrag".into(),
-                // Smoother than vsync when the system is busy. See pacing.rs.
-                present_mode: PresentMode::Mailbox,
+                #[cfg(not(target_family = "wasm"))]
+                present_mode: pacing::present_mode(settings),
                 // Browser only: draw into the page's canvas and fill the tab.
                 canvas: Some("#game".into()),
                 fit_canvas_to_parent: true,
@@ -192,12 +194,12 @@ fn threads() -> TaskPoolPlugin {
 fn presentation(app: &mut App) {
     app.add_plugins((
         (input::plugin, chat::plugin, vote::plugin),
-        view::plugin,
+        (view::plugin, comfort::plugin),
         scenery::plugin,
         structures::plugin,
         astronaut::plugin,
         (items::plugin, trial::plugin),
-        effects::plugin,
+        (effects::plugin, trails::plugin),
         sound::plugin,
         soundtrack::plugin,
         hud::plugin,

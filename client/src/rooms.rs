@@ -107,6 +107,8 @@ pub struct RoomList {
     #[cfg(not(target_family = "wasm"))]
     asked: Option<Link>,
     pub listing: Option<Listing>,
+    /// Whether that's the answer, and not just nothing yet.
+    answered: bool,
     job: Option<Job<Option<Listing>>>,
     /// In seconds since the game started.
     next: f32,
@@ -118,6 +120,15 @@ impl RoomList {
     pub fn at(&self, site: &Link) -> Option<&Listing> {
         let asked = self.asked.as_ref()?;
         self.listing.as_ref().filter(|_| asked.is_same_site(site))
+    }
+
+    /// What to say while there's nothing to list.
+    pub fn why_empty(&self) -> &'static str {
+        if self.answered {
+            "No list of rooms there right now."
+        } else {
+            "Looking for rooms..."
+        }
     }
 
     /// When it turned out to be wrong.
@@ -145,6 +156,7 @@ fn look(
     if let Some(found) = finished(&mut list.job) {
         list.next = now + if found.is_some() { PAUSE } else { LONG_PAUSE };
         list.listing = found;
+        list.answered = true;
     }
     let is_seen = window.is_some_and(|window| window.focused);
     if *mode != Mode::Menu || !is_seen || list.job.is_some() {
@@ -158,6 +170,7 @@ fn look(
         };
         if changed {
             list.listing = None;
+            list.answered = false;
             list.asked = list.of.clone();
         }
         if let Some(site) = list.asked.clone()
@@ -174,32 +187,49 @@ fn look(
 }
 
 /// Every room with a button to join it. Gives back the one that was clicked.
-pub fn show(ui: &mut Ui, listing: &Listing) -> Option<String> {
-    /// How much fits before it scrolls: five rooms.
-    const TALLEST: f32 = 165.0;
+///
+/// The list arrives when the menu has been there for a moment, and changes later. So it has a
+/// box that's always the same size, or the buttons below would move just as you click them.
+pub fn show(ui: &mut Ui, listing: Option<&Listing>, why_empty: &str) -> Option<String> {
+    /// The line above the rooms, and four of them. More than that scroll.
+    const HEIGHT: f32 = 152.0;
+    const ROOM: f32 = 28.0;
 
     let mut clicked = None;
-    ui.vertical_centered(|ui| ui.label(RichText::new(listing.summary())));
-    egui::ScrollArea::vertical()
-        .id_salt("rooms")
-        .max_height(TALLEST)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
-            for room in &listing.rooms {
-                let full = listing.is_full(room);
-                let who = match full {
-                    true => format!("{}, full", room.who()),
-                    false => room.who(),
-                };
-                let name = RichText::new(&room.name).strong();
-                let button = Button::new((name, RichText::new(&room.map))).right_text(who);
-                let size = [ui.available_width(), 28.0];
-                let shown = ui.add_enabled_ui(!full, |ui| ui.add_sized(size, button));
-                if shown.inner.clicked() {
-                    clicked = Some(room.name.clone());
+    let frame = egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .corner_radius(3.0)
+        .inner_margin(6.0);
+    frame.show(ui, |ui| {
+        let size = egui::vec2(ui.available_width(), HEIGHT);
+        let (_, place) = ui.allocate_space(size);
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(place));
+        ui.spacing_mut().item_spacing.y = 5.0;
+        let Some(listing) = listing else {
+            ui.centered_and_justified(|ui| ui.label(RichText::new(why_empty).weak()));
+            return;
+        };
+        ui.vertical_centered(|ui| ui.label(listing.summary()));
+        egui::ScrollArea::vertical()
+            .id_salt("rooms")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for room in &listing.rooms {
+                    let full = listing.is_full(room);
+                    let who = match full {
+                        true => format!("{}, full", room.who()),
+                        false => room.who(),
+                    };
+                    let name = RichText::new(&room.name).strong();
+                    let button = Button::new((name, RichText::new(&room.map))).right_text(who);
+                    let size = [ui.available_width(), ROOM];
+                    let shown = ui.add_enabled_ui(!full, |ui| ui.add_sized(size, button));
+                    if shown.inner.clicked() {
+                        clicked = Some(room.name.clone());
+                    }
                 }
-            }
-        });
+            });
+    });
     clicked
 }
 
@@ -231,5 +261,37 @@ mod tests {
         assert_eq!(list(&room("../token", 1)).rooms, []);
         assert_eq!(Listing::read("<!doctype html>"), None);
         assert_eq!(title("vESTA"), "Vesta");
+    }
+
+    #[test]
+    fn the_list_never_moves_what_is_below_it() {
+        let room = |i: usize| Room {
+            name: format!("Room{i}"),
+            map: "Arch".into(),
+            people: 1,
+            bots: 2,
+        };
+        let height = |rooms: Option<usize>| {
+            let listing = rooms.map(|count| Listing {
+                places: 8,
+                most_rooms: 16,
+                rooms: (0..count).map(room).collect(),
+            });
+            let mut height = 0.0;
+            let mut output = egui::Context::default().run_ui(default(), |ui| {
+                ui.set_width(300.0);
+                let before = ui.next_widget_position().y;
+                show(ui, listing.as_ref(), "Looking for rooms...");
+                height = ui.next_widget_position().y - before;
+            });
+            // egui wants to know that nobody is going to draw this.
+            output.textures_delta.clear();
+            height
+        };
+        let waiting = height(None);
+        assert!(waiting > 100.0);
+        for rooms in [0, 1, 4, 16] {
+            assert_eq!(height(Some(rooms)), waiting, "{rooms} rooms");
+        }
     }
 }

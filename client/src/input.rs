@@ -20,7 +20,7 @@ use orbifrag_core::{
 
 use crate::{
     keys::{Action, Actions},
-    look,
+    look::{self, Unseen},
     settings::LocalSettings,
     view::Watched,
 };
@@ -183,10 +183,13 @@ fn look_around(
     mut last_up: Local<Option<(Entity, Vec3)>>,
     mut last_appeared: Local<Option<(Entity, Appeared)>>,
     typing: Option<Res<crate::chat::Typing>>,
+    mut unseen: ResMut<Unseen>,
 ) {
     /// Ticks it takes until the body is no longer smoothed between its old and new place.
     const SETTLED: u32 = 2;
 
+    unseen.carried = Quat::IDENTITY;
+    unseen.since_cut += time.delta_secs();
     let (player, body, spawn, appeared) = *player;
     let settling = (appeared.0..=appeared.0 + SETTLED).contains(&tick.0);
     if settling || *last_appeared != Some((player, *appeared)) {
@@ -198,6 +201,7 @@ fn look_around(
         *last_up = None;
         if let Some(here) = field.attraction(spawn.0) {
             input.look = towards_the_middle(spawn.0, here.up, map.middle);
+            unseen.since_cut = 0.0;
         }
         return;
     }
@@ -229,11 +233,17 @@ fn look_around(
     if let Some((asteroid, old_up)) = *last_up
         && asteroid == attraction.asteroid
     {
-        input.look = look::carried(input.look, old_up, up, attraction.height - RADIUS);
+        let before = input.look;
+        input.look = look::carried(before, old_up, up, attraction.height - RADIUS);
+        unseen.carried = input.look * before.inverse();
     }
     *last_up = Some((attraction.asteroid, up));
-    input.look = look::turn_upright(input.look, up, turn);
-    input.look = look::leveled(input.look, up, time.delta_secs());
+    let (how, dt) = (settings.upright(), time.delta_secs());
+    let (look, cut) = look::look_upright(input.look, up, turn, how, unseen.since_cut, dt);
+    input.look = look;
+    if cut {
+        unseen.since_cut = 0.0;
+    }
 }
 
 #[cfg(test)]
@@ -354,6 +364,7 @@ mod tests {
             .init_resource::<AccumulatedMouseMotion>()
             .init_resource::<LocalSettings>()
             .init_resource::<Time>()
+            .init_resource::<Unseen>()
             .init_resource::<CurrentTick>()
             .add_systems(Update, look_around);
         app.world_mut()

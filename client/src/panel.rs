@@ -20,7 +20,7 @@ use orbifrag_core::{
     tuning::Tuning,
 };
 
-use crate::{input::is_captured, play::Mode};
+use crate::{input::is_captured, play::Mode, scenery::Streaks, trails::Trails};
 
 /// About how much room it takes.
 pub const WIDTH: f32 = 350.0;
@@ -49,6 +49,7 @@ pub fn show(
     trouble: Res<MapTrouble>,
     player: Option<Single<&Transform, With<LocalPlayer>>>,
     bots: Query<(&Name, &Fighter)>,
+    (mut trails, mut streaks): (ResMut<Trails>, ResMut<Streaks>),
     mut message: Local<String>,
     screen: Res<crate::menu::Screen>,
 ) -> Result {
@@ -61,6 +62,7 @@ pub fn show(
     }
     // Only a real change should mark the settings as changed.
     let mut edited = tuning.clone();
+    let (mut new_trails, mut new_streaks) = (*trails, *streaks);
     egui::Window::new("Tuning")
         .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
         .auto_sized()
@@ -112,9 +114,11 @@ pub fn show(
                     // A folded section doesn't go through its settings. Skip past them.
                     while settings.next_if(|next| next.section == section).is_some() {}
                 }
+                show_looks(ui, &mut new_trails, &mut new_streaks);
                 ui.horizontal(|ui| {
                     if ui.button("Defaults").clicked() {
                         edited = Tuning::default();
+                        (new_trails, new_streaks) = default();
                         *message = "Back to the defaults".into();
                     }
                     #[cfg(not(target_family = "wasm"))]
@@ -136,5 +140,51 @@ pub fn show(
         *setting.value = setting.value.max(0.0);
     }
     tuning.set_if_neq(edited);
+    trails.set_if_neq(new_trails);
+    streaks.set_if_neq(new_streaks);
     Ok(())
+}
+
+/// To find the numbers that look right. Only whoever hosts can, as long trails would help to find
+/// people.
+fn show_looks(ui: &mut egui::Ui, trails: &mut Trails, streaks: &mut Streaks) {
+    let heading = egui::CollapsingHeader::new("Trails and stars").default_open(true);
+    heading.show(ui, |ui| {
+        ui.label("Only on this computer, and not saved.");
+        for (value, range, name, help) in [
+            (
+                &mut trails.seconds,
+                0.0..=3.0,
+                "trail_seconds",
+                "How long each point of a trail stays. 0 means no trails.",
+            ),
+            (
+                &mut trails.from_speed,
+                0.0..=60.0,
+                "trail_from_speed",
+                "Slower than this, in m/s, leaves no trail. Twice as fast is as bright as it gets.",
+            ),
+            (
+                &mut streaks.from_speed,
+                0.0..=100.0,
+                "star_from_speed",
+                "How fast you have to be, in m/s, for the stars to stretch.",
+            ),
+            (
+                &mut streaks.full_speed,
+                0.0..=200.0,
+                "star_full_speed",
+                "How fast you have to be, in m/s, for the longest streaks.",
+            ),
+            (
+                &mut streaks.longest,
+                0.0..=30.0,
+                "star_longest",
+                "How long the streaks get, in degrees. 0 means that stars stay points.",
+            ),
+        ] {
+            ui.add(Slider::new(value, range).text(name))
+                .on_hover_text(help);
+        }
+    });
 }

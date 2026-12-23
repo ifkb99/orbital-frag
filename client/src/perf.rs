@@ -239,10 +239,11 @@ pub fn frame_ended(
         (frames.by_mouse).map(|(count, slow)| format!("{slow} of {count}"));
     let shown = window.map_or_else(default, |window| {
         format!(
-            "{}x{}, {:?}, at most {} fps",
+            "{}x{}, {:?}, {:?}, at most {} fps",
             window.physical_width(),
             window.physical_height(),
             window.mode,
+            window.present_mode,
             settings.map_or(0.0, |settings| settings.max_fps),
         )
     });
