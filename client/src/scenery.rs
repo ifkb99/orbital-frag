@@ -1,15 +1,19 @@
 //! Everything that's only there to be seen: asteroid surfaces, sunlight, stars and dust.
 
+use avian3d::prelude::LinearVelocity;
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     prelude::*,
     transform::TransformSystems,
 };
-use orbifrag_core::{arena::Asteroid, ground::Ground, map::Map};
+use orbifrag_core::{arena::Asteroid, combat::Dead, ground::Ground, map::Map, player::LocalPlayer};
+
+use crate::settings::LocalSettings;
 
 pub fn plugin(app: &mut App) {
-    app.insert_resource(ClearColor(Color::srgb(0.004, 0.005, 0.012)))
+    app.init_resource::<Streaks>()
+        .insert_resource(ClearColor(Color::srgb(0.004, 0.005, 0.012)))
         .insert_resource(GlobalAmbientLight {
             // Enough to still tell walls from ramps on the night side.
             color: Color::srgb(0.8, 0.85, 1.0),
@@ -20,7 +24,9 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, (dress_asteroids, keep_dust_in_the_arena))
         .add_systems(
             PostUpdate,
-            keep_stars_around_camera.before(TransformSystems::Propagate),
+            (keep_stars_around_camera, stretch_stars)
+                .after(crate::view::follow_player)
+                .before(TransformSystems::Propagate),
         );
 }
 
@@ -133,35 +139,167 @@ fn spawn_sun(mut commands: Commands) {
     ));
 }
 
-/// Stars are so far away that they never get closer.
+/// Stars are so far away that they never get closer. But they stretch when you're fast.
 #[derive(Component)]
-struct Stars;
+struct Stars {
+    stars: Vec<Star>,
+    /// How they were last drawn: where you fly, and as long as how much they stretch.
+    stretch: Vec3,
+}
+
+/// What to try out in the tuning panel. Neither saved nor sent to anyone.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct Streaks {
+    /// In m/s.
+    pub from_speed: f32,
+    pub full_speed: f32,
+    /// How long they get, in degrees, for stars right beside you.
+    pub longest: f32,
+}
+
+impl Default for Streaks {
+    fn default() -> Self {
+        Self {
+            from_speed: 30.0,
+            full_speed: 90.0,
+            longest: 6.0,
+        }
+    }
+}
+
+impl Streaks {
+    /// Where the stars stretch away from, and as long as how much, in radians.
+    fn stretch(&self, velocity: Vec3) -> Vec3 {
+        let part =
+            (velocity.length() - self.from_speed) / (self.full_speed - self.from_speed).max(1.0);
+        velocity.normalize_or_zero() * part.clamp(0.0, 1.0) * self.longest.to_radians()
+    }
+}
+
+struct Star {
+    direction: Vec3,
+    size: f32,
+    color: LinearRgba,
+}
+
+impl Star {
+    const DISTANCE: f32 = 1000.0;
+
+    /// Its corners, and how bright each is. Square, or a streak that fades out.
+    fn corners(&self, stretch: Vec3) -> [(Vec3, f32); 4] {
+        /// How much of its light it loses as it gets long, so that the sky doesn't get bright.
+        const DIMS: f32 = 0.35;
+
+        let (right, up) = (-self.direction).any_orthonormal_pair();
+        let corners = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+            .map(|(x, y)| (right * x + up * y) * self.size);
+        let center = self.direction * Self::DISTANCE;
+        // Along the sky, away from where you fly to. Nothing right ahead and right behind.
+        let away = -stretch.reject_from_normalized(self.direction) * Self::DISTANCE;
+        let length = away.length();
+        if length < 0.01 {
+            return corners.map(|corner| (center + corner, 1.0));
+        }
+        // The two corners on that side move, however the square is turned.
+        let mut far = corners.map(|corner| corner.dot(away));
+        far.sort_by(f32::total_cmp);
+        let stretched = length / (length + self.size);
+        corners.map(|corner| {
+            if corner.dot(away) >= far[2] {
+                (center + corner + away, 1.0 - stretched)
+            } else {
+                (center + corner, 1.0 - DIMS * stretched)
+            }
+        })
+    }
+}
 
 fn spawn_stars(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    const DISTANCE: f32 = 1000.0;
     let mut random = Random(1);
-    let specks = (0..1800).map(|_| {
-        let direction = random.direction();
-        // Mostly faint, with a few bright ones.
-        let brightness = 0.15 + 1.2 * random.unit().powi(4);
-        let warmth = random.unit();
-        Speck {
-            position: direction * DISTANCE,
-            facing: -direction,
-            size: 1.2 + 1.4 * brightness,
-            color: LinearRgba::rgb(0.75 + 0.25 * warmth, 0.85, 1.0 - 0.25 * warmth) * brightness,
-        }
-    });
+    let stars: Vec<Star> = (0..1800)
+        .map(|_| {
+            let direction = random.direction();
+            // Mostly faint, with a few bright ones.
+            let brightness = 0.15 + 1.2 * random.unit().powi(4);
+            let warmth = random.unit();
+            Star {
+                direction,
+                size: 1.2 + 1.4 * brightness,
+                color: LinearRgba::rgb(0.75 + 0.25 * warmth, 0.85, 1.0 - 0.25 * warmth)
+                    * brightness,
+            }
+        })
+        .collect();
     commands.spawn((
         Name::new("Stars"),
-        Stars,
-        Mesh3d(meshes.add(speck_mesh(specks))),
+        Mesh3d(meshes.add(star_mesh(&stars, Vec3::ZERO))),
         MeshMaterial3d(materials.add(glowing())),
+        Stars {
+            stars,
+            stretch: Vec3::ZERO,
+        },
     ));
+}
+
+fn star_mesh(stars: &[Star], stretch: Vec3) -> Mesh {
+    let (positions, colors): (Vec<Vec3>, Vec<[f32; 4]>) = (stars.iter())
+        .flat_map(|star| {
+            (star.corners(stretch))
+                .map(|(at, bright)| (at, (star.color * bright).with_alpha(1.0).to_f32_array()))
+        })
+        .unzip();
+    let normals: Vec<Vec3> = (stars.iter())
+        .flat_map(|star| [-star.direction; 4])
+        .collect();
+    let indices = (0..stars.len() as u32)
+        .flat_map(|star| [0, 1, 2, 0, 2, 3].map(|corner| star * 4 + corner))
+        .collect();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// Away from where you fly to, like in films. Off with the settings against motion sickness, as
+/// things that rush by at the edges are what makes people sick.
+fn stretch_stars(
+    me: Option<Single<&LinearVelocity, (With<LocalPlayer>, Without<Dead>)>>,
+    stars: Single<(&mut Stars, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    streaks: Res<Streaks>,
+    settings: Res<LocalSettings>,
+    time: Res<Time>,
+    mut smooth: Local<Vec3>,
+) {
+    /// Seconds to follow a change, as a blast changes where you fly at once.
+    const SECONDS: f32 = 0.15;
+    /// In radians. Smaller changes aren't worth drawing all of them again.
+    const VISIBLE: f32 = 0.0005;
+
+    let velocity = me.map_or(Vec3::ZERO, |it| it.0);
+    *smooth = smooth.lerp(velocity, 1.0 - (-time.delta_secs() / SECONDS).exp());
+    let stretch = if settings.comfort {
+        Vec3::ZERO
+    } else {
+        streaks.stretch(*smooth)
+    };
+    let (mut stars, mesh) = stars.into_inner();
+    let ends = stretch == Vec3::ZERO && stars.stretch != Vec3::ZERO;
+    if stars.stretch.distance(stretch) < VISIBLE && !ends {
+        return;
+    }
+    if let Some(mut mesh) = meshes.get_mut(&mesh.0) {
+        *mesh = star_mesh(&stars.stars, stretch);
+        stars.stretch = stretch;
+    }
 }
 
 fn keep_stars_around_camera(
@@ -295,5 +433,46 @@ mod tests {
             assert!((0.0..1.0).contains(&random.unit()));
             assert!((random.direction().length() - 1.0).abs() < 1e-4);
         }
+    }
+
+    fn star(direction: Vec3) -> Star {
+        Star {
+            direction,
+            size: 2.0,
+            color: LinearRgba::WHITE,
+        }
+    }
+
+    /// From the middle of its two bright corners to the middle of the others.
+    fn streak(star: &Star, velocity: Vec3) -> Vec3 {
+        let corners = star.corners(Streaks::default().stretch(velocity));
+        let brightest = corners.iter().map(|it| it.1).fold(0.0, f32::max);
+        let (near, far): (Vec<_>, Vec<_>) = corners.iter().partition(|it| it.1 == brightest);
+        let middle = |of: &[(Vec3, f32)]| of.iter().map(|it| it.0).sum::<Vec3>() / of.len() as f32;
+        if far.is_empty() {
+            Vec3::ZERO
+        } else {
+            assert_eq!((near.len(), far.len()), (2, 2));
+            middle(&far) - middle(&near)
+        }
+    }
+
+    #[test]
+    fn stars_stretch_away_from_where_you_fly() {
+        let ahead = Vec3::NEG_Z;
+        for velocity in [Vec3::ZERO, ahead * 9.0, ahead * 30.0] {
+            assert_eq!(streak(&star(Vec3::X), velocity), Vec3::ZERO);
+        }
+        let mut random = Random(3);
+        for _ in 0..100 {
+            let star = star(random.direction());
+            let (slow, fast) = (streak(&star, ahead * 45.0), streak(&star, ahead * 90.0));
+            assert!(fast.length() > slow.length());
+            assert!(fast.normalize().dot(ahead) < 0.1, "{fast}");
+            assert!(fast.length() < 6f32.to_radians() * Star::DISTANCE + 3.0);
+        }
+        // Where you fly to, they stay points.
+        assert_eq!(streak(&star(ahead), ahead * 90.0), Vec3::ZERO);
+        assert_eq!(streak(&star(-ahead), ahead * 90.0), Vec3::ZERO);
     }
 }

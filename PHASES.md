@@ -728,6 +728,17 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - `tools/matches.html` draws them over the map: time spent, deaths, shots, and one match played back. It starts with people only; bots are one click away.
 - Bots fight differently from people, so deaths can be filtered by who killed whom.
 
+## Trails and star streaks (built, needs a look in a match)
+
+**The question:** can you tell from far away where someone is going, and how they got there?
+
+- Whoever flies faster than 12 m/s leaves a ribbon of light in the colour of their suit's trim. Each point stays 0.8 seconds, so faster means longer. Walking leaves none, so going slowly hides you.
+- You don't see your own. The time trial's ghost has one, which also shows the way.
+- Above 30 m/s, stars stretch away from where you fly to. The comfort settings keep them still.
+- The numbers are sliders in the tuning panel for now, for whoever hosts, and aren't saved. If they matter for fairness they have to become settings of the server, which changes `PROTOCOL`.
+- **Doubt:** it may be too easy to find people, and too hard to get away.
+- **Later:** brighter where someone gained speed, from a blast, the pak or a kick, so that you can learn from how others move.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.
