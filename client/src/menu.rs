@@ -20,23 +20,28 @@ use orbifrag_core::{
 };
 
 #[cfg(target_family = "wasm")]
-use crate::web_page::find_server;
-#[cfg(not(target_family = "wasm"))]
-use crate::website::look_up;
+use crate::web_page::{Which, find_server};
 use crate::{
     dummies,
     input::{is_captured, set_captured},
     keys::{self, Action, Bindings},
     logo, panel,
     play::{Mode, Switch},
+    rooms::{self, RoomList},
     settings::{
         FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES, SHARPNESSES,
         VOLUMES,
     },
     update::{self, Updates},
 };
+#[cfg(not(target_family = "wasm"))]
+use crate::{
+    link::Place,
+    rooms::title,
+    website::{Problem, look_up},
+};
 
-const WIDTH: f32 = 300.0;
+pub const WIDTH: f32 = 300.0;
 
 /// The title above the menu, at most this wide.
 const TITLE: f32 = 640.0;
@@ -84,11 +89,76 @@ const TRIAL_LINES: [(&[Action], &str); 2] = [
     (&[Action::Ghost], "ghost on/off"),
 ];
 
+/// Drawing the menu. Something else can take its place.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Shown;
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<Screen>()
         .add_systems(Update, notice_trouble)
-        .add_systems(EguiPrimaryContextPass, show.before(panel::show));
+        .add_systems(
+            EguiPrimaryContextPass,
+            show.in_set(Shown).before(panel::show),
+        );
     app.add_systems(Update, join_found_server.run_if(resource_exists::<Search>));
+    #[cfg(not(target_family = "wasm"))]
+    app.add_systems(Update, go.run_if(resource_exists::<Going>));
+}
+
+/// The game was started to go here.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Resource)]
+pub struct Going {
+    pub place: Place,
+    pub port: u16,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn go(
+    going: Res<Going>,
+    switch: Res<Switch>,
+    mut status: ResMut<ConnectionStatus>,
+    mut settings: ResMut<LocalSettings>,
+    mut commands: Commands,
+) {
+    // Entering the menu clears what it says.
+    if !switch.is_waiting() {
+        // As if it was typed there, so that the menu shows the rooms if this one is full.
+        if let Place::Website(link) = &going.place {
+            settings.address = link.typed();
+        }
+        find(
+            going.place.clone(),
+            going.port,
+            false,
+            &mut status,
+            &mut commands,
+        );
+        commands.remove_resource::<Going>();
+    }
+}
+
+/// Asks where that is, while the menu goes on. If the room has closed, `or_any` will do.
+#[cfg(not(target_family = "wasm"))]
+fn find(
+    place: Place,
+    port: u16,
+    or_any: bool,
+    status: &mut ConnectionStatus,
+    commands: &mut Commands,
+) {
+    status.0 = match &place {
+        Place::Machine(address) => format!("Looking for {address}..."),
+        Place::Website(link) => match &link.room {
+            Some(room) => format!("Looking for {}...", title(room)),
+            None => format!("Looking for {}...", link.without_room()),
+        },
+    };
+    let search = bevy::tasks::IoTaskPool::get().spawn(async move {
+        let found = look_up(&place, port, or_any).map(Mode::from);
+        (place, found)
+    });
+    commands.insert_resource(Search(search));
 }
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -109,11 +179,16 @@ enum Wish {
     Switch(Mode),
     /// Like [`Wish::Switch`], to the website's server.
     #[cfg(target_family = "wasm")]
-    PlayOnline,
+    PlayOnline(Which),
     /// Like [`Wish::Switch`], to the server at this address or website. A website's server
-    /// needs a new ticket for every connection.
+    /// needs a new ticket for every connection. If the room has closed, `or_any` will do.
     #[cfg(not(target_family = "wasm"))]
-    Find(String),
+    Find {
+        place: Place,
+        or_any: bool,
+    },
+    /// Copies the link to this match.
+    Invite,
     Open(Screen),
     /// Back to where you choose what to play.
     Leave,
@@ -124,22 +199,66 @@ enum Wish {
 }
 
 /// Where the server is now, once the page or the website knows.
+#[cfg(target_family = "wasm")]
 #[derive(Resource)]
 struct Search(bevy::tasks::Task<Result<Mode, String>>);
+#[cfg(not(target_family = "wasm"))]
+#[derive(Resource)]
+struct Search(bevy::tasks::Task<(Place, Result<Mode, Problem>)>);
 
 fn join_found_server(
     mut search: ResMut<Search>,
     mut commands: Commands,
     mut switch: ResMut<Switch>,
     mut status: ResMut<ConnectionStatus>,
+    mut rooms: ResMut<RoomList>,
+    #[cfg(not(target_family = "wasm"))] mut updates: ResMut<Updates>,
+    #[cfg(not(target_family = "wasm"))] mut settings: ResMut<LocalSettings>,
 ) {
     let Some(found) = bevy::tasks::futures::check_ready(&mut search.0) else {
         return;
     };
     commands.remove_resource::<Search>();
+    #[cfg(not(target_family = "wasm"))]
+    let found = {
+        let (place, found) = found;
+        updates.then_join = None;
+        match &found {
+            Err(Problem::Version) => {
+                updates.look_again = true;
+                if let Place::Website(link) = &place {
+                    updates.then_join = Some(link.to_share());
+                }
+            }
+            // The website is good for next time too, but the room may not be there any more.
+            Ok(_) | Err(Problem::Gone(_)) => {
+                if let Some(site) = forget_room(&settings.address, &place) {
+                    settings.address = site;
+                }
+            }
+            Err(_) => {}
+        }
+        found.map_err(|problem| problem.text())
+    };
     match found {
         Ok(server) => switch.to(server),
-        Err(problem) => status.0 = problem,
+        Err(problem) => {
+            status.0 = problem;
+            rooms.look_now();
+        }
+    }
+}
+
+/// What to put in the address box instead of this link, if it leads to the same website.
+#[cfg(not(target_family = "wasm"))]
+fn forget_room(typed: &str, went_to: &Place) -> Option<String> {
+    match (Place::read(typed), went_to) {
+        (Ok(Place::Website(typed)), Place::Website(link))
+            if typed.is_whole && typed.is_same_site(link) =>
+        {
+            Some(typed.without_room())
+        }
+        _ => None,
     }
 }
 
@@ -174,11 +293,13 @@ fn show(
     mut updates: ResMut<Updates>,
     mut commands: Commands,
     // Kept together, as a system can't have more than 16 parameters.
-    (keys, mouse, mut waiting, time): (
+    (keys, mouse, mut waiting, time, mut rooms, mut copied): (
         Res<ButtonInput<KeyCode>>,
         Res<ButtonInput<MouseButton>>,
         Local<Waiting>,
         Res<Time<Real>>,
+        ResMut<RoomList>,
+        Local<Option<f32>>,
     ),
 ) -> Result {
     if is_captured(&cursor) {
@@ -240,9 +361,16 @@ fn show(
                     }
                     Screen::Main if in_menu => {
                         show_updates(ui, &mut updates);
-                        show_start(ui, &mut edited, &mut status)
+                        show_start(ui, &mut edited, &mut status, &mut rooms)
                     }
-                    Screen::Main => show_pause(ui, &mode, &status, busy, &players, &edited.keys),
+                    Screen::Main => {
+                        // Trying again may need a newer version.
+                        if !mode.decides() && !status.0.is_empty() {
+                            show_updates(ui, &mut updates);
+                        }
+                        let copied = copied.is_some_and(|at| time.elapsed_secs() < at + 2.0);
+                        show_pause(ui, &mode, &status, busy, &players, &edited.keys, copied)
+                    }
                 };
                 settings.set_if_neq(edited);
             });
@@ -267,28 +395,30 @@ fn show(
         Some(Wish::Open(next)) => *screen = next,
         Some(Wish::Switch(next)) => switch.to(next),
         #[cfg(target_family = "wasm")]
-        Some(Wish::PlayOnline) => {
+        Some(Wish::PlayOnline(which)) => {
             if !busy {
                 status.0 = "Looking for the server...".into();
-                let search = bevy::tasks::IoTaskPool::get().spawn(find_server());
+                let search = bevy::tasks::IoTaskPool::get().spawn(find_server(which));
                 commands.insert_resource(Search(search));
             }
         }
         #[cfg(not(target_family = "wasm"))]
-        Some(Wish::Find(address)) => {
+        Some(Wish::Find { place, or_any }) => {
             if !busy {
-                status.0 = format!("Looking for {address}...");
-                let search = bevy::tasks::IoTaskPool::get().spawn(async move {
-                    let (host, ticket) = look_up(&address, DEFAULT_PORT)?;
-                    Ok(Mode::Join {
-                        host,
-                        way: crate::join::Way::Udp,
-                        from: ticket.is_some().then_some(address),
-                        ticket,
-                    })
-                });
-                commands.insert_resource(Search(search));
+                find(place, DEFAULT_PORT, or_any, &mut status, &mut commands);
             }
+        }
+        Some(Wish::Invite) => {
+            #[cfg(target_family = "wasm")]
+            crate::web_page::copy_link();
+            #[cfg(not(target_family = "wasm"))]
+            if let Mode::Join {
+                from: Some(from), ..
+            } = &*mode
+            {
+                context.copy_text(from.to_share());
+            }
+            *copied = Some(time.elapsed_secs());
         }
         Some(Wish::Leave) => switch.to(Mode::Menu),
         Some(Wish::AddBot) => commands.run_system_cached(host::add_bot),
@@ -315,7 +445,7 @@ fn title_size(screen: Rect, widest: f32) -> Vec2 {
     Vec2::new(height * logo::ASPECT, height)
 }
 
-fn button(ui: &mut Ui, text: &str) -> bool {
+pub fn button(ui: &mut Ui, text: &str) -> bool {
     let label = RichText::new(text).size(17.0);
     ui.add_sized([ui.available_width(), 34.0], Button::new(label))
         .clicked()
@@ -406,18 +536,31 @@ const ALLOWED: &str = "- _ . ' ! ? # & + * ( ) [ ]";
 
 /// The first time, the page around the game has these buttons instead.
 #[cfg(target_family = "wasm")]
-fn show_start(ui: &mut Ui, settings: &mut LocalSettings, _: &mut ConnectionStatus) -> Option<Wish> {
+fn show_start(
+    ui: &mut Ui,
+    settings: &mut LocalSettings,
+    _: &mut ConnectionStatus,
+    rooms: &mut RoomList,
+) -> Option<Wish> {
     let mut wish = None;
     ask_for_name(ui, settings);
     if button(ui, "Play online") {
-        wish = Some(Wish::PlayOnline);
+        wish = Some(Wish::PlayOnline(Which::Any));
     }
-    if button(ui, "Practice alone") {
-        wish = Some(Wish::Switch(Mode::Solo));
+    if let Some(listing) = &rooms.listing {
+        if let Some(room) = rooms::show(ui, listing) {
+            wish = Some(Wish::PlayOnline(Which::This(room)));
+        }
+        ui.add_space(6.0);
     }
-    if button(ui, "Time trial") {
-        wish = Some(Wish::Switch(Mode::Trial));
-    }
+    ui.columns(2, |columns| {
+        if button(&mut columns[0], "Practice alone") {
+            wish = Some(Wish::Switch(Mode::Solo));
+        }
+        if button(&mut columns[1], "Time trial") {
+            wish = Some(Wish::Switch(Mode::Trial));
+        }
+    });
     if button(ui, "Settings") {
         wish = Some(Wish::Open(Screen::Settings));
     }
@@ -429,15 +572,51 @@ fn show_start(
     ui: &mut Ui,
     settings: &mut LocalSettings,
     status: &mut ConnectionStatus,
+    rooms: &mut RoomList,
 ) -> Option<Wish> {
     let mut wish = None;
     ask_for_name(ui, settings);
-    ui.label("Address of the server, or of whoever hosts:");
-    let typed =
-        ui.add(egui::TextEdit::singleline(&mut settings.address).desired_width(f32::INFINITY));
+    ui.label("A link, or the address of whoever hosts:");
+    let typed = ui.add(
+        egui::TextEdit::singleline(&mut settings.address)
+            .char_limit(300)
+            .desired_width(f32::INFINITY),
+    );
+    // Copied along with a link.
+    settings.address.retain(|it| !it.is_control());
     let entered = typed.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-    if button(ui, "Join") || entered {
-        wish = Some(Wish::Find(settings.address.trim().to_owned()));
+    let place = Place::read(&settings.address);
+    let link = match &place {
+        Ok(Place::Website(link)) => Some(link),
+        _ => None,
+    };
+    let join = match link.and_then(|it| it.room.as_ref()) {
+        Some(room) => format!("Join {}", title(room)),
+        None => "Join".into(),
+    };
+    if button(ui, &join) || entered {
+        match place.clone() {
+            Ok(place) => {
+                wish = Some(Wish::Find {
+                    place,
+                    or_any: false,
+                });
+            }
+            Err(problem) => status.0 = problem,
+        }
+    }
+    // Not of every name on the way to the one that's being typed.
+    if !typed.has_focus() {
+        rooms.of = link.cloned();
+    }
+    if let Some(link) = link
+        && let Some(listing) = rooms.at(link)
+        && let Some(room) = rooms::show(ui, listing)
+    {
+        wish = Some(Wish::Find {
+            place: Place::Website(link.to(Some(&room))),
+            or_any: false,
+        });
     }
     ui.add_space(6.0);
     if button(ui, "Host a match") {
@@ -447,18 +626,22 @@ fn show_start(
             Err(problem) => status.0 = problem,
         }
     }
-    if button(ui, "Practice alone") {
-        wish = Some(Wish::Switch(Mode::Solo));
-    }
-    if button(ui, "Time trial") {
-        wish = Some(Wish::Switch(Mode::Trial));
-    }
-    if button(ui, "Settings") {
-        wish = Some(Wish::Open(Screen::Settings));
-    }
-    if button(ui, "Quit") {
-        wish = Some(Wish::Quit);
-    }
+    ui.columns(2, |columns| {
+        if button(&mut columns[0], "Practice alone") {
+            wish = Some(Wish::Switch(Mode::Solo));
+        }
+        if button(&mut columns[1], "Time trial") {
+            wish = Some(Wish::Switch(Mode::Trial));
+        }
+    });
+    ui.columns(2, |columns| {
+        if button(&mut columns[0], "Settings") {
+            wish = Some(Wish::Open(Screen::Settings));
+        }
+        if button(&mut columns[1], "Quit") {
+            wish = Some(Wish::Quit);
+        }
+    });
     wish
 }
 
@@ -469,12 +652,23 @@ fn show_pause(
     busy: bool,
     players: &Query<Has<Bot>, With<Player>>,
     bindings: &Bindings,
+    copied: bool,
 ) -> Option<Wish> {
     let mut wish = None;
     // Still joining, or it went wrong.
     let connected = mode.decides() || status.0.is_empty();
     if connected && button(ui, "Play") {
         wish = Some(Wish::Play);
+    }
+    if connected && let Some(room) = invitation(mode) {
+        let text = match (copied, room) {
+            (true, _) => "Copied. Send it to a friend!".into(),
+            (false, Some(room)) => format!("Copy invite link to {room}"),
+            (false, None) => "Copy invite link".into(),
+        };
+        if button(ui, &text) {
+            wish = Some(Wish::Invite);
+        }
     }
     let with_bots = mode.decides() && *mode != Mode::Trial;
     if with_bots && players.iter().len() < MOST_PLAYERS && button(ui, "Add a bot") {
@@ -489,11 +683,14 @@ fn show_pause(
         let again = match mode {
             Mode::Join {
                 from: Some(from), ..
-            } => Wish::Find(from.clone()),
+            } => Wish::Find {
+                place: Place::Website(from.clone()),
+                or_any: true,
+            },
             _ => Wish::Switch(mode.clone()),
         };
         #[cfg(target_family = "wasm")]
-        let again = Wish::PlayOnline;
+        let again = Wish::PlayOnline(Which::Same);
         wish = Some(again);
     }
     if button(ui, "Settings") {
@@ -524,6 +721,19 @@ fn show_pause(
         wish = Some(Wish::Open(Screen::Keys));
     }
     wish
+}
+
+/// Whether there's a link to this match, and to which room. Only a server with a website has one.
+fn invitation(mode: &Mode) -> Option<Option<String>> {
+    match mode {
+        #[cfg(target_family = "wasm")]
+        Mode::Join { .. } => Some(crate::web_page::room()),
+        #[cfg(not(target_family = "wasm"))]
+        Mode::Join {
+            from: Some(from), ..
+        } => Some(from.room.as_deref().map(title)),
+        _ => None,
+    }
 }
 
 /// "Middle click, C" for one action, "W, A, S, D" for a few: the first key of each.
@@ -708,6 +918,12 @@ fn show_settings(
                 }
             });
         ui.end_row();
+        #[cfg(not(target_family = "wasm"))]
+        if crate::register::OFFERED {
+            ui.label("Links on websites");
+            ui.checkbox(&mut settings.links, "open in this game");
+            ui.end_row();
+        }
         ui.label("Frame rate cap");
         let mut capped = settings.max_fps > 0.0;
         ui.horizontal(|ui| {
@@ -776,6 +992,20 @@ fn resolutions(monitors: &Query<&Monitor>, fullscreen: bool) -> Vec<Option<(u32,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_in_the_box_doesnt_stay_forever() {
+        let link = "https://example.com/?room=vesta";
+        let went_to = |text| Place::read(text).unwrap();
+        assert_eq!(
+            forget_room(link, &went_to(link)).as_deref(),
+            Some("example.com")
+        );
+        // Typed something else in the meantime, or never typed that at all.
+        assert_eq!(forget_room("example.org", &went_to(link)), None);
+        assert_eq!(forget_room("10.0.0.2", &went_to(link)), None);
+        assert_eq!(forget_room("example.com", &went_to(link)), None);
+    }
 
     #[test]
     fn the_menu_says_what_will_become_of_a_name() {

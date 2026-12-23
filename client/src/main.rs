@@ -11,6 +11,8 @@ mod bench;
 mod bot_match;
 mod chat;
 #[cfg(not(target_family = "wasm"))]
+mod clicked;
+#[cfg(not(target_family = "wasm"))]
 mod command_line;
 mod dummies;
 mod effects;
@@ -20,6 +22,8 @@ mod input;
 mod items;
 mod join;
 mod keys;
+#[cfg(not(target_family = "wasm"))]
+mod link;
 mod logo;
 mod look;
 mod menu;
@@ -32,6 +36,9 @@ mod pacing;
 mod panel;
 mod perf;
 mod play;
+#[cfg(not(target_family = "wasm"))]
+mod register;
+mod rooms;
 mod scenery;
 mod settings;
 mod sound;
@@ -44,6 +51,7 @@ mod trial;
 mod update;
 mod view;
 mod voice;
+mod vote;
 #[cfg(target_family = "wasm")]
 mod web_page;
 #[cfg(not(target_family = "wasm"))]
@@ -60,9 +68,24 @@ use settings::LocalSettings;
 
 fn main() -> AppExit {
     #[cfg(not(target_family = "wasm"))]
-    let (play, bench) = match command_line::read() {
+    let command_line::Start {
+        play,
+        find,
+        clicked,
+        port,
+        bench,
+    } = match command_line::read() {
         Ok(read) => read,
         Err(exit) => return exit,
+    };
+    // A bench runs next to a game without getting in its way.
+    #[cfg(not(target_family = "wasm"))]
+    let links = match bench {
+        true => None,
+        false => match clicked::arrive(clicked) {
+            clicked::Arrival::Done => return AppExit::Success,
+            clicked::Arrival::Start(plugin) => Some(plugin),
+        },
     };
     #[cfg(target_family = "wasm")]
     let (play, bench) = (
@@ -96,7 +119,15 @@ fn main() -> AppExit {
     ))
     .insert_resource(settings);
     #[cfg(not(target_family = "wasm"))]
-    app.add_plugins(orbifrag_core::config::plugin);
+    {
+        app.add_plugins(orbifrag_core::config::plugin);
+        if let Some(place) = find {
+            app.insert_resource(menu::Going { place, port });
+        }
+        if let Some(links) = links {
+            app.add_plugins((links, register::plugin));
+        }
+    }
     #[cfg(feature = "bench")]
     if bench {
         app.add_plugins(bench::plugin);
@@ -160,7 +191,7 @@ fn threads() -> TaskPoolPlugin {
 /// Everything you see and touch.
 fn presentation(app: &mut App) {
     app.add_plugins((
-        (input::plugin, chat::plugin),
+        (input::plugin, chat::plugin, vote::plugin),
         view::plugin,
         scenery::plugin,
         structures::plugin,
@@ -171,7 +202,7 @@ fn presentation(app: &mut App) {
         soundtrack::plugin,
         hud::plugin,
         panel::plugin,
-        update::plugin,
+        (update::plugin, rooms::plugin),
         menu::plugin,
         settings::plugin,
         #[cfg(not(target_family = "wasm"))]

@@ -11,6 +11,7 @@ use crate::{
     player::{Footing, Player, RADIUS, SpawnPoint},
     rules, shapes,
     tuning::Tuning,
+    vote::Atlas,
 };
 
 pub fn plugin(app: &mut App) {
@@ -18,6 +19,7 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(Gravity::ZERO)
         .init_resource::<Map>()
         .init_resource::<MapTrouble>()
+        .init_resource::<Atlas>()
         .init_resource::<Rebuilt>()
         .add_systems(Startup, build)
         // Not in a tick, because replays of old ticks shouldn't build anything.
@@ -116,17 +118,19 @@ fn build(
     rebuilt.set_changed();
 }
 
-/// Moves whoever is inside something that was just built, and forgets about places to
-/// start that are gone. Only on the host.
+/// Moves whoever is inside something that was just built, or everyone if it's another map, and
+/// forgets about places to start that are gone. Only on the host.
 pub fn make_room(
     rebuilt: Res<Rebuilt>,
     map: Res<Map>,
+    mut atlas: ResMut<Atlas>,
     solids: Query<(&Position, &Rotation, &Collider), (With<Solid>, Without<Player>)>,
     mut players: Query<(&mut Position, &mut LinearVelocity, &mut SpawnPoint), With<Player>>,
 ) {
     if !rebuilt.is_changed() {
         return;
     }
+    let everyone = std::mem::take(&mut atlas.everyone_moves);
     let is_start = |place: Vec3| (0..map.starts.len()).any(|n| map.start(n) == place);
     let mut taken: Vec<Vec3> = players.iter().map(|(position, ..)| position.0).collect();
     for (i, (mut position, mut velocity, mut spawn)) in players.iter_mut().enumerate() {
@@ -136,7 +140,11 @@ pub fn make_room(
         let stuck = solids.iter().any(|(at, rotation, collider)| {
             collider.distance_to_point(at.0, *rotation, position.0, true) < RADIUS / 2.0
         });
-        if stuck {
+        if everyone {
+            spawn.0 = map.start(i);
+            position.0 = spawn.0;
+            velocity.0 = Vec3::ZERO;
+        } else if stuck {
             let others = (taken.iter().enumerate()).filter(|(other, _)| *other != i);
             let place = rules::safest_place(&map, others.map(|(_, place)| *place));
             position.0 = place.unwrap_or(map.start(i));

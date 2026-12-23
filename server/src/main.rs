@@ -1,7 +1,10 @@
 //! Hosts a match for others to join, without a window or a player here. And sends it
-//! commands.
+//! commands. With a website, it can have several rooms (`doorman.rs`).
 
 mod console;
+mod doorman;
+mod room;
+mod rooms;
 
 use std::net::{Ipv4Addr, TcpListener};
 
@@ -9,11 +12,14 @@ use bevy::prelude::*;
 use orbifrag_core::{
     browsers::Browsers,
     command_line::{self, OPTIONS, Options, check_port},
-    config,
+    config::{self, RoomLimits},
     host::DedicatedServer,
     logging,
     tokens::{self, Key, Tokens},
+    vote::MAPS,
 };
+
+use doorman::Doorman;
 
 const USAGE: &str = "\
 Usage: orbifrag-server [browsers ADDRESS] [OPTIONS]
@@ -24,6 +30,7 @@ Usage: orbifrag-server [browsers ADDRESS] [OPTIONS]
                        where they can reach this machine. The website needs the file that
                        this writes, browsers/server.json, and passes on the tickets that
                        this hands out two ports on (TCP). Then only those can join.
+                       With rooms_max in server.toml, there can be several matches at once.
   command COMMAND      Send a command to the server that runs from this folder, such as
                        status, kick NAME or bots 2. command help lists them all.
   console              Type commands for that server, one after the other";
@@ -31,8 +38,17 @@ Usage: orbifrag-server [browsers ADDRESS] [OPTIONS]
 /// What to do.
 enum Run {
     Serve(DedicatedServer),
-    Command { port: u16, line: String },
-    Console { port: u16 },
+    /// Several matches, each a program of its own.
+    Rooms(Doorman),
+    /// One of those, with its name. Only the doorman starts them.
+    Room(String, DedicatedServer),
+    Command {
+        port: u16,
+        line: String,
+    },
+    Console {
+        port: u16,
+    },
 }
 
 fn main() -> AppExit {
@@ -40,13 +56,26 @@ fn main() -> AppExit {
         Ok(run) => run,
         Err(exit) => return exit,
     };
-    let server = match run {
-        Run::Serve(server) => server,
+    let (room, server) = match run {
+        Run::Serve(server) => (None, server),
+        Run::Rooms(doorman) => return doorman.run(),
+        Run::Room(name, server) => {
+            // Without explaining the command line, as that's not what's wrong.
+            if let Err(problem) = check_port(server.port) {
+                eprintln!("{name}: {problem}");
+                return AppExit::error();
+            }
+            (Some(name), server)
+        }
         Run::Command { port, line } => return console::send(port, &line),
         Run::Console { port } => return console::console(port),
     };
     let port = server.port;
     let mut app = App::new();
+    let is_room = room.is_some();
+    if let Some(name) = room {
+        app.insert_resource(logging::Room(name));
+    }
     app.add_plugins((
         logging::log_plugin(),
         logging::plugin,
@@ -54,6 +83,9 @@ fn main() -> AppExit {
         config::plugin,
         console::Console { port },
     ));
+    if is_room {
+        app.add_plugins(room::plugin);
+    }
     #[cfg(feature = "profile")]
     app.add_plugins(orbifrag_core::profiler::plugin);
     app.run()
@@ -67,11 +99,40 @@ fn understand(options: Options) -> Result<Run, String> {
         }),
         Some("command") => Err("command needs a command, such as: command status".into()),
         Some("console") if options.words.len() == 1 => Ok(Run::Console { port: options.port }),
-        _ => server(options).map(Run::Serve),
+        Some("room") => one_room(options),
+        _ => server(options),
     }
 }
 
-fn server(options: Options) -> Result<DedicatedServer, String> {
+/// `room NAME ADDRESS MAP`, as in `doorman.rs`.
+fn one_room(options: Options) -> Result<Run, String> {
+    let words: Vec<&str> = options.words.iter().map(String::as_str).collect();
+    let ["room", name, address, map] = words[..] else {
+        return Err("only the doorman can open a room".into());
+    };
+    let address = read_address(address)?;
+    let map = (MAPS.iter().position(|it| it.name == map))
+        .ok_or_else(|| format!("there's no map called {map}"))?;
+    let server = DedicatedServer {
+        port: options.port,
+        browsers: Some(Browsers {
+            file: None,
+            ..Browsers::new(address, options.port)
+        }),
+        trouble: options.trouble,
+        key: room::read_key()?,
+        map,
+    };
+    Ok(Run::Room(name.into(), server))
+}
+
+fn read_address(address: &str) -> Result<Ipv4Addr, String> {
+    address
+        .parse()
+        .map_err(|_| format!("{address} isn't an IP address, such as 192.168.1.20"))
+}
+
+fn server(options: Options) -> Result<Run, String> {
     let Options {
         words,
         port,
@@ -81,9 +142,16 @@ fn server(options: Options) -> Result<DedicatedServer, String> {
     let browsers = match words[..] {
         [] => None,
         ["browsers", address] => {
-            let address = address
-                .parse()
-                .map_err(|_| format!("{address} isn't an IP address, such as 192.168.1.20"))?;
+            let address = read_address(address)?;
+            let limits = RoomLimits::load();
+            if limits.max > 1 {
+                return Ok(Run::Rooms(Doorman {
+                    port,
+                    address,
+                    trouble,
+                    limits,
+                }));
+            }
             Some(Browsers::new(address, port))
         }
         ["browsers"] => return Err("browsers needs this machine's IP address".into()),
@@ -106,10 +174,11 @@ fn server(options: Options) -> Result<DedicatedServer, String> {
         key = tokens.key();
         tokens.serve(listener);
     }
-    Ok(DedicatedServer {
+    Ok(Run::Serve(DedicatedServer {
         port,
         browsers,
         trouble,
         key,
-    })
+        map: 0,
+    }))
 }

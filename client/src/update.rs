@@ -38,6 +38,11 @@ pub struct Updates {
     pub newest: Option<Newest>,
     /// What went wrong while installing it.
     pub trouble: String,
+    /// Look again, as a server has another version.
+    pub look_again: bool,
+    /// The link that only a newer version can follow.
+    #[cfg(not(target_family = "wasm"))]
+    pub then_join: Option<String>,
 }
 
 impl Updates {
@@ -78,12 +83,12 @@ pub struct Newest {
 
 /// Something that runs while the game goes on.
 #[cfg(not(target_family = "wasm"))]
-type Job<T> = std::thread::JoinHandle<T>;
+pub type Job<T> = std::thread::JoinHandle<T>;
 #[cfg(target_family = "wasm")]
-type Job<T> = bevy::tasks::Task<T>;
+pub type Job<T> = bevy::tasks::Task<T>;
 
 /// What the job came up with, once it's done.
-fn finished<T>(job: &mut Option<Job<T>>) -> Option<T> {
+pub fn finished<T>(job: &mut Option<Job<T>>) -> Option<T> {
     #[cfg(not(target_family = "wasm"))]
     {
         if !job.as_ref()?.is_finished() {
@@ -101,9 +106,14 @@ fn finished<T>(job: &mut Option<Job<T>>) -> Option<T> {
 
 fn look_when_the_menu_opens(mode: Res<Mode>, mut updates: ResMut<Updates>) {
     let opened = mode.is_changed() && *mode == Mode::Menu;
-    if !opened || COMMIT.is_none() || updates.looking.is_some() || updates.installing() {
+    if !(opened || updates.look_again)
+        || COMMIT.is_none()
+        || updates.looking.is_some()
+        || updates.installing()
+    {
         return;
     }
+    updates.look_again = false;
     #[cfg(not(target_family = "wasm"))]
     {
         updates.looking = Some(std::thread::spawn(|| {
@@ -134,7 +144,7 @@ fn follow_up(mut updates: ResMut<Updates>, mut exit: MessageWriter<AppExit>) {
         None => {}
         Some(Ok(program)) => {
             #[cfg(not(target_family = "wasm"))]
-            match desktop::start(&program) {
+            match desktop::start(&program, updates.then_join.as_deref()) {
                 Ok(()) => {
                     exit.write(AppExit::Success);
                 }
@@ -188,12 +198,16 @@ pub(crate) mod desktop {
         time::Duration,
     };
 
-    use orbifrag_core::{config, tuning::Tuning};
+    use orbifrag_core::{
+        config::{self, RoomLimits},
+        tuning::Tuning,
+    };
     use sha2::{Digest, Sha256};
 
     use bevy::log::info;
 
     use super::{Download, Manifest, Newest, PROGRAM, RELEASE};
+    use crate::command_line::{again, joining};
 
     /// More than any download could be, so that a mistake can't fill the disk.
     const LARGEST: u64 = 500 * 1024 * 1024;
@@ -410,6 +424,7 @@ pub(crate) mod desktop {
         let mut defaults = Tuning::default();
         let defaults: HashMap<_, _> = (defaults.settings().into_iter())
             .map(|setting| (setting.name, *setting.value))
+            .chain((RoomLimits::default().settings()).map(|(name, value)| (name, *value as f32)))
             .collect();
         let changed = |name: &str| -> Option<f32> {
             let value = match own.get(name)? {
@@ -434,9 +449,14 @@ pub(crate) mod desktop {
             .collect()
     }
 
-    /// The new version, with what this one was started with.
-    pub fn start(program: &Path) -> std::io::Result<()> {
-        Command::new(program).args(env::args_os().skip(1)).spawn()?;
+    /// The new version, with what this one was started with, or to follow this link.
+    pub fn start(program: &Path, link: Option<&str>) -> std::io::Result<()> {
+        let mut command = Command::new(program);
+        match link {
+            Some(link) => command.args(joining(env::args().skip(1), link)),
+            None => command.args(again(env::args_os().skip(1))),
+        };
+        command.spawn()?;
         Ok(())
     }
 
@@ -454,6 +474,8 @@ pub(crate) mod desktop {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use std::collections::HashMap;
+
+    use orbifrag_core::config::RoomLimits;
 
     use super::desktop::*;
     use super::*;
@@ -496,16 +518,19 @@ sha256 = "ff00"
     #[test]
     fn settings_the_player_changed_stay() {
         let mut tuning = orbifrag_core::tuning::Tuning::default();
-        let own = orbifrag_core::config::write(&tuning).replace("lives = 20.0", "lives = 5");
+        let own = orbifrag_core::config::write(&tuning, default())
+            .replace("lives = 20.0", "lives = 5")
+            .replace("rooms_max = 4", "rooms_max = 6");
         // A new version: another default, and a new setting.
         tuning.gravity += 1.0;
-        let new = orbifrag_core::config::write(&tuning)
+        let new = orbifrag_core::config::write(&tuning, RoomLimits { min: 2, max: 4 })
             .replace("\nbots = ", "\n# A new one\nnew_setting = 3.0\n\nbots = ")
             .replace('\n', "\r\n");
         let merged = keep_changed_settings(&own, &new);
         assert!(merged.contains("\r\nlives = 5.0\r\n"), "{merged}");
         assert!(merged.contains(&format!("\r\ngravity = {:?}\r\n", tuning.gravity)));
         assert!(merged.contains("\r\nnew_setting = 3.0\r\n"));
+        assert!(merged.contains("\r\nrooms_min = 2\r\nrooms_max = 6"));
         assert_eq!(merged.lines().count(), new.lines().count());
         assert!(!merged.replace("\r\n", "").contains('\n'), "line ends stay");
         // Nothing to go by.

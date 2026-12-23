@@ -2,6 +2,7 @@
 
 use std::net::{Ipv4Addr, SocketAddr};
 
+use avian3d::prelude::Position;
 use bevy::prelude::*;
 #[cfg(any(target_family = "wasm", test))]
 use lightyear::prelude::client::WebTransportClientIo;
@@ -79,9 +80,30 @@ pub fn plugin(app: &mut App) {
         )
             .run_if(joined),
     )
+    .add_systems(
+        PostUpdate,
+        jump_when_far
+            .before(RollbackSystems::VisualCorrection)
+            .run_if(joined),
+    )
     .add_observer(adopt_tick_rate)
     .add_observer(notice_connection)
     .add_observer(notice_disconnection);
+}
+
+/// Whoever turns out to be somewhere else glides there on screen. That hides small mistakes, but
+/// after moving to another map everyone would fly across it for two seconds.
+fn jump_when_far(gliding: Query<(Entity, &VisualCorrection<Position>)>, mut commands: Commands) {
+    /// In m. More than anyone is off by on a bad connection.
+    const FAR: f32 = 10.0;
+
+    for (player, correction) in &gliding {
+        if correction.error.length() > FAR {
+            commands
+                .entity(player)
+                .remove::<VisualCorrection<Position>>();
+        }
+    }
 }
 
 /// Undoes what [`start`] changed.

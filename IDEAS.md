@@ -1,6 +1,6 @@
 # Ideas, ranked by difficulty
 
-Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an order to build it. Phases 7 to 11 in `PHASES.md` were made from it: 6, 8, 9, 11, 12 and 16, and the parts of 21, 22 and 26 that one good map needs. The rest waits here.
+Everything from `PLAN.md` that isn't built yet, ranked by difficulty, not in an order to build it. Phases 7 to 11 in `PHASES.md` were made from it: 6, 8, 9, 11, 12 and 16, and the parts of 21, 22 and 26 that one good map needs. The rest waits here. What comes next is in [NEXT.md](NEXT.md).
 
 **Difficulty** is how hard it is to build in the code as it is now:
 

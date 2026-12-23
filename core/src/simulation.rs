@@ -10,7 +10,8 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    arena, combat, grapple, hammer, items, movement, pak, rules, tally, trial, tuning, weapons,
+    arena, combat, grapple, hammer, items, movement, pak, rules, tally, trial, tuning, vote,
+    weapons,
 };
 
 /// How often a second machines talk to each other, whatever the [`TickRate`].
@@ -99,6 +100,7 @@ pub fn plugin(app: &mut App) {
                 (
                     arena::make_room.run_if(rules::decides),
                     rules::advance.run_if(rules::decides),
+                    vote::hold.run_if(rules::decides),
                     rules::start_afresh,
                     combat::disable_dead_bodies,
                 )

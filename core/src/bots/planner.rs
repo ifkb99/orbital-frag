@@ -26,6 +26,8 @@ use crate::{
 
 /// How many [steps](crate::simulation::STEPS) pass from one plan to the next.
 const THINKS_EVERY: u32 = 8;
+// Or else two would share a turn, and one of them would never get it.
+const _: () = assert!(crate::host::MOST_PLAYERS <= THINKS_EVERY as usize);
 /// How many seconds it looks ahead before it estimates the rest.
 const HORIZON: f32 = 2.5;
 /// Seconds that another plan has to be better by, or else it sticks to the one it has.
@@ -466,17 +468,37 @@ impl Route {
     }
 }
 
+/// Who makes a plan in this tick: at most this many, because eight in the same one took longer
+/// than a tick has. Everyone has a turn of their own every [`THINKS_EVERY`] steps, never two at
+/// once. What's left goes to whoever has no plan yet, as after coming back.
+fn whose_turn(
+    bots: impl Iterator<Item = (Entity, usize, bool)> + Clone,
+    tick: CurrentTick,
+    most: usize,
+) -> Vec<Entity> {
+    let step = tick.1.step(tick.0);
+    let regular = |number: usize| {
+        tick.begins_step() && step % THINKS_EVERY == (number as u32 * 3) % THINKS_EVERY
+    };
+    let on_time = bots.clone().filter(|(_, number, _)| regular(*number));
+    let without = bots.filter(|(_, number, has_plan)| !has_plan && !regular(*number));
+    (on_time.chain(without))
+        .map(|(bot, ..)| bot)
+        .take(most)
+        .collect()
+}
+
 /// Decides what every bot presses [`AHEAD`](super::AHEAD) seconds from now.
 pub fn think(
     mut bots: Query<
         (
+            Entity,
             &mut Bot,
             &mut Planner,
             &Number,
             &Position,
             &LinearVelocity,
-            &Pak,
-            &Grapple,
+            (&Pak, &Grapple),
             (&Gun, &InFlight, &Health, &Armor),
         ),
         Without<Dead>,
@@ -487,7 +509,14 @@ pub fn think(
     tick: Res<CurrentTick>,
 ) {
     let arena = (map.middle, tuning.arena_radius);
-    for (mut bot, mut planner, number, position, velocity, pak, grapple, armed) in &mut bots {
+    let turns = whose_turn(
+        (bots.iter())
+            .map(|(entity, _, planner, number, ..)| (entity, number.0, planner.plan.is_some())),
+        *tick,
+        (tuning.bot_plans.round() as usize).max(1),
+    );
+    for (entity, mut bot, mut planner, _, position, velocity, moves, armed) in &mut bots {
+        let (pak, grapple) = moves;
         let (gun, in_flight, health, armor) = armed;
         let mut body = Body::new(position.0, velocity.0, *pak, *grapple);
         body.look = bot.keys.look;
@@ -514,10 +543,7 @@ pub fn think(
         if body.position.distance(planner.stayed.0) > SAME_PLACE {
             planner.stayed = (body.position, 0);
         }
-        // Not all of them in the same tick.
-        let turn = (number.0 as u32 * 3) % THINKS_EVERY;
-        let step = tick.1.step(tick.0);
-        if planner.plan.is_none() || (tick.begins_step() && step % THINKS_EVERY == turn) {
+        if turns.contains(&entity) {
             crate::measure!("new plan");
             #[cfg(test)]
             count(0, 1);
@@ -1069,4 +1095,54 @@ fn varied(mut plan: Plan, random: &mut Random) -> Plan {
         part.pak = !part.pak;
     }
     plan
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{host::MOST_PLAYERS, simulation::TickRate};
+
+    /// However many can plan in a tick, eight bots without a plan all have one an eighth of a
+    /// second later, and after that each gets another one just as often.
+    #[test]
+    fn bots_take_turns_to_plan() {
+        let mut world = World::new();
+        let bots: Vec<Entity> = (0..MOST_PLAYERS)
+            .map(|_| world.spawn_empty().id())
+            .collect();
+        for rate in [64.0, 96.0, 128.0].map(TickRate::closest_to) {
+            let round = (rate.per_second() / 8.0) as u32;
+            for (most, start) in (1..=8).flat_map(|it| (1000..1000 + round).map(move |at| (it, at)))
+            {
+                let mut plans = [0; MOST_PLAYERS];
+                for tick in start..start + 5 * round {
+                    let all = (bots.iter().enumerate()).map(|(i, bot)| (*bot, i, plans[i] > 0));
+                    let turns = whose_turn(all, CurrentTick(tick, rate), most);
+                    assert!(turns.len() <= most);
+                    for (i, bot) in bots.iter().enumerate() {
+                        plans[i] += turns.iter().filter(|it| *it == bot).count();
+                    }
+                    let all_at_once = most == MOST_PLAYERS && tick == start;
+                    if all_at_once || tick == start + round - 1 {
+                        assert!(
+                            plans.iter().all(|it| *it > 0),
+                            "{most}, {rate:?}: {plans:?}"
+                        );
+                    }
+                }
+                let usual = plans.iter().all(|it| (5..=6).contains(it));
+                assert!(usual, "{most}, {rate:?}: {plans:?}");
+            }
+        }
+    }
+
+    /// Someone alone doesn't wait for a turn.
+    #[test]
+    fn a_bot_alone_plans_at_once() {
+        let bot = World::new().spawn_empty().id();
+        for tick in 0..16 {
+            let tick = CurrentTick(tick, TickRate::default());
+            assert_eq!(whose_turn([(bot, 0, false)].into_iter(), tick, 1), [bot]);
+        }
+    }
 }

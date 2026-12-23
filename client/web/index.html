@@ -8,7 +8,7 @@
     <meta property="og:title" content="Orbifrag" />
     <meta property="og:description" content="Deathmatch on asteroids, in the browser. Mag boots, a grapple and rocket jumps." />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://orbifrag.nyaaa.fun/" />
+    <!-- No og:url: it would turn a link to a room into one to this page. -->
     <!-- Made by preview/make.sh. Link previews need the full address. -->
     <meta property="og:image" content="https://orbifrag.nyaaa.fun/preview.png" />
     <meta property="og:image:width" content="1200" />
@@ -23,10 +23,15 @@
       #screen { width: 100%; height: 100%; transform-origin: 0 0; }
       #game { display: block; outline: none; }
       #start, #status {
-        position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px;
+        position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; gap: 14px;
         color: #cdd3e0; font: 18px system-ui, sans-serif; text-align: center;
       }
-      #status { pointer-events: none; }
+      /* In the middle, and from the top when there isn't enough room. */
+      #start { overflow-y: auto; padding: 16px; }
+      #start > * { flex: none; }
+      #start > :first-child { margin-top: auto; }
+      #start > :last-child { margin-bottom: auto; }
+      #status { justify-content: center; pointer-events: none; }
       [hidden] { display: none !important; }
       .logo { display: block; width: min(640px, 92vw); height: auto; margin-bottom: 4px; }
       .pitch { margin: -6px 0 8px; color: #a9b8dc; font-size: 16px; }
@@ -36,8 +41,25 @@
         background: #141a28; color: inherit; font: inherit; cursor: pointer; text-decoration: none;
       }
       button:hover, button:focus-visible, .button:hover, .button:focus-visible { background: #24304a; }
-      .button.download { margin-top: 6px; border-color: #2f7f9c; background: #0e1e28; }
-      .button.download:hover, .button.download:focus-visible { background: #16303e; }
+      .pair { display: flex; gap: 8px; width: 240px; }
+      .pair button { padding: 9px 0; font-size: 15px; }
+      #online { border-color: #20c8ff; background: #10405a; font-weight: 600; }
+      #online:hover, #online:focus-visible { background: #175a7e; }
+      #rooms { display: grid; gap: 6px; width: min(380px, 100%); }
+      .room {
+        display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; padding: 8px 12px;
+        text-align: left; font-size: 16px;
+      }
+      .room span { color: #a9b8dc; font-size: 14px; }
+      .room :nth-child(even) { text-align: right; }
+      .room .places { color: #96c88c; }
+      .room:disabled .places { color: #e0b080; }
+      .room:disabled { opacity: 0.65; }
+      #problem:empty { display: none; }
+      label { color: #a9b8dc; font-size: 15px; cursor: pointer; }
+      input[type="checkbox"] { width: auto; margin: 0 4px 0 0; vertical-align: -1px; }
+      .download { margin-top: 6px; font-size: 16px; border-color: #2f7f9c; background: #0e1e28; }
+      .download:hover, .download:focus-visible { background: #16303e; }
       button:disabled { opacity: 0.5; cursor: default; }
       input {
         box-sizing: border-box; width: 240px; padding: 11px; border: 1px solid #56607a; border-radius: 6px;
@@ -57,10 +79,21 @@
       <div class="pitch">Deathmatch on asteroids. Mag boots, a grapple and rocket jumps.</div>
       <input id="name" maxlength="20" placeholder="Your name" aria-label="Your name" autocomplete="nickname" />
       <small id="verdict"></small>
+      <p id="notice" role="status" hidden></p>
       <button id="online" disabled>Play online</button>
-      <button id="alone" disabled>Practice alone</button>
-      <button id="trial" disabled>Time trial</button>
-      <p id="problem"></p>
+      <small id="about" hidden></small>
+      <p id="problem" role="alert"></p>
+      <!-- Every room of the server. Filled in below, when it has any. -->
+      <small id="playing" hidden></small>
+      <div id="rooms" hidden></div>
+      <div class="pair">
+        <button id="alone" disabled>Practice alone</button>
+        <button id="trial" disabled>Time trial</button>
+      </div>
+      <!-- For who has the game already. Shown below, where it can open links. -->
+      <button id="open" class="download" hidden></button>
+      <small id="opening" role="status" hidden>If nothing happens: download the game, start it once, and try again.</small>
+      <label id="always" hidden><input type="checkbox" /> Always open links in the game</label>
       <!-- The deploy workflow puts these there. The button gets the one for this computer, below. -->
       <a id="desktop" class="button download" href="https://github.com/ifkb99/orbital-frag/releases/tag/newest">Download the game</a>
       <small>Runs smoother as a program, for
@@ -78,9 +111,9 @@
     </div>
     <script type="module">
       import init from "./pkg/orbifrag.js";
-      const [game, start, problem, status, progress, loading, online, alone, trial, name, verdict] =
-        ["game", "start", "problem", "status", "progress", "loading", "online", "alone", "trial", "name", "verdict"]
-          .map((id) => document.getElementById(id));
+      const [game, start, problem, status, progress, loading, online, alone, trial, name, verdict, notice, about, playing, list] =
+        ["game", "start", "problem", "status", "progress", "loading", "online", "alone", "trial", "name", "verdict", "notice",
+          "about", "playing", "rooms"].map((id) => document.getElementById(id));
       // The game saves it here too, when it's changed in its menu. src/web_page.rs reads it from the canvas.
       const NAME = "orbifrag-name";
       try { name.value = localStorage.getItem(NAME) ?? ""; } catch {}
@@ -135,6 +168,7 @@
       async function play() {
         game.dataset.name = name.value;
         try { localStorage.setItem(NAME, name.value); } catch {}
+        clearInterval(looking);
         start.remove();
         status.hidden = false;
         // The game takes the loading screen away once it has drawn. If it dies before that,
@@ -190,21 +224,79 @@
         };
       });
 
-      // The game server writes this file, with a new fingerprint every time. Also used by
-      // src/web_page.rs, which reads the result from the canvas.
-      window.findServer = async () => {
+      // Gets a ticket for this room, or for any. src/web_page.rs reads the result from the canvas.
+      class Refused extends Error {}
+      async function findServer(room) {
         try {
+          // The game server writes this file, with a new fingerprint every time.
           const answer = await fetch("./browsers/server.json", { cache: "no-store" });
           if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
           Object.assign(game.dataset, await answer.json());
           // A new one for every connection, from the server itself (core/src/tokens.rs).
-          const ticket = await fetch("./browsers/token", { cache: "no-store" });
+          const ticket = await fetch("./browsers/token" + (room ? `?room=${room.toLowerCase()}` : ""), { cache: "no-store" });
+          if (ticket.status === 409) {
+            throw new Refused(room ? `${room} is full right now.` : "Every room is full. Try again in a few minutes.");
+          }
+          if (ticket.status === 410) throw new Refused(`${room} has closed.`, { cause: "gone" });
           if (!ticket.ok) throw new Error(`the website answered ${ticket.status} for a ticket`);
           game.dataset.ticket = await ticket.text();
+          // With several rooms, the ticket is for one of them, and says which certificate it
+          // has. The file above is only about the first.
+          const [address, , fingerprint, name] = game.dataset.ticket.split("\n");
+          if (fingerprint) Object.assign(game.dataset, { address, fingerprint });
+          game.dataset.room = name ?? "";
         } catch (error) {
+          if (error instanceof Refused) throw error;
           console.error("Can't find the server:", error);
-          throw "The server isn't running right now. Try again in a minute.";
+          throw new Error("The server isn't running right now. Try again in a minute.");
         }
+      }
+
+      // The room in the link, such as ?room=vesta, or nothing. Only if it could be a name.
+      function roomInLink() {
+        const room = new URLSearchParams(location.search).get("room") ?? "";
+        return /^[a-z]{2,20}$/i.test(room) ? room[0].toUpperCase() + room.slice(1).toLowerCase() : "";
+      }
+
+      // For the game's own menu, which wants to know what went wrong as a text. "Try again" goes
+      // back to the "same" room, or to any if it has closed in the meantime. "Play online", or
+      // "any", goes to the room in the link, for who practiced first, or to any if that doesn't
+      // work. A click on a room means "this" one.
+      window.findServer = async (which, room) => {
+        try {
+          try {
+            await findServer(which === "this" ? room : which === "same" ? game.dataset.room : roomInLink());
+          } catch (error) {
+            const other = error instanceof Refused && (which === "any" || (which === "same" && error.cause === "gone"));
+            if (!other) throw error;
+            await findServer("");
+          }
+        } catch (error) {
+          throw error.message;
+        }
+      };
+
+      // The menu's list, or nothing for a server with one match.
+      window.listRooms = async () => {
+        const answer = await fetch("./browsers/rooms", { cache: "no-store" });
+        return answer.ok ? answer.text() : "";
+      };
+
+      // Some browsers don't let the game do it, as the click was a moment ago. Then the player can.
+      window.copyLink = async () => {
+        try {
+          await navigator.clipboard.writeText(location.href);
+        } catch {
+          prompt("The link to this match:", location.href);
+        }
+      };
+
+      // While playing, the address on top is the link to that room.
+      window.showLink = (playing) => {
+        const link = new URL(location.href);
+        if (playing && game.dataset.room) link.searchParams.set("room", game.dataset.room.toLowerCase());
+        else link.searchParams.delete("room");
+        history.replaceState(null, "", link);
       };
 
       // For src/update.rs: the commit that the site's files were built from. The game
@@ -253,28 +345,148 @@
         desktop.textContent = "Download for Mac (Apple silicon)";
       }
 
+      // The installed game opens links that start with its name (client/src/register.rs). A page
+      // can't find out whether there is one. Macs don't know such links yet.
+      const [open, opening, always] = ["open", "opening", "always"].map((id) => document.getElementById(id));
+      const ALWAYS = "orbifrag-always-open";
+      const opensLinks = /Windows|Linux/i.test(system) && !/Android/i.test(system);
+      function openGame() {
+        location.href = `orbifrag://${location.host}/` + (open.dataset.room ? `?room=${open.dataset.room.toLowerCase()}` : "");
+        opening.hidden = always.hidden = false;
+      }
+      open.onclick = openGame;
+      const automatic = always.querySelector("input");
+      try { automatic.checked = localStorage.getItem(ALWAYS) === "yes"; } catch {}
+      // So that it can be turned off again.
+      always.hidden = !(opensLinks && automatic.checked);
+      automatic.onchange = () => {
+        try {
+          if (automatic.checked) localStorage.setItem(ALWAYS, "yes");
+          else localStorage.removeItem(ALWAYS);
+        } catch {}
+      };
+
       alone.onclick = play;
       trial.onclick = () => {
         game.dataset.trial = "yes";
         play();
       };
-      online.onclick = async () => {
-        online.disabled = true;
-        problem.textContent = "";
+
+      const invited = roomInLink();
+      // What the server says about its rooms (server/src/doorman.rs): undefined until it does, and
+      // null if it has only one match, which has no name.
+      let server, joining = false;
+      const canPlay = "WebTransport" in window;
+      const isFull = (room) => room.people >= server.places;
+      const count = (number, one, many) => `${number} ${number === 1 ? one : many}`;
+      const who = ({ people, bots }) => [people && count(people, "person", "people"), bots && count(bots, "bot", "bots")]
+        .filter(Boolean).join(", ") || "empty";
+
+      function showRooms() {
+        const rooms = server?.rooms ?? [];
+        const theirs = rooms.find((room) => room.name === invited);
+        const missing = !invited || !server ? "" : !theirs ? `${invited} isn't open any more.`
+          : isFull(theirs) ? `${invited} is full right now.` : "";
+        // One big button: into the room of the link, if that works.
+        const target = invited && server !== null && !missing ? invited : "";
+        online.dataset.room = target;
+        online.textContent = target ? `Join ${target}` : "Play online";
+        online.disabled = joining || !canPlay;
+        open.hidden = !opensLinks;
+        open.dataset.room = target;
+        open.textContent = target ? "Join in the installed game" : "Open the installed game";
+        about.hidden = !(target && theirs);
+        if (!about.hidden) about.textContent = `${theirs.map} · ${who(theirs)}`;
+        const others = rooms.filter((room) => room.name !== target);
+        const allFull = rooms.length > 0 && rooms.every(isFull);
+        notice.hidden = !missing;
+        notice.textContent = missing && (allFull ? missing : `${missing} "Play online" finds you another room.`);
+
+        const people = rooms.reduce((sum, room) => sum + room.people, 0);
+        playing.hidden = !server;
+        playing.textContent = allFull
+          ? rooms.length < server.most_rooms ? "All rooms are full. \"Play online\" opens another." : "All rooms are full right now."
+          : people ? `${count(people, "person is", "people are")} playing right now.` : "Nobody is playing right now. Be the first!";
+        list.hidden = !others.length;
+        // The same buttons every time, so that one keeps the keyboard's focus.
+        const buttons = new Map([...list.children].map((button) => [button.dataset.room, button]));
+        for (const [at, room] of others.entries()) {
+          const button = buttons.get(room.name) ?? newRoom(room.name);
+          buttons.delete(room.name);
+          const full = isFull(room);
+          const texts = [room.name, full ? "Full" : "Join", room.map, who(room)];
+          texts.forEach((text, part) => { button.children[part].textContent = text; });
+          button.disabled = joining || !canPlay || full;
+          if (list.children[at] !== button) list.insertBefore(button, list.children[at] ?? null);
+        }
+        for (const button of buttons.values()) button.remove();
+      }
+
+      function newRoom(name) {
+        const button = document.createElement("button");
+        button.className = "room";
+        button.dataset.room = name;
+        for (const [kind, style] of [["b", ""], ["span", "places"], ["span", ""], ["span", ""]]) {
+          const part = document.createElement(kind);
+          part.className = style;
+          button.append(part);
+        }
+        button.onclick = () => join(name);
+        return button;
+      }
+
+      async function lookAtRooms() {
+        if (document.hidden) return;
         try {
-          await findServer();
-        } catch (text) {
-          problem.textContent = text;
-          online.disabled = false;
+          const answer = await fetch("./browsers/rooms", { cache: "no-store", signal: AbortSignal.timeout(4000) });
+          if (answer.status === 404) {
+            server = null;
+            clearInterval(looking);
+          } else {
+            if (!answer.ok) throw new Error(`the website answered ${answer.status}`);
+            server = await answer.json();
+          }
+        } catch (error) {
+          // Better none than an old one. Whoever wants to play hears that the server isn't running.
+          console.warn("Can't see the rooms:", error);
+          server = undefined;
+        }
+        showRooms();
+      }
+
+      async function join(room) {
+        joining = true;
+        problem.textContent = "";
+        showRooms();
+        try {
+          await findServer(room);
+        } catch (error) {
+          joining = false;
+          await lookAtRooms();
+          // For the room of the link, that's now above the button.
+          problem.textContent = notice.hidden || room !== invited ? error.message : "";
           return;
         }
         play();
-      };
+      }
+      online.onclick = () => join(online.dataset.room);
+
+      const looking = setInterval(lookAtRooms, 5000);
+      document.addEventListener("visibilitychange", () => { if (start.isConnected && server !== null) lookAtRooms(); });
+      showRooms();
+      lookAtRooms();
+      // Only for a link that was just opened: not when the page is loaded again, or for who
+      // comes back to it.
+      const arrived = performance.getEntriesByType("navigation")[0]?.type === "navigate";
+      if (opensLinks && automatic.checked && invited && arrived) {
+        // Any sooner, the browser would stop loading this page.
+        if (document.readyState === "complete") openGame();
+        else window.addEventListener("load", () => setTimeout(openGame), { once: true });
+      }
       // Until here, pressing them would have done nothing.
       alone.disabled = false;
       trial.disabled = false;
-      if ("WebTransport" in window) online.disabled = false;
-      else problem.textContent = "This browser is too old to play online.";
+      if (!canPlay) problem.textContent = "This browser is too old to play online.";
     </script>
   </body>
 </html>

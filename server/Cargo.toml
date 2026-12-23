@@ -13,3 +13,5 @@ profile = ["orbifrag-core/profile"]
 [dependencies]
 orbifrag-core.workspace = true
 bevy.workspace = true
+# Bevy uses it too. The doorman has no Bevy loop to stop.
+ctrlc = "3.5"

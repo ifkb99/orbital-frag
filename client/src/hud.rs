@@ -26,6 +26,7 @@ use orbifrag_core::{
     simulation::CurrentTick,
     trial::Trial,
     tuning::Tuning,
+    vote::Ballot,
     weapons::{Gun, Weapon},
 };
 
@@ -384,13 +385,16 @@ fn update_situation(
     names: Query<&Name>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     now: Res<CurrentTick>,
+    ballot: Option<Single<&Ballot>>,
 ) {
+    let map = ballot.map_or("", |it| it.title());
     let situation = match phase.as_deref() {
         // The menu is in the way.
         _ if !is_captured(&cursor) => String::new(),
         Some(Phase::Waiting) => "Waiting for another player. Warm up!".into(),
         Some(Phase::Countdown { ends_at }) => {
-            format!("The match starts in {}", seconds_until(*ends_at, *now))
+            let wait = seconds_until(*ends_at, *now);
+            format!("{map}\nThe match starts in {wait}")
         }
         Some(Phase::Playing { .. }) => (watched.0)
             .and_then(|watched| names.get(watched).ok())

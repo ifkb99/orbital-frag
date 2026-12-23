@@ -27,6 +27,7 @@ RUN mkdir core/src server/src client/src && touch core/src/lib.rs \
 FROM rust AS server-build
 RUN cargo build --release --locked -p orbifrag-server
 COPY map.toml .
+COPY maps maps
 COPY core core
 COPY server server
 RUN touch core/src/lib.rs server/src/main.rs \
@@ -45,8 +46,8 @@ VOLUME /home/player/browsers
 # Settings and a map from outside, over the ones above (SERVER.md). Usually mounted
 # read-only from the machine.
 VOLUME /home/player/settings
-# The second one is for browsers.
-EXPOSE 5888/udp 5889/udp
+# Two for each room, the second one for browsers. Four rooms, as in server.toml.
+EXPOSE 5888-5895/udp
 # lightyear reports every input that reaches the server late as an error, in ten long
 # lines. Over the internet that's normal, and the game corrects it.
 ENV RUST_LOG=lightyear_debug::input=off
@@ -63,6 +64,7 @@ RUN cargo install wasm-bindgen-cli --version 0.2.129 --locked
 RUN cargo build --profile web --target wasm32-unknown-unknown --locked -p orbifrag
 RUN apt-get update && apt-get install -y --no-install-recommends brotli && rm -rf /var/lib/apt/lists/*
 COPY map.toml .
+COPY maps maps
 COPY core core
 COPY client client
 # Which commit this is, so the game can tell when there's a newer one (client/src/update.rs).
@@ -105,6 +107,7 @@ WORKDIR /game
 COPY --from=rust /game .
 RUN cargo build --profile download --locked -p orbifrag
 COPY map.toml .
+COPY maps maps
 COPY core core
 COPY client client
 # Which commit this is, so the game can tell when there's a newer one (client/src/update.rs).
@@ -125,6 +128,7 @@ RUN apt-get update \
   && rustup target add x86_64-pc-windows-gnu
 RUN cargo build --profile download --locked -p orbifrag --target x86_64-pc-windows-gnu
 COPY map.toml .
+COPY maps maps
 COPY core core
 COPY client client
 # Which commit this is, so the game can tell when there's a newer one (client/src/update.rs).

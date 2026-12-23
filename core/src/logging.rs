@@ -10,9 +10,17 @@ pub fn log_plugin() -> LogPlugin {
     LogPlugin {
         #[cfg(not(target_family = "wasm"))]
         custom_layer: layers,
+        #[cfg(not(target_family = "wasm"))]
+        fmt_layer: file::terminal_layer,
         ..default()
     }
 }
+
+/// The room that this program is, when a server has several. Its name is in every line, and its
+/// files are in a folder of their own. Has to be there before [`log_plugin`].
+#[cfg(not(target_family = "wasm"))]
+#[derive(Resource, Debug, Clone)]
+pub struct Room(pub String);
 
 /// The log file, and with the `profile` feature the time that every system takes.
 #[cfg(not(target_family = "wasm"))]
@@ -43,11 +51,15 @@ pub fn plugin(_app: &mut App) {
 
 #[cfg(not(target_family = "wasm"))]
 mod file {
-    use std::{fs, io, path::Path, sync::Mutex};
+    use std::{
+        fmt, fs, io,
+        path::{Path, PathBuf},
+        sync::Mutex,
+    };
 
     use bevy::{
         log::{
-            BoxedLayer,
+            BoxedFmtLayer, BoxedLayer,
             tracing_subscriber::fmt::{
                 Layer,
                 format::Writer,
@@ -57,23 +69,56 @@ mod file {
         prelude::*,
     };
 
+    use super::Room;
+
     const FOLDER: &str = "logs";
     const KEEP: usize = 20;
 
+    /// The time, and the name of the room if there is one.
+    struct Stamp(Option<Room>);
+
+    impl FormatTime for Stamp {
+        fn format_time(&self, to: &mut Writer<'_>) -> fmt::Result {
+            SystemTime.format_time(to)?;
+            match &self.0 {
+                Some(Room(name)) => write!(to, " {name}"),
+                None => Ok(()),
+            }
+        }
+    }
+
     /// Writes straight to the file, so a crash can't lose the lines that explain it.
-    pub fn layer(_app: &mut App) -> Option<BoxedLayer> {
-        match create_file(Path::new(FOLDER)) {
+    pub fn layer(app: &mut App) -> Option<BoxedLayer> {
+        let room = app.world().get_resource::<Room>().cloned();
+        let mut folder = PathBuf::from(FOLDER);
+        if let Some(Room(name)) = &room {
+            // Rooms come and go, and would throw away each other's.
+            folder.push(name.to_lowercase());
+        }
+        match create_file(&folder) {
             Ok(file) => Some(Box::new(
                 Layer::default()
                     .with_ansi(false)
+                    .with_timer(Stamp(room))
                     .with_writer(Mutex::new(file)),
             )),
             Err(error) => {
+                let folder = folder.display();
                 // Logging isn't running yet, so this is the only way to say it.
-                eprintln!("Not writing a log file: can't create one in {FOLDER}/: {error}");
+                eprintln!("Not writing a log file: can't create one in {folder}/: {error}");
                 None
             }
         }
+    }
+
+    /// As usual, but the lines of several rooms can be told apart.
+    pub fn terminal_layer(app: &mut App) -> Option<BoxedFmtLayer> {
+        let room = app.world().get_resource::<Room>().cloned()?;
+        Some(Box::new(
+            Layer::default()
+                .with_timer(Stamp(Some(room)))
+                .with_writer(io::stderr),
+        ))
     }
 
     fn create_file(folder: &Path) -> io::Result<fs::File> {

@@ -14,6 +14,7 @@ use orbifrag_core::{
     map::Map,
     player::{Appeared, LocalPlayer, Player, RADIUS, SpawnPoint},
     simulation::CurrentTick,
+    vote::Ballot,
     weapons::Weapon,
 };
 
@@ -123,6 +124,7 @@ pub fn read_keys(
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     actions: Actions,
     typing: Option<Res<crate::chat::Typing>>,
+    ballot: Option<Single<&Ballot>>,
     mut may_fire: Local<bool>,
 ) {
     // While typing, the keys are for the line.
@@ -140,13 +142,15 @@ pub fn read_keys(
     // The click that starts the game shouldn't also shoot, so wait for it to end.
     *may_fire |= !clicked;
     input.fire = *may_fire && clicked;
+    let voting = ballot.is_some_and(|it| it.open);
     for (action, weapon) in [
         (Action::RocketLauncher, Weapon::RocketLauncher),
         (Action::Shotgun, Weapon::Shotgun),
         (Action::Revolver, Weapon::Revolver),
         (Action::Hammer, Weapon::Hammer),
     ] {
-        if actions.just_pressed(action) {
+        // The numbers are for voting while a vote is on.
+        if actions.just_pressed(action) && !voting {
             input.weapon = weapon;
         }
     }
