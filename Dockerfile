@@ -46,8 +46,8 @@ VOLUME /home/player/browsers
 # Settings and a map from outside, over the ones above (SERVER.md). Usually mounted
 # read-only from the machine.
 VOLUME /home/player/settings
-# The second one is for browsers.
-EXPOSE 5888/udp 5889/udp
+# Two for each room, the second one for browsers. Four rooms, as in server.toml.
+EXPOSE 5888-5895/udp
 # lightyear reports every input that reaches the server late as an error, in ten long
 # lines. Over the internet that's normal, and the game corrects it.
 ENV RUST_LOG=lightyear_debug::input=off

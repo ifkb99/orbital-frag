@@ -22,7 +22,7 @@ use time::{Duration as Span, OffsetDateTime};
 
 use crate::net::PROTOCOL;
 
-const FILE: &str = "browsers/server.json";
+pub const FILE: &str = "browsers/server.json";
 
 /// A day of leeway for players whose clock is wrong, and the longest that browsers allow.
 const VALID_FROM: Span = Span::days(-1);
@@ -36,8 +36,9 @@ pub struct Browsers {
     /// Where browsers can reach this machine.
     pub address: Ipv4Addr,
     pub port: u16,
-    /// Where to write how to join. The website has to serve it.
-    pub file: PathBuf,
+    /// Where to write how to join. The website has to serve it. A room has none: it tells the
+    /// doorman, who knows them all.
+    pub file: Option<PathBuf>,
     /// A certificate older than this is replaced as soon as nobody is using it.
     pub renew_after: Duration,
 }
@@ -48,7 +49,7 @@ impl Browsers {
         Self {
             address,
             port: port + 1,
-            file: FILE.into(),
+            file: Some(FILE.into()),
             renew_after: Duration::from_secs(24 * 60 * 60),
         }
     }
@@ -57,10 +58,15 @@ impl Browsers {
 impl Plugin for Browsers {
     fn build(&self, app: &mut App) {
         app.insert_resource(self.clone())
+            .init_resource::<Fingerprint>()
             .add_systems(Update, (open, renew))
             .add_observer(come_in);
     }
 }
+
+/// Of the certificate that browsers have to accept. Empty until there is one.
+#[derive(Resource, Debug, Default)]
+pub struct Fingerprint(pub String);
 
 /// Where browsers arrive. From here they go on to the same server as everyone else.
 #[derive(Component)]
@@ -76,6 +82,7 @@ fn open(
     browsers: Res<Browsers>,
     doors: Query<(Entity, &Door, Option<&Unlinked>)>,
     mut closed: Local<Option<Instant>>,
+    mut current: ResMut<Fingerprint>,
     mut commands: Commands,
 ) -> Result {
     for (door, _, unlinked) in &doors {
@@ -113,18 +120,20 @@ fn open(
         .id();
     commands.trigger(LinkStart { entity: door });
     let address = format!("{}:{}", browsers.address, browsers.port);
-    match publish(&browsers.file, &address, &fingerprint) {
-        Ok(()) => info!("Browsers can join at {address}"),
-        Err(error) => error!(
-            "Browsers can't join, because {} can't be written: {error}",
-            browsers.file.display()
-        ),
+    let written = browsers.file.as_deref().map(|file| {
+        publish(file, &address, &fingerprint)
+            .map_err(|error| format!("{} can't be written: {error}", file.display()))
+    });
+    match written {
+        Some(Err(problem)) => error!("Browsers can't join, because {problem}"),
+        _ => info!("Browsers can join at {address}"),
     }
+    current.0 = fingerprint;
     Ok(())
 }
 
 /// Replaces the file in one go, so that nobody reads half of it.
-fn publish(file: &Path, address: &str, fingerprint: &str) -> io::Result<()> {
+pub fn publish(file: &Path, address: &str, fingerprint: &str) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }

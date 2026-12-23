@@ -45,6 +45,13 @@ pub fn ask(url: &str) -> Answer {
             .read_to_string(),
         // A website, but not one of ours.
         Err(ureq::Error::StatusCode(404)) => return Answer::NoWebsite,
+        // From the server's doorman, as below.
+        Err(ureq::Error::StatusCode(409)) => {
+            return Answer::Trouble("Every room is full. Try again in a few minutes.".into());
+        }
+        Err(ureq::Error::StatusCode(410)) => {
+            return Answer::Trouble("That room has closed.".into());
+        }
         Err(ureq::Error::StatusCode(code)) => {
             return Answer::Trouble(format!(
                 "The server isn't running right now (its website says {code}). Try again in \

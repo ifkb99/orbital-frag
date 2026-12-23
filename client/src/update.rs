@@ -188,7 +188,10 @@ pub(crate) mod desktop {
         time::Duration,
     };
 
-    use orbifrag_core::{config, tuning::Tuning};
+    use orbifrag_core::{
+        config::{self, RoomLimits},
+        tuning::Tuning,
+    };
     use sha2::{Digest, Sha256};
 
     use bevy::log::info;
@@ -410,6 +413,7 @@ pub(crate) mod desktop {
         let mut defaults = Tuning::default();
         let defaults: HashMap<_, _> = (defaults.settings().into_iter())
             .map(|setting| (setting.name, *setting.value))
+            .chain((RoomLimits::default().settings()).map(|(name, value)| (name, *value as f32)))
             .collect();
         let changed = |name: &str| -> Option<f32> {
             let value = match own.get(name)? {
@@ -455,6 +459,8 @@ pub(crate) mod desktop {
 mod tests {
     use std::collections::HashMap;
 
+    use orbifrag_core::config::RoomLimits;
+
     use super::desktop::*;
     use super::*;
 
@@ -496,16 +502,19 @@ sha256 = "ff00"
     #[test]
     fn settings_the_player_changed_stay() {
         let mut tuning = orbifrag_core::tuning::Tuning::default();
-        let own = orbifrag_core::config::write(&tuning).replace("lives = 20.0", "lives = 5");
+        let own = orbifrag_core::config::write(&tuning, default())
+            .replace("lives = 20.0", "lives = 5")
+            .replace("rooms_max = 4", "rooms_max = 6");
         // A new version: another default, and a new setting.
         tuning.gravity += 1.0;
-        let new = orbifrag_core::config::write(&tuning)
+        let new = orbifrag_core::config::write(&tuning, RoomLimits { min: 2, max: 4 })
             .replace("\nbots = ", "\n# A new one\nnew_setting = 3.0\n\nbots = ")
             .replace('\n', "\r\n");
         let merged = keep_changed_settings(&own, &new);
         assert!(merged.contains("\r\nlives = 5.0\r\n"), "{merged}");
         assert!(merged.contains(&format!("\r\ngravity = {:?}\r\n", tuning.gravity)));
         assert!(merged.contains("\r\nnew_setting = 3.0\r\n"));
+        assert!(merged.contains("\r\nrooms_min = 2\r\nrooms_max = 6"));
         assert_eq!(merged.lines().count(), new.lines().count());
         assert!(!merged.replace("\r\n", "").contains('\n'), "line ends stay");
         // Nothing to go by.

@@ -709,6 +709,13 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - On screen you're there at once. Mistakes of up to 10 m are still smoothed over; further than that, everyone would fly across the map for two seconds.
 - Bots play a minute on each map in a test: 6 to 11 kills, and nobody gets lost in space.
 
+## Rooms (the server is built, the page and links aren't)
+
+**The question:** does one link get a friend into your match within a minute? [ROOMS.md](ROOMS.md) has the plan.
+
+- A server with a website opens another match when the others are full, and closes it when it's been empty for a while.
+- "Play online" finds the room with the most people. Choosing a room, and links to one, come next.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.

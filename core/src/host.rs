@@ -24,8 +24,8 @@ use crate::{
     items::Items,
     map::Map,
     net::{
-        Chat, ChatChannel, Introduction, Known, News, NewsChannel, PROTOCOL, Say, SharedMap,
-        SharedTuning, Trouble, skip_what_stayed_the_same,
+        Chat, ChatChannel, Farewell, Introduction, Known, News, NewsChannel, PROTOCOL, Say,
+        SharedMap, SharedTuning, Trouble, skip_what_stayed_the_same,
     },
     player::{self, Number, Player},
     rules::{self, Absent, Phase, Practice, Score},
@@ -49,6 +49,8 @@ pub struct DedicatedServer {
     pub trouble: Trouble,
     /// For the tickets that `tokens.rs` hands out. All zeros lets anyone in.
     pub key: Key,
+    /// Which of [`vote::MAPS`] comes first.
+    pub map: usize,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -60,9 +62,14 @@ impl Plugin for DedicatedServer {
             trouble: self.trouble,
             key: self.key,
         };
+        let first = self.map;
         app.insert_resource(Dedicated)
             .add_plugins((crate::windowless::plugin, plugin, crate::game))
             .add_systems(Startup, move |world: &mut World| {
+                // Only now, as the map file has been read, which is about the first one.
+                world.resource_scope(|world, mut atlas: Mut<vote::Atlas>| {
+                    atlas.switch(first, &mut world.resource_mut::<Map>());
+                });
                 open(world, host);
             });
         if let Some(browsers) = self.browsers.clone() {
@@ -165,6 +172,32 @@ pub fn open(world: &mut World, host: Host) -> Entity {
         shared.insert((Practice, Phase::Endless));
     }
     server
+}
+
+/// Tells everyone why they have to leave. Their games do when they hear it, so this machine has
+/// to go on until nobody [`is_connected`].
+pub fn say_goodbye(world: &mut World, reason: &str) {
+    let farewell = Farewell {
+        reason: reason.into(),
+    };
+    let sent = world.run_system_cached_with(
+        |In(farewell): In<Farewell>,
+         server: Single<&Endpoint, With<NetcodeServer>>,
+         mut sender: ServerMultiMessageSender| {
+            sender.send::<_, ChatChannel>(&farewell, *server, &NetworkTarget::All)
+        },
+        farewell,
+    );
+    match sent {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => warn!("Can't say goodbye: {error}"),
+        Err(error) => warn!("Can't say goodbye: {error}"),
+    }
+}
+
+/// Whether anyone else's machine is in the match.
+pub fn is_connected(machines: Query<(), (With<ClientOf>, With<Connected>)>) -> bool {
+    !machines.is_empty()
 }
 
 fn welcome_machine(new: On<Add<LinkOf>>, time: Res<Time<Real>>, mut commands: Commands) {

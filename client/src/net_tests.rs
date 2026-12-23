@@ -42,6 +42,7 @@ use orbifrag_core::{
     simulation::{CurrentTick, STEPS, Simulation},
     tokens::Tokens,
     tuning::Tuning,
+    vote::{Ballot, MAPS},
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
 };
@@ -178,6 +179,7 @@ fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
         browsers,
         trouble,
         key: default(),
+        map: 0,
     })
 }
 
@@ -2015,11 +2017,11 @@ fn browsers_join_the_same_match_and_a_new_certificate_bothers_nobody() {
     let port = free_port();
     let folder = std::env::temp_dir().join(format!("orbifrag-test-{port}"));
     let browsers = Browsers {
-        file: folder.join("server.json"),
+        file: Some(folder.join("server.json")),
         renew_after: Duration::from_secs(1),
         ..Browsers::new(Ipv4Addr::LOCALHOST, port)
     };
-    let file = browsers.file.clone();
+    let file = browsers.file.clone().unwrap();
     let mut machines = vec![server(port, Some(browsers), Trouble::default())];
     machines[0].update();
     let host = (Ipv4Addr::LOCALHOST, port).into();
@@ -2094,6 +2096,7 @@ fn only_those_with_a_ticket_get_in() {
         browsers: None,
         trouble: default(),
         key: tokens.key(),
+        map: 0,
     });
     let with = |ticket| Mode::Join {
         host,
@@ -2155,6 +2158,152 @@ fn only_those_with_a_ticket_get_in() {
             "machine {outsider}"
         );
     }
+}
+
+/// What a room does (the server's `room.rs`): it starts on any map, and when it has to stop,
+/// everyone hears why and leaves by themselves.
+#[test]
+fn a_room_starts_on_its_map_and_says_goodbye() {
+    let port = free_port();
+    let room = machine(DedicatedServer {
+        port,
+        browsers: None,
+        trouble: default(),
+        key: default(),
+        map: 2,
+    });
+    let host = (Ipv4Addr::LOCALHOST, port).into();
+    let mut game = Match {
+        machines: vec![
+            room,
+            player(join(host), default()),
+            player(join(host), default()),
+        ],
+    };
+    game.run_until("both to join", |game| {
+        (0..3).all(|i| game.count::<With<Player>>(i) == 2)
+    });
+    game.run(0.5);
+    for machine in &mut game.machines {
+        let world = machine.world_mut();
+        assert_eq!(*world.resource::<Map>(), MAPS[2].read());
+        let ballot = world.query::<&Ballot>().single(world).unwrap();
+        assert_eq!(ballot.title(), MAPS[2].title);
+    }
+
+    let anyone = |game: &mut Match| {
+        let world = game.machines[0].world_mut();
+        world.run_system_cached(host::is_connected).unwrap()
+    };
+    assert!(anyone(&mut game));
+    host::say_goodbye(game.machines[0].world_mut(), "Closing for tonight.");
+    game.run_until("everyone to leave", |game| !anyone(game));
+    game.run(0.2);
+    for guest in 1..3 {
+        let status = game.machines[guest].world().resource::<ConnectionStatus>();
+        assert_eq!(status.0, "Closing for tonight.");
+        assert_eq!(game.count::<With<LocalPlayer>>(guest), 0);
+    }
+}
+
+/// The real server program with its doorman, and nine people who press "Play online".
+/// `cargo build --bin orbifrag-server`, then `cargo test -p orbifrag -- --ignored nine_people`.
+#[test]
+#[ignore = "needs the server program"]
+fn nine_people_fill_two_rooms() {
+    use crate::website::{Answer, ask};
+    use std::process::{Command, Stdio};
+
+    /// Also when something goes wrong in here.
+    struct Server(std::process::Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    // For two rooms.
+    let port = loop {
+        let port = free_port();
+        if free_port() == port + 2 {
+            break port;
+        }
+    };
+    let folder = std::env::temp_dir().join(format!("orbifrag-nine-{port}"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let settings = "bots = 0\nrooms_min = 1\nrooms_max = 2";
+    std::fs::write(folder.join("server.toml"), settings).unwrap();
+    let program = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../target/debug/orbifrag-server"
+    );
+    let server = Command::new(program)
+        .args(["browsers", "127.0.0.1", "--port", &port.to_string()])
+        .current_dir(&folder)
+        .stdin(Stdio::null())
+        .stderr(std::fs::File::create(folder.join("log")).unwrap())
+        .spawn()
+        .unwrap();
+    let mut server = Server(server);
+    let site = format!("http://127.0.0.1:{}/browsers", port + 2);
+    let list = || {
+        let mut answer = ureq::get(&format!("{site}/rooms")).call().unwrap();
+        answer.body_mut().read_to_string().unwrap()
+    };
+    let mut game = Match { machines: vec![] };
+    let ticket = |query: &str| {
+        for _ in 0..100 {
+            match ask(&format!("{site}/token?udp{query}")) {
+                Answer::Ticket(ticket) => return Ok(ticket),
+                Answer::NoWebsite => std::thread::sleep(Duration::from_millis(20)),
+                Answer::Trouble(problem) => return Err(problem),
+            }
+        }
+        panic!("no answer from {site}");
+    };
+    let mut ports = Vec::new();
+    // Asking before anyone has joined, so the doorman has to remember who's on the way.
+    for _ in 0..9 {
+        let ticket = ticket("").unwrap();
+        ports.push(ticket.address.port());
+        game.machines.push(player(
+            Mode::Join {
+                host: ticket.address,
+                way: Way::Udp,
+                ticket: Some(ticket),
+                from: None,
+            },
+            default(),
+        ));
+    }
+    assert_eq!(ports[..8], [port; 8]);
+    assert_eq!(ports[8], port + 2);
+    game.run_until("everyone to play", |game| {
+        (0..9).all(|i| game.count::<With<LocalPlayer>>(i) == 1)
+    });
+    game.run_until("the list to know", |_| {
+        let list = list();
+        list.contains("\"people\": 8,") && list.contains("\"people\": 1,")
+    });
+    assert_eq!(game.count::<With<Player>>(0), 8);
+    assert_eq!(game.count::<With<Player>>(8), 1);
+    println!("{}", list());
+    assert!(ticket("&room=ceres").unwrap_err().contains("full"));
+    assert_eq!(ticket("&room=vesta").unwrap().address.port(), port + 2);
+
+    let stopped = Command::new("sh")
+        .args(["-c", &format!("kill -INT {}", server.0.id())])
+        .status();
+    assert!(stopped.unwrap().success());
+    game.run_until("everyone to hear it", |game| {
+        (0..9).all(|i| {
+            let status = game.machines[i].world().resource::<ConnectionStatus>();
+            status.0.contains("restarting")
+        })
+    });
+    assert!(server.0.wait().unwrap().success());
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// Someone who closes the game and comes back is there twice for a few seconds.

@@ -199,10 +199,16 @@
           Object.assign(game.dataset, await answer.json());
           // A new one for every connection, from the server itself (core/src/tokens.rs).
           const ticket = await fetch("./browsers/token", { cache: "no-store" });
+          if (ticket.status === 409) throw "Every room is full. Try again in a few minutes.";
           if (!ticket.ok) throw new Error(`the website answered ${ticket.status} for a ticket`);
           game.dataset.ticket = await ticket.text();
+          // With several rooms, the ticket is for one of them, and says which certificate it
+          // has. The file above is only about the first.
+          const [address, , fingerprint] = game.dataset.ticket.split("\n");
+          if (fingerprint) Object.assign(game.dataset, { address, fingerprint });
         } catch (error) {
           console.error("Can't find the server:", error);
+          if (typeof error === "string") throw error;
           throw "The server isn't running right now. Try again in a minute.";
         }
       };

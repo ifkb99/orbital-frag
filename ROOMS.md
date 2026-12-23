@@ -1,6 +1,6 @@
 # Rooms with invite links: the plan
 
-Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Nothing is built yet.
+Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Steps 1 to 3 are built.
 
 **The question:** does one link get a friend into your match within a minute, in the browser and in the desktop game?
 
@@ -40,7 +40,8 @@ the system spreads them over the cores.
 - It opens and closes rooms, and starts one again that crashed.
 - It knows them all: map, people, bots, places. The rooms tell it, and it answers with the list.
 - It picks the room for "Play online", and hands out the tickets. A ticket already says which address to go to and holds the keys, so
-  **the ticket is the routing**. Places it just gave away count as taken for a short while, so that friends who click together fit.
+  **the ticket is the routing**. Places it just gave away count as taken for a minute, so that friends who click together fit. They never make
+  a room look full, though: otherwise anyone who asks for tickets all the time could lock everyone out.
 
 **No packet router.** The doorman never sees a packet of a match. A router in the middle would have to receive and send every one again, which costs
 the most on exactly the small machines we want to support, adds delay, and hides from the rooms who is who. Browsers' packets are encrypted,
@@ -130,17 +131,24 @@ it did.
 
 `core/src/vote.rs`, for every match with others in it, also one hosted from the game. `map NAME` does it for admins.
 
-### 3. The doorman and its rooms
+### 3. The doorman and its rooms (built)
 
-- The same program, `orbifrag-server`. The doorman starts itself again for each room, gives it its map, ports and key, and hears from it who's there. The key
-  never goes on the command line, where other programs could read it.
+In `server/src`: `rooms.rs` decides, `doorman.rs` starts and stops the programs and answers the website, and `room.rs` is what a room does besides the match.
+[SERVER.md](SERVER.md#rooms) says how to use it.
+
+- The doorman starts its own program again for each room, and holds the other end of its input. The key goes in there, never on the command line, where other
+  programs could read it. When that closes, the room says goodbye and stops, so none is left behind even if the doorman is killed.
+- Rooms say who's there, their map, and the fingerprint of their certificate. Each has its own certificate, so the fingerprint comes with the ticket, in a third line.
+- A crashed room comes back at once on the same map, and its tickets still work. If it can't start, it's tried after 1, 2, 4 and up to 60 seconds, and people go elsewhere.
+- An empty room also waits for tickets that are still good, 10 minutes, as someone may be downloading the game.
 - `server.toml` ships with 1 room, 4 at most. For trying things here, the root `compose.yml` has five rooms open, one on each map.
-- When the doorman stops, so do its rooms, with a goodbye to the players. Without it for any other reason, they stop too, so that none is left behind.
-- Tests: rooms open when full, close when empty, never go over the maximum, and come back after a crash. Two people who ask at the same moment get the same room.
+- Tests: the decisions with a clock of their own, the real program with rooms that crash and stop, and nine people who fill two rooms
+  (`cargo test -p orbifrag -- --ignored nine_people`).
 
 ### 4. The page
 
-- The list, quick play, links, the address bar. `nginx.conf` passes on the list like the tickets, with the same limit for each visitor.
+- The list, quick play, links, the address bar. `nginx.conf` already passes on the list (`/browsers/rooms`) like the tickets, with the same limit for each
+  visitor. "Play online" already works with several rooms.
 - "Try again" and the reload after an update stay in the same room.
 - Tested in a real browser, not only compiled.
 
@@ -192,6 +200,9 @@ change `compose.yml`, so this needs you once:
 1. See what the VPS can carry: `nproc`, `free -m`, `docker stats`, and the slowest ticks with 7 bots.
 2. Open UDP 5888 to 5895, if the provider has a firewall.
 3. Copy the new `compose.yml` and run `docker compose up -d`, which ends the match being played. It also works with the old version.
+
+`deploy.sh` looks for the first room's port, 5888, to see that a new version runs. With `rooms_min = 0` nothing listens there until someone plays, and
+every deploy would be taken back. So either keep at least 1 there, or change that check first.
 
 Until that's done, `rooms_max = 1` in `settings/server.toml` on the VPS keeps everything as it is today.
 

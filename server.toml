@@ -281,3 +281,13 @@ arena_radius = 300.0
 # that others see what you do a little sooner, and hits are more exact, but every
 # computer has more to do.
 tick_rate = 64.0
+
+# ---- Rooms ----
+
+# Only for a server with a website. How many rooms are always open, and how many
+# there can be at most. Another one opens when the others are full, and closes when
+# it has been empty for five minutes. Each needs two UDP ports, from the server's
+# own on. At most 1 is one match and nothing else running, for the smallest
+# computers.
+rooms_min = 1
+rooms_max = 4

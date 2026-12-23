@@ -1,6 +1,7 @@
 # Running an Orbifrag server
 
-A server hosts one match at a time that anyone can join, with no window and nobody playing at it. Players join with
+A server hosts matches that anyone can join, with no window and nobody playing at it: one, or several at once with
+[rooms](#rooms). Players join with
 `orbifrag join ADDRESS`, or through the menu. Browsers can join too, if the server is told its public address.
 
 ## Starting it
@@ -41,9 +42,36 @@ After each match the players vote for the next map, among Arch, Slingshot, Levia
 in `map.toml`, or in `settings/map.toml` if there is one; the others are built in. If nobody votes, the next one in that order
 comes. Saving a map file goes to that map right away, whichever is on.
 
-- `logs/`: what happened, one file each time the server starts.
+- `logs/`: what happened, one file each time the server starts. Rooms have a folder each, such as `logs/vesta/`.
 
 `server.toml` is only read when the server starts, so restart it after a change.
+
+## Rooms
+
+A server started with `browsers` can have several matches at once, each in a room with a name: Ceres, Vesta, Pallas, Juno and so on.
+Two lines in `server.toml` or `settings/server.toml` say how many:
+
+- `rooms_min`: how many are always open, 1 unless you change it. With 0, the first one opens when someone wants to play.
+- `rooms_max`: how many there can be at most, 4 unless you change it, and never more than 16. With 1 there's one match and nothing else
+  running, which suits the smallest computers.
+
+Whoever presses "Play online" gets into the room with the most people that has a free place. When all are full, another one opens,
+and it closes again after five empty minutes. The settings are the same for every room, and each votes on its own maps. A map file that
+you save goes to every room.
+
+**Ports:** each room needs two UDP ports, from the server's own on. Four rooms use 5888 to 5895, so open all of those in the firewall, and in
+`compose.yml`. **If only 5888 and 5889 are open, set `rooms_max = 1`.** Otherwise the second room opens where nobody can reach it.
+
+Each room is a program of its own. If one crashes, the others go on, and it starts again. The first program is the doorman: it opens and
+closes rooms and hands out the tickets. When it stops, all rooms say goodbye to their players and stop too. It answers at
+TCP port 5890 (two after the first room's), which only the website should reach:
+
+- `/browsers/token` for a ticket, with `?room=vesta` for one room. It answers 409 when everything is full, 410 when there's no such room (any
+  more), and 503 when something is wrong.
+- `/browsers/rooms` for the list, with each room's map, people and bots.
+
+With `rooms_max = 1`, there's no list (404), and a link to any room leads to the one match. A server without `browsers` always has one
+match.
 
 ## With Docker
 
@@ -97,6 +125,10 @@ Without Docker, run `orbifrag-server command status` from the folder the server 
 | `NAME` | a setting's value and what it does, such as `bots` |
 | `NAME VALUE` | changes a setting, such as `bots 2` |
 | `help` | all of these |
+
+With several [rooms](#rooms), a command goes to one of them, by its port: 5888 is the first, and `--port 5890` the second, as in
+`orbifrag-server command status --port 5890`. The log says which port each room has. Commands typed in the server's own terminal
+only work without rooms.
 
 A setting changed this way lasts until the server restarts. To keep it, put it in `settings/server.toml` too. Some,
 such as `lives` and `match_minutes`, count from the next match, which `restart` starts. `tick_rate` only counts
