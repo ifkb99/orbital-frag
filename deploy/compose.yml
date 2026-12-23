@@ -22,16 +22,20 @@ services:
     # Where browsers can reach this machine. Not the website's name, which leads to Cloudflare.
     command: ["orbifrag-server", "browsers", "72.62.114.183"]
     ports:
-      - "5888:5888/udp"
-      - "5889:5889/udp" # browsers
+      # Two for each room, the second one for browsers. As many as rooms_max in server.toml
+      # needs, which is 4 rooms. The firewall has to let them in too.
+      - "5888-5895:5888-5895/udp"
     volumes:
       - browsers:/home/player/browsers
       # Your own server.toml and map.toml, next to this file (SERVER.md in the repository).
       # Only what's in them counts, over the ones in the image. Restart the server after
       # changing server.toml; the map changes by itself.
       - ./settings:/home/player/settings:ro
+      # Matches, if record_matches is 1 in server.toml. They have to outlive the container.
+      - recordings:/home/player/recordings
     restart: unless-stopped
     logging: *logging
 
 volumes:
   browsers:
+  recordings:

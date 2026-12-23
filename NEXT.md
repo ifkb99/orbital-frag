@@ -26,6 +26,8 @@ The plan is in [ROOMS.md](ROOMS.md).
 The server writes down what happened: where people were, a few times a second, who killed whom with what and from
 where, which items were taken, and when people left. A small tool draws that over the map.
 
+Built: `record_matches` in `server.toml` turns it on, and `tools/matches.html` shows the files. [SERVER.md](SERVER.md#recording-matches) explains both.
+
 - It should be there **before** the first playtest, or that playtest teaches us less than it could.
 - Watch for what people never use: a weapon, an asteroid, an item.
 - Bots are marked as bots, as they already told us what they can.

@@ -31,14 +31,14 @@ doesn't answer, `deploy.sh` puts the previous one back. Tests that passed in the
 as the files are exactly the same.
 
 Builds keep what they compiled in the same package on ghcr.io, under the tags `cache-server`, `cache-web`,
-`cache-tests`, `cache-linux` and `cache-windows`, so the engine is only compiled again when the dependencies
+`cache-tests`, `cache-linux`, `cache-windows` and `cache-server-downloads`, so the engine is only compiled again when the dependencies
 change. Pull requests use and update `cache-tests` too. Deleting those tags in the package settings makes the next
 build start from nothing, which is safe.
 
 **A deploy ends the match that's being played.** Everyone has to join again. If something about the messages between
 game and server changed, desktop players also need the new version.
 
-After the deploy, the same workflow puts the desktop versions for Windows and Linux on GitHub, under the release
+After the deploy, the same workflow puts the desktop versions and the server for others to run on GitHub, under the release
 `newest`. The page links to them.
 
 ## One-time setup
@@ -58,7 +58,7 @@ Then on the VPS:
 
 ```sh
 chmod +x ~/orbifrag-deploy/deploy.sh
-ss -ltun | grep -E ':(3003|5888|5889) '    # should print nothing: the ports have to be free
+ss -ltun | grep -E ':(3003|588[89]|589[0-5]) '  # should print nothing: the ports have to be free
 ```
 
 If 3003 is taken, pick another port in `compose.yml` and in step 3.
@@ -99,8 +99,8 @@ sudo systemctl restart cloudflared    # the other sites on the tunnel blink for 
 
 ### 4. The game's ports
 
-UDP 5888 and 5889 have to be open to everyone. The second one is for browsers. Docker opens them on the
-VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in its control panel, allow both there.
+UDP 5888 to 5895 have to be open to everyone, two for each of four rooms. The second one is for browsers. Docker opens them on the
+VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in its control panel, allow them there.
 
 
 ### 5. First deploy
@@ -122,6 +122,10 @@ VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in i
 - **Run the match** (who's there, kick someone, more bots for now, a new match): `cd ~/orbifrag-deploy && docker
   compose exec server orbifrag-server console`, then `help`. [SERVER.md](../SERVER.md#commands) lists the commands.
 - **Look at the logs**: `cd ~/orbifrag-deploy && docker compose logs -f server`
+- **Record matches**: `record_matches = 1` in `~/orbifrag-deploy/settings/server.toml`, then restart the server. They're in the
+  `recordings` volume, which needs the current `compose.yml`. To fetch them, on the VPS: `docker compose cp
+  server:/home/player/recordings .`, then copy that folder home and drop it on `tools/matches.html`.
+  [SERVER.md](../SERVER.md#recording-matches) says what's in them.
 - **Roll back**: Actions → the Deploy run of the commit you want → re-run the **deploy** job. Or on the VPS:
   `~/orbifrag-deploy/deploy.sh <commit sha>`, with all 64 characters (`git rev-parse HEAD`).
 - **After `deploy.sh` or `compose.yml` change here**: copy them again as in step 1. The Actions key can run

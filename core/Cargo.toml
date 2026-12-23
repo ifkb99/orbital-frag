@@ -26,6 +26,8 @@ toml = "1.2"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 lightyear = { workspace = true, features = ["udp", "webtransport_self_signed"] }
 time = "0.3"
+# For the recordings of matches.
+serde_json = "1"
 
 [dev-dependencies]
 # How lightyear packs messages, to measure them.

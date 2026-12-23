@@ -39,6 +39,8 @@ pub struct Browsers {
     /// Where to write how to join. The website has to serve it. A room has none: it tells the
     /// doorman, who knows them all.
     pub file: Option<PathBuf>,
+    /// Whether matches are recorded, so that the page can say so.
+    pub recorded: bool,
     /// A certificate older than this is replaced as soon as nobody is using it.
     pub renew_after: Duration,
 }
@@ -50,6 +52,7 @@ impl Browsers {
             address,
             port: port + 1,
             file: Some(FILE.into()),
+            recorded: false,
             renew_after: Duration::from_secs(24 * 60 * 60),
         }
     }
@@ -121,7 +124,7 @@ fn open(
     commands.trigger(LinkStart { entity: door });
     let address = format!("{}:{}", browsers.address, browsers.port);
     let written = browsers.file.as_deref().map(|file| {
-        publish(file, &address, &fingerprint)
+        publish(file, &address, &fingerprint, browsers.recorded)
             .map_err(|error| format!("{} can't be written: {error}", file.display()))
     });
     match written {
@@ -133,14 +136,14 @@ fn open(
 }
 
 /// Replaces the file in one go, so that nobody reads half of it.
-pub fn publish(file: &Path, address: &str, fingerprint: &str) -> io::Result<()> {
+pub fn publish(file: &Path, address: &str, fingerprint: &str, recorded: bool) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
     let new = file.with_extension("new");
     // With the protocol, a page that was opened before an update can tell that it's outdated.
     let text = format!(
-        "{{\"address\": \"{address}\", \"fingerprint\": \"{fingerprint}\", \"protocol\": \"{PROTOCOL:x}\"}}\n"
+        "{{\"address\": \"{address}\", \"fingerprint\": \"{fingerprint}\", \"protocol\": \"{PROTOCOL:x}\", \"recorded\": {recorded}}}\n"
     );
     fs::write(&new, text)?;
     fs::rename(new, file)

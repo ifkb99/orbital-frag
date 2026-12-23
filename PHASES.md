@@ -718,6 +718,14 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - While you play in the browser, the address is the link to your room. "Copy invite link" in the pause menu gives it too.
 - The desktop game has the same list, and takes a link in its address box or after `orbifrag join`. On Windows and Linux, a button on the page opens it with a click. Macs come next.
 
+## Recording matches (built, needs people)
+
+**The question:** where do people really go, fight and die, and what do they never use?
+
+- A server with `record_matches = 1` writes one file per match with people in it. No names or chat, and everyone who joins is told.
+- `tools/matches.html` draws them over the map: time spent, deaths, shots, and one match played back. It starts with people only; bots are one click away.
+- Bots fight differently from people, so deaths can be filtered by who killed whom.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.

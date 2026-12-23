@@ -12,9 +12,10 @@ use bevy::prelude::*;
 use orbifrag_core::{
     browsers::Browsers,
     command_line::{self, OPTIONS, Options, check_port},
-    config::{self, RoomLimits},
+    config::{self, ServerOnly},
     host::DedicatedServer,
     logging,
+    recording::{self, Recorder},
     tokens::{self, Key, Tokens},
     vote::MAPS,
 };
@@ -83,12 +84,18 @@ fn main() -> AppExit {
         config::plugin,
         console::Console { port },
     ));
+    if ServerOnly::load().record_matches > 0 {
+        app.add_plugins(Recorder::default());
+    }
     if is_room {
         app.add_plugins(room::plugin);
     }
     #[cfg(feature = "profile")]
     app.add_plugins(orbifrag_core::profiler::plugin);
-    app.run()
+    let exit = app.run();
+    // The match and its recording end with the app, which `run` has taken apart.
+    recording::finish();
+    exit
 }
 
 fn understand(options: Options) -> Result<Run, String> {
@@ -143,16 +150,24 @@ fn server(options: Options) -> Result<Run, String> {
         [] => None,
         ["browsers", address] => {
             let address = read_address(address)?;
-            let limits = RoomLimits::load();
+            let ServerOnly {
+                rooms: limits,
+                record_matches,
+            } = ServerOnly::load();
+            let recorded = record_matches > 0;
             if limits.max > 1 {
                 return Ok(Run::Rooms(Doorman {
                     port,
                     address,
                     trouble,
                     limits,
+                    recorded,
                 }));
             }
-            Some(Browsers::new(address, port))
+            Some(Browsers {
+                recorded,
+                ..Browsers::new(address, port)
+            })
         }
         ["browsers"] => return Err("browsers needs this machine's IP address".into()),
         _ => return Err(format!("don't know what to do with: {}", words.join(" "))),

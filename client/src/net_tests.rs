@@ -37,6 +37,7 @@ use orbifrag_core::{
     },
     pak::Pak,
     player::{self, LocalPlayer, Player, SpawnPoint},
+    recording::{NOTICE, Recorder},
     rules::{Phase, Score},
     shapes::Kind,
     simulation::{CurrentTick, STEPS, Simulation},
@@ -2824,4 +2825,47 @@ fn a_hammer_hits_the_same_for_everyone_on_a_bad_connection() {
         assert!(places[0].distance(there) > 10.0, "it knocks them away");
         assert!(places[0].distance(places[1]) < 1.5);
     }
+}
+
+#[test]
+fn everyone_who_joins_hears_once_that_matches_are_recorded() {
+    let folder = std::env::temp_dir().join(format!("orbifrag-told-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut game = Match::new(true, 0, default());
+    let port = free_port();
+    game.machines[0] = machine((
+        DedicatedServer {
+            port,
+            browsers: None,
+            trouble: default(),
+            key: default(),
+            map: 0,
+        },
+        Recorder {
+            folder: folder.clone(),
+            without_people: false,
+        },
+    ));
+    let address = (Ipv4Addr::LOCALHOST, port).into();
+    // Neither of them has chosen a name.
+    for number in 1..=2 {
+        game.machines.push(player(join(address), default()));
+        game.run_until("someone to join", |game| {
+            game.count::<With<LocalPlayer>>(number) == 1
+        });
+        game.run(1.0);
+    }
+    let notices = |machine: &App| {
+        let heard = machine.world().resource::<Heard>();
+        heard.0.iter().filter(|it| it.text == NOTICE).count()
+    };
+    let notices: Vec<_> = game.machines[1..].iter().map(notices).collect();
+    assert_eq!(notices, [1, 1]);
+    game.machines.clear();
+    orbifrag_core::recording::finish();
+    let file = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+    let text = std::fs::read_to_string(file.path()).unwrap();
+    assert!(text.contains(r#""name":"person 2","bot":false"#));
+    assert!(!text.contains("Player "), "their names in the game");
+    std::fs::remove_dir_all(folder).unwrap();
 }
