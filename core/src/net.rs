@@ -42,6 +42,7 @@ use crate::{
     rules::{Phase, Score},
     simulation::{CurrentTick, Simulation, TickRate},
     tuning::Tuning,
+    vote::Ballot,
     weapons::{Exploded, Gun, InFlight, Shot},
 };
 
@@ -49,7 +50,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0018;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0019;
 
 /// A way into a server that has a secret key, handed out by `tokens.rs` over HTTPS for each
 /// join: where to go, and a connect token with keys for this one connection. Without one, the
@@ -202,6 +203,14 @@ pub struct Chat {
 
 pub struct ChatChannel;
 
+/// Which of [`MAPS`](crate::vote::MAPS) someone wants next, from their machine to the host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Vote {
+    pub map: u8,
+}
+
+pub struct VoteChannel;
+
 /// From the host to someone it removes from the match, with why. Their game leaves.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Farewell {
@@ -250,6 +259,7 @@ fn protocol(app: &mut App) {
     app.component::<Armor>().replicate();
     app.component::<Items>().replicate();
     app.component::<Phase>().replicate();
+    app.component::<Ballot>().replicate();
     app.component::<Score>().replicate();
 
     // What has to be rewound. LightyearAvianPlugin adds position, rotation and velocity.
@@ -289,6 +299,13 @@ fn protocol(app: &mut App) {
     })
     .add_direction(NetworkDirection::ClientToServer);
     app.register_message::<Say>()
+        .add_direction(NetworkDirection::ClientToServer);
+    app.add_channel::<VoteChannel>(ChannelSettings {
+        mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
+        ..default()
+    })
+    .add_direction(NetworkDirection::ClientToServer);
+    app.register_message::<Vote>()
         .add_direction(NetworkDirection::ClientToServer);
     app.add_channel::<ChatChannel>(ChannelSettings {
         mode: ChannelMode::OrderedReliable(ReliableSettings::default()),

@@ -1,7 +1,7 @@
 # The website and the game server, built here, to try them out:
 #   docker compose up --build
 # then open http://localhost:3003, or join with `orbifrag join localhost`. The real
-# server uses deploy/compose.yml.
+# server uses deploy/compose.yml. Here five rooms are open, so there's one on each map.
 services:
   web:
     build:
@@ -18,10 +18,19 @@ services:
       target: server
     command: ["orbifrag-server", "browsers", "127.0.0.1"]
     ports:
-      - "127.0.0.1:5888:5888/udp"
-      - "127.0.0.1:5889:5889/udp"
+      # Two for each room.
+      - "127.0.0.1:5888-5897:5888-5897/udp"
     volumes:
       - browsers:/home/player/browsers
+    configs:
+      - source: rooms
+        target: /home/player/settings/server.toml
+
+configs:
+  rooms:
+    content: |
+      rooms_min = 5
+      rooms_max = 5
 
 volumes:
   browsers:

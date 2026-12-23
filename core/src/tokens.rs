@@ -13,6 +13,7 @@
 use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -26,9 +27,12 @@ use crate::net::{PROTOCOL, Ticket};
 /// Where tokens are handed out: this many ports after the game's.
 pub const PORT_AFTER_GAME: u16 = 2;
 
+/// What the website asks for.
+pub const PATH: &str = "/browsers/token";
+
 /// How long a token can wait to be used. On the website, the token comes before the game
 /// downloads.
-const EXPIRES_SECONDS: i32 = 10 * 60;
+pub const EXPIRES_SECONDS: i32 = 10 * 60;
 
 /// Seconds without a word from the server before a player gives up. The same as without tokens.
 const TIMEOUT_SECONDS: i32 = 5;
@@ -77,54 +81,80 @@ impl Tokens {
 
     /// Hands out tokens to whoever asks at this port, until the program ends.
     pub fn serve(self, listener: TcpListener) {
-        let address = listener.local_addr().ok();
-        info!("Tokens for joining at {address:?}");
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let answered = stream.and_then(|stream| self.answer(stream));
-                if let Err(error) = answered {
-                    debug!("Can't hand out a token: {error}");
+        info!("Tokens for joining at {:?}", listener.local_addr().ok());
+        serve(listener, 1, move |path| {
+            // Such as the list of rooms: here's just one match.
+            if !path.starts_with(PATH) {
+                return (MISSING, String::new());
+            }
+            // With `udp` in the path for the desktop game.
+            match self.ticket(!path.contains("udp")) {
+                Ok(ticket) => (OK, ticket.to_text()),
+                Err(error) => {
+                    error!("Can't make a token: {error}");
+                    (BROKEN, String::new())
                 }
             }
         });
     }
+}
 
-    /// One request, which nginx has passed on: GET, with `udp` in the path for the desktop game.
-    fn answer(&self, mut stream: TcpStream) -> io::Result<()> {
-        stream.set_read_timeout(Some(PATIENCE))?;
-        stream.set_write_timeout(Some(PATIENCE))?;
-        let mut request = Vec::new();
-        let mut buffer = [0; 512];
-        while !request.windows(4).any(|it| it == b"\r\n\r\n") {
-            let read = stream.read(&mut buffer)?;
-            if read == 0 || request.len() > 4096 {
-                break;
-            }
-            request.extend_from_slice(&buffer[..read]);
-        }
-        let first_line = request
-            .split(|&byte| byte == b'\n')
-            .next()
-            .unwrap_or_default();
-        let first_line = String::from_utf8_lossy(first_line);
-        let (status, body) = match first_line.split_whitespace().collect::<Vec<_>>()[..] {
-            ["GET", path, _] => match self.ticket(!path.contains("udp")) {
-                Ok(ticket) => ("200 OK", ticket.to_text()),
-                Err(error) => {
-                    error!("Can't make a token: {error}");
-                    ("500 Internal Server Error", String::new())
+/// What an answer starts with.
+pub type Status = &'static str;
+pub const OK: Status = "200 OK";
+pub const MISSING: Status = "404 Not Found";
+pub const BROKEN: Status = "500 Internal Server Error";
+
+/// Answers what nginx passes on, with what `answer` says to a path, until the program ends. As
+/// many at once as there are threads.
+pub fn serve(
+    listener: TcpListener,
+    threads: usize,
+    answer: impl Fn(&str) -> (Status, String) + Send + Sync + 'static,
+) {
+    let (listener, answer) = (Arc::new(listener), Arc::new(answer));
+    for _ in 0..threads {
+        let (listener, answer) = (listener.clone(), answer.clone());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let answered = stream.and_then(|stream| respond(stream, &*answer));
+                if let Err(error) = answered {
+                    debug!("Can't answer the website: {error}");
                 }
-            },
-            _ => ("400 Bad Request", String::new()),
-        };
-        write!(
-            stream,
-            "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )?;
-        stream.flush()
+            }
+        });
     }
+}
+
+/// One request. Only GET.
+fn respond(mut stream: TcpStream, answer: &dyn Fn(&str) -> (Status, String)) -> io::Result<()> {
+    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_write_timeout(Some(PATIENCE))?;
+    let mut request = Vec::new();
+    let mut buffer = [0; 512];
+    while !request.windows(4).any(|it| it == b"\r\n\r\n") {
+        let read = stream.read(&mut buffer)?;
+        if read == 0 || request.len() > 4096 {
+            break;
+        }
+        request.extend_from_slice(&buffer[..read]);
+    }
+    let first_line = request
+        .split(|&byte| byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    let first_line = String::from_utf8_lossy(first_line);
+    let (status, body) = match first_line.split_whitespace().collect::<Vec<_>>()[..] {
+        ["GET", path, _] => answer(path),
+        _ => ("400 Bad Request", String::new()),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
+    stream.flush()
 }
 
 #[cfg(test)]

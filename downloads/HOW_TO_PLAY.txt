@@ -27,12 +27,24 @@ Controls (Settings, then Keys, changes them)
   Esc               menu
   F11               fullscreen
 
+Playing with friends
+  Press Esc during a match on the public server and click "Copy invite link". Your
+  friend can open it in a browser, or paste it (Ctrl+V, on a Mac Cmd+V) where the address
+  goes in the game's menu. Below the address you see every room, and one click joins it.
+  On Windows and Linux, "Join in the installed game" on the website opens this game,
+  once you've started it yourself. The settings turn that off: "Links on websites". Do
+  that before you delete the game, and nothing of it stays behind but your settings.
+
 Things to pick up
   Red cross         health
   Blue plate        25 armor, up to 50. It takes damage in place of your health
   Orange tanks      a second jump pak charge \  one of each, after 5 minutes and then
   Green ring        a faster jump pak refill  /  every 2.5 minutes, under a beam of
                     light. You keep them until you die
+
+After a match
+  Press 1 to 5 to vote for the next map. While the scores show, you can change
+  your mind.
 
 Time trial
   Touch every checkpoint, in any order. The clock starts when you move. The ghost is
@@ -51,6 +63,6 @@ Updates
 
 Files
   server.toml       the rules for matches you host, with an explanation for each
-  map.toml          the map for matches you host. Change it while you play: it updates
+  map.toml          the first map for matches you host. Change it while you play: it updates
                     as soon as you save it
   logs              if something goes wrong, the newest file in here says why

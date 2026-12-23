@@ -5,7 +5,9 @@ Research for two more maps and a map vote, from 21 December 2026.
 **Decided:** the two maps are **Leviathan** (D) and **Slingshot** (E). Each has a design on one page:
 `maps/leviathan.html` and `maps/slingshot.html`. Both get small side areas with health, but the armor and
 upgrades are on the main parts, to keep people there. Shoal (A) and Two Worlds (B) are sketched too, to try.
-Nothing in the game itself has changed yet.
+
+**Built on 22 December:** all four are in the game, with Arch, the map from before, and players vote for the next one
+after each match (`core/src/vote.rs`).
 
 How sure each part is: **read** means the page itself was read. **Summary** means it was only
 described in search results or by someone else. Everything under "For Orbifrag", all the numbers in
@@ -217,9 +219,9 @@ hardly ever go to half of the rocks.
 
 ## The vote
 
-Small, because there are 2 to 4 people and three maps:
+Small, because there are 2 to 4 people and a few maps:
 
-- During the 12 s of results, everyone sees all three maps and picks one with a key. Bots don't vote.
+- During the 12 s of results, everyone sees all the maps and picks one with a key. Bots don't vote.
 - Most votes win. A tie is drawn among the tied ones. That will be common in a 1v1, and it's fair.
 - If nobody votes, the next map in the list comes, so a server left alone still changes maps.
 - The new map loads when the results end, before the countdown.
@@ -229,8 +231,8 @@ moved towards the majority, and in December its developers said that voting left
 With three maps the same could happen here. The simplest cure is that the map you just played can't be picked again,
 but then two friends who love one map can't stay on it.
 
-**Already there:** a map can change during a match, the host sends it to everyone, and whoever is stuck gets moved.
-**Missing:** names for maps, several files instead of one, the vote itself, and `map NAME` for admins.
+**Built**, with all five maps, and as above. Votes show under the scores as they come in, and you can change yours until the end.
+A vote leaves with whoever cast it. `map NAME` does the same for admins, right away.
 
 ## To decide
 

@@ -35,10 +35,13 @@ avian3d.workspace = true
 lightyear.workspace = true
 getrandom = "0.4"
 serde.workspace = true
+serde_json = "1"
 toml = "1.2"
 bevy_egui = { version = "0.43.2", default-features = false, features = ["default_fonts", "render"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# Copying and pasting. In a browser, the page copies.
+bevy_egui = { version = "0.43.2", default-features = false, features = ["manage_clipboard"] }
 dirs = "6"
 sha2 = "0.11.3"
 # With ring, which WebTransport already uses. ureq's own choice would add a second one.
@@ -49,6 +52,10 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 flate2 = "1.1.11"
 tar = "0.4.47"
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }
+
+[target.'cfg(windows)'.dependencies]
+# For links that open the game.
+windows-registry = "0.6"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"

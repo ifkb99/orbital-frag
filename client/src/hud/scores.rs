@@ -10,12 +10,14 @@ use orbifrag_core::{
     rules::{self, Phase, Score},
     simulation::CurrentTick,
     trial::Trial,
+    vote::{Ballot, MAPS},
 };
 
 use super::seconds_until;
 use crate::{
     input::is_captured,
     keys::{Action, Actions},
+    vote::MyVote,
 };
 
 pub fn plugin(app: &mut App) {
@@ -37,7 +39,7 @@ struct Board;
 
 /// What the rows are filled from, so that they're only made again when it changes.
 #[derive(Component, Default, PartialEq)]
-struct Shown(Vec<Row>, String);
+struct Shown(Vec<Row>, String, Option<(Ballot, Option<usize>)>);
 
 #[derive(Clone, PartialEq, Debug)]
 struct Row {
@@ -52,7 +54,9 @@ fn spawn(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
-            top: percent(18),
+            // Under your health. With eight players and a vote, it ends just above who won on a
+            // screen that's 720 high.
+            top: px(84),
             justify_content: JustifyContent::Center,
             ..default()
         },
@@ -98,6 +102,7 @@ fn show(
     actions: Actions,
     typing: Option<Res<crate::chat::Typing>>,
     now: Res<CurrentTick>,
+    (ballot, mine): (Option<Single<&Ballot>>, Option<Res<MyVote>>),
     mut commands: Commands,
 ) {
     let (board, mut shown, mut visibility) = board.into_inner();
@@ -124,7 +129,10 @@ fn show(
     rows.sort_by(|a, b| {
         (rules::rank(&a.score).cmp(&rules::rank(&b.score))).then(a.name.cmp(&b.name))
     });
-    let next = Shown(rows, describe(&phase, *now));
+    let vote = ballot
+        .filter(|it| it.open)
+        .map(|it| ((**it).clone(), mine.and_then(|it| it.0)));
+    let next = Shown(rows, describe(&phase, *now), vote);
     if *shown == next {
         return;
     }
@@ -202,7 +210,75 @@ fn show(
                     );
                 });
             }
+            if let Some((ballot, mine)) = &shown.2 {
+                show_vote(board, ballot, *mine);
+            }
         });
+}
+
+/// A box for each map, with its key and its votes.
+fn show_vote(board: &mut ChildSpawnerCommands, ballot: &Ballot, mine: Option<usize>) {
+    let (clear, mut line) = row_node(None);
+    line.margin = UiRect::top(px(8));
+    line.padding = UiRect::new(px(6), px(6), px(6), px(2));
+    line.border = UiRect::top(px(1));
+    board
+        .spawn((clear, line, BorderColor::all(DIM)))
+        .with_children(|header| {
+            cell(header, "NEXT MAP", 18.0, CYAN, Val::Auto, true);
+            cell(
+                header,
+                "Press a number to vote",
+                15.0,
+                PALE,
+                Val::Auto,
+                false,
+            );
+        });
+    let row = Node {
+        column_gap: px(6),
+        ..default()
+    };
+    let most = ballot.votes.iter().copied().max().unwrap_or_default();
+    board.spawn(row).with_children(|row| {
+        for (i, map) in MAPS.iter().enumerate() {
+            let (votes, picked) = (ballot.votes[i], mine == Some(i));
+            let leads = votes > 0 && votes == most;
+            row.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    flex_basis: px(0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(px(2), px(3)),
+                    border: UiRect::all(px(1)),
+                    ..default()
+                },
+                BorderColor::all(if picked { CYAN } else { DIM.with_alpha(0.5) }),
+                BackgroundColor(CYAN.with_alpha(if picked { 0.18 } else { 0.0 })),
+            ))
+            .with_children(|card| {
+                let mut line = |text: String, size: f32, color: Color| {
+                    card.spawn((
+                        Text::new(text),
+                        TextFont::from_font_size(size),
+                        TextColor(color),
+                    ));
+                };
+                line((i + 1).to_string(), 20.0, if picked { CYAN } else { PALE });
+                line(map.title.into(), 14.0, Color::WHITE);
+                line(
+                    match votes {
+                        0 => "-".into(),
+                        1 => "1 vote".into(),
+                        _ => format!("{votes} votes"),
+                    },
+                    14.0,
+                    if leads { CYAN } else { DIM },
+                );
+            });
+        }
+    });
 }
 
 pub fn row_node(background: Option<Color>) -> (BackgroundColor, Node) {

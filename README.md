@@ -32,8 +32,11 @@ The usual keys. Settings, then Keys, changes them: two for each action, keyboard
 
 ## Playing with friends
 
-- **Online:** everyone opens the website or runs `orbifrag join orbifrag.nyaaa.fun`. Type a name on the start screen,
-  or the server picks one; a second "Ana" becomes "Ana 2".
+- **Online:** everyone opens the website or joins `orbifrag.nyaaa.fun` in the menu. To get a friend into your room, send them
+  the link from the pause menu. It works in a browser, in the menu's address box, and as
+  `orbifrag join "https://orbifrag.nyaaa.fun/?room=vesta"`. Type a name on the start screen,
+  or the server picks one; a second "Ana" becomes "Ana 2". On Windows and Linux, "Join in the installed game" on the
+  website opens the downloaded game, once you've started that yourself.
 - **On your own network:** one of you clicks "Host a match" in the menu (or runs `orbifrag host`), and the others
   join the address it shows. The host's firewall has to let in UDP port 5888.
 - **Alone:** `orbifrag practice`, with dummies to shoot at. The menu (Esc) can add bots to play against.

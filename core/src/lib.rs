@@ -40,6 +40,7 @@ pub mod tally;
 pub mod tokens;
 pub mod trial;
 pub mod tuning;
+pub mod vote;
 pub mod weapons;
 pub mod windowless;
 
