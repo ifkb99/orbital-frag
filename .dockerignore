@@ -3,9 +3,11 @@
 target
 vendor/*/target
 logs
+recordings
 client/web/pkg
 deploy/*
 !deploy/nginx.conf
 *.md
+!SERVER.md
 compose.yml
 browsers

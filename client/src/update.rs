@@ -199,7 +199,7 @@ pub(crate) mod desktop {
     };
 
     use orbifrag_core::{
-        config::{self, RoomLimits},
+        config::{self, ServerOnly},
         tuning::Tuning,
     };
     use sha2::{Digest, Sha256};
@@ -424,7 +424,7 @@ pub(crate) mod desktop {
         let mut defaults = Tuning::default();
         let defaults: HashMap<_, _> = (defaults.settings().into_iter())
             .map(|setting| (setting.name, *setting.value))
-            .chain((RoomLimits::default().settings()).map(|(name, value)| (name, *value as f32)))
+            .chain((ServerOnly::default().settings()).map(|(name, value)| (name, *value as f32)))
             .collect();
         let changed = |name: &str| -> Option<f32> {
             let value = match own.get(name)? {
@@ -475,7 +475,7 @@ pub(crate) mod desktop {
 mod tests {
     use std::collections::HashMap;
 
-    use orbifrag_core::config::RoomLimits;
+    use orbifrag_core::config::{RoomLimits, ServerOnly};
 
     use super::desktop::*;
     use super::*;
@@ -523,9 +523,15 @@ sha256 = "ff00"
             .replace("rooms_max = 4", "rooms_max = 6");
         // A new version: another default, and a new setting.
         tuning.gravity += 1.0;
-        let new = orbifrag_core::config::write(&tuning, RoomLimits { min: 2, max: 4 })
-            .replace("\nbots = ", "\n# A new one\nnew_setting = 3.0\n\nbots = ")
-            .replace('\n', "\r\n");
+        let new = orbifrag_core::config::write(
+            &tuning,
+            ServerOnly {
+                rooms: RoomLimits { min: 2, max: 4 },
+                record_matches: 1,
+            },
+        )
+        .replace("\nbots = ", "\n# A new one\nnew_setting = 3.0\n\nbots = ")
+        .replace('\n', "\r\n");
         let merged = keep_changed_settings(&own, &new);
         assert!(merged.contains("\r\nlives = 5.0\r\n"), "{merged}");
         assert!(merged.contains(&format!("\r\ngravity = {:?}\r\n", tuning.gravity)));

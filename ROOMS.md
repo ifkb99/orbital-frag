@@ -201,10 +201,15 @@ to the running program instead of the command line. So the download changes from
 do `find_folder` and the updater, which has to bring older downloads along. The library for windows, winit, leaves room for this and has an example.
 **Doubt: high,** as Apple hasn't checked the app, and macOS treats such apps differently. Until then, Macs paste the link, and **the rest is released without waiting for this.**
 
-### 8. A server for small computers
+### 8. A server for small computers (built, not measured on a Raspberry Pi)
 
-- A server to download, for ordinary PCs and for ARM, and the Docker image for both. Today there's only the image, for ordinary PCs.
-- **The smallest is a Raspberry Pi 4.** Measured on a real one: one room with 7 bots and a person, the average and the slowest ticks. Nobody here has one connected,
+- A server to download, for ordinary PCs and for ARM, and the Docker image for both. `SERVER.md` says how to use them. Both are made on an ordinary PC, and need no
+  slow emulator.
+- `status` says how long ticks take, on average, in the slowest 1% and at most. The log has a warning when more than 1% take too long
+  (`core/src/pace.rs`). On the development PC, a real match of 7 bots and a person takes 1.7 ms on average and 5.5 in the slowest 1%. A Raspberry
+  Pi 4 is several times slower, so that many bots may be too much for it.
+- The ARM one was tried in an emulator with a real game and 7 bots: it works. How fast it is there says nothing about a real one.
+- **The smallest is a Raspberry Pi 4.** Still to measure on a real one: one room with 7 bots and a person, the average and the slowest ticks. Nobody here has one connected,
   so it needs yours, or someone's who tries it.
 
 ### 9. The real server

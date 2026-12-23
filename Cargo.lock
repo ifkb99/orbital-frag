@@ -6330,6 +6330,7 @@ dependencies = [
  "lightyear",
  "postcard",
  "serde",
+ "serde_json",
  "time",
  "toml",
 ]

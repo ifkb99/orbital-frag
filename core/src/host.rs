@@ -64,7 +64,12 @@ impl Plugin for DedicatedServer {
         };
         let first = self.map;
         app.insert_resource(Dedicated)
-            .add_plugins((crate::windowless::plugin, plugin, crate::game))
+            .add_plugins((
+                crate::windowless::plugin,
+                crate::pace::plugin,
+                plugin,
+                crate::game,
+            ))
             .add_systems(Startup, move |world: &mut World| {
                 // Only now, as the map file has been read, which is about the first one.
                 world.resource_scope(|world, mut atlas: Mut<vote::Atlas>| {

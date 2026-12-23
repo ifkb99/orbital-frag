@@ -57,6 +57,8 @@ pub struct Doorman {
     pub address: Ipv4Addr,
     pub trouble: Trouble,
     pub limits: RoomLimits,
+    /// Whether matches are recorded, which the rooms find out by themselves.
+    pub recorded: bool,
 }
 
 type Answer = (Status, String);
@@ -425,7 +427,12 @@ impl Desk {
             return;
         }
         let address = format!("{}:{}", self.settings.address, self.port(about.0) + 1);
-        match browsers::publish(Path::new(browsers::FILE), &address, &about.1) {
+        match browsers::publish(
+            Path::new(browsers::FILE),
+            &address,
+            &about.1,
+            self.settings.recorded,
+        ) {
             Ok(()) => self.published = Some(about),
             Err(error) => error!(
                 "Browsers can't join, because {} can't be written: {error}",

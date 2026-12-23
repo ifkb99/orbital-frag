@@ -4,6 +4,17 @@ A server hosts matches that anyone can join, with no window and nobody playing a
 [rooms](#rooms). Players join with
 `orbifrag join ADDRESS`, or through the menu. Browsers can join too, if the server is told its public address.
 
+## Getting it
+
+For Linux, from [the newest release](https://github.com/ifkb99/orbital-frag/releases/tag/newest):
+
+- `orbifrag-server-pc.tar.gz` for ordinary PCs and most rented servers.
+- `orbifrag-server-arm.tar.gz` for small computers with a 64-bit system on ARM, such as a Raspberry Pi 4.
+
+They need a system from 2022 or newer, such as Debian 12, Raspberry Pi OS 12 or Ubuntu 22.04. Unpack one, and start `./orbifrag-server` in its
+folder. It always has to be the same version as the players' game, so get the new one when they update. There's also a
+[Docker image](#with-docker) for both.
+
 ## Starting it
 
 From a download or a build:
@@ -43,8 +54,39 @@ in `map.toml`, or in `settings/map.toml` if there is one; the others are built i
 comes. Saving a map file goes to that map right away, whichever is on.
 
 - `logs/`: what happened, one file each time the server starts. Rooms have a folder each, such as `logs/vesta/`.
+- `recordings/`: matches, if you ask for them, as explained below.
 
 `server.toml` is only read when the server starts, so restart it after a change.
+
+## Recording matches
+
+With `record_matches = 1` in `settings/server.toml`, the server writes down each match that has people in it: where everyone was, four times
+a second, who shot and hurt whom with what, which items were taken, the votes, and when someone left. It's for finding out where people really
+go, and what they never use. Matches with only bots are left out.
+
+- One file per match in `recordings/`, about 1 MB for ten minutes with eight players. Rooms have a folder each.
+- No names, addresses or chat: only "person 1" and "bot 2", numbered anew in every file. The start page says that matches are recorded, and
+  everyone who joins gets a line in the chat.
+- Files go after 30 days, and the oldest sooner if all of them take up more than 200 MB.
+
+To look at them, open `matches.html` in a browser and drop the files or the whole folder on it. It's in `tools/` in the repository, and
+next to `orbifrag-server` in the downloads. Nothing leaves your computer.
+
+- **People, Bots, Everyone** at the top decides whose paths, shots, items and times you see. It starts with people only.
+- Next to it, choose which deaths are marked: a person killed by a person, by a bot, and so on.
+- Matches on the same map are added up. Click one to see only that, and to play it back.
+- What nobody used is in orange in the lists on the right.
+
+## Is the computer quick enough?
+
+A server works out everything 64 times a second, so it has 15.6 ms for each of these ticks. `status` says how long they took:
+
+```
+Ticks: 1.7 ms on average, 5.5 in the slowest 1%, 9.0 at most, in the last minute. The limit is 15.6
+```
+
+Ask while a match with bots goes on, as bots cost the most. If more than 1% of the ticks take too long, everyone's game stutters, and the
+server writes a warning to its log. Then set fewer `bots` in `settings/server.toml`, or `bot_plans = 1.0`, and `rooms_max = 1`.
 
 ## Rooms
 
@@ -116,7 +158,7 @@ Without Docker, run `orbifrag-server command status` from the folder the server 
 
 | Command | |
 |---|---|
-| `status` | the match, and who is in it with their ping |
+| `status` | the match, who is in it with their ping, and how long ticks take |
 | `kick NAME` | removes someone. Their game says so, and everyone else is told. They can join again: there's no ban yet |
 | `restart` | a new match, without results for this one |
 | `map` | which maps there are, and which one is on |

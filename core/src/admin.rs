@@ -17,6 +17,7 @@ use crate::{
     host::{MOST_PLAYERS, clean_line},
     map::Map,
     net::{Chat, ChatChannel, Farewell},
+    pace::Pace,
     player::Player,
     rules::{Absent, Phase, Practice, Restart, Score},
     simulation::CurrentTick,
@@ -26,7 +27,7 @@ use crate::{
 
 pub const HELP: &str = "\
 Commands:
-  status        the match and who is in it, with their ping
+  status        the match and who is in it, with their ping, and how long ticks take
   kick NAME     removes someone from the match. They can join again.
   restart       starts a new match, without results for this one
   map           which maps there are
@@ -134,8 +135,14 @@ fn status(world: &mut World) -> String {
         "Match: {phase}\nMap: {map}\nPlayers: {} of {MOST_PLAYERS}",
         rows.len()
     );
+    // Only a server has it.
+    let ticks = (world.get_resource::<Pace>())
+        .map(|it| it.describe(world.resource::<Time<Fixed>>().timestep()));
     for (name, row) in rows {
         text.push_str(&format!("\n  {name:<width$}  {row}"));
+    }
+    if let Some(ticks) = ticks {
+        text.push_str(&format!("\nTicks: {ticks}"));
     }
     text
 }

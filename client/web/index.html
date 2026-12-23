@@ -82,6 +82,7 @@
       <p id="notice" role="status" hidden></p>
       <button id="online" disabled>Play online</button>
       <small id="about" hidden></small>
+      <small id="recorded" hidden>Matches here are recorded, without names or chat, to make better maps.</small>
       <p id="problem" role="alert"></p>
       <!-- Every room of the server. Filled in below, when it has any. -->
       <small id="playing" hidden></small>
@@ -223,6 +224,13 @@
           else timer.terminate();
         };
       });
+
+      // Whether the server writes down matches. People should know before they join.
+      fetch("./browsers/server.json", { cache: "no-store" })
+        .then((answer) => (answer.ok ? answer.json() : {}))
+        .then(({ recorded }) => (document.getElementById("recorded").hidden = recorded !== true))
+        // "Play online" says it when there's no server.
+        .catch(() => {});
 
       // Gets a ticket for this room, or for any. src/web_page.rs reads the result from the canvas.
       class Refused extends Error {}
