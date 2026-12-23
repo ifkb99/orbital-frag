@@ -41,6 +41,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 - The same scene compiles to WASM and opens in a browser
 - Logging: each desktop run writes a file in `logs/`, including crashes and a frame-timing report every 5 seconds. Browser runs log to the browser console.
 - Frames are paced by the game, with a frame rate cap, instead of plain vsync
+- With VSync on, the cap stays just below the screen's refresh rate, and the wait comes before the mouse is read, not after (`client/src/pacing.rs`). Otherwise finished frames queue up and the mouse lags.
 
 **Done when:** the game runs without errors and you can look around the arena with a free camera.
 
