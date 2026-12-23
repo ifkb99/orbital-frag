@@ -666,7 +666,7 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - Fullscreen in browsers: the game used to keep F11 from the browser. Now the browser's own fullscreen works, and the browser's settings have a switch for the page's fullscreen, where Chrome keeps Esc for the game's menu. On desktop, F11 switches fullscreen too.
 - Death screen: who got you and with what, the health they have left, when you're back and how many lives you have left.
 - Keys can be changed: Settings, then Keys (or "Change the keys" under the list in the pause menu). Two keys or mouse buttons for each action, kept by name with the other settings. A key can do several things; the keys screen shows those in orange and says what else they do. Esc, F11 and F3 stay where they are.
-- Comfort, against motion sickness: off at first, V or the settings switch it on (`client/src/comfort.rs`). Lines at the sides that never move, dark edges while rolling or spinning fast, and turning upright slowly or with one cut when the boots find ground. There was never any shaking, bobbing or blur. Nobody who gets sick has tried it yet.
+- Comfort, against motion sickness: on at first, V or the settings switch it off (`client/src/comfort.rs`). Lines at the sides that never move, dark edges while rolling or spinning fast, and turning upright slowly or with one cut when the boots find ground. There was never any shaking, bobbing or blur. Nobody who gets sick has tried it yet.
 - The menu's list of rooms has a box of a fixed size, also before the list arrives. It used to push the buttons down just as you clicked them.
 - The scoreboard on Tab is a table: place, name, lives and kills, who is dead or out, your own line marked, and how the match stands.
 - Browser input checked in headless Chrome: four keys held at once, all three mouse buttons held together, and keys let go when the page loses focus all reach the game. Nothing found to fix there yet.
@@ -734,7 +734,7 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 
 - Whoever flies faster than 12 m/s leaves a ribbon of light in the colour of their suit's trim. Each point stays 0.8 seconds, so faster means longer. Walking leaves none, so going slowly hides you.
 - You don't see your own. The time trial's ghost has one, which also shows the way.
-- Above 30 m/s, stars stretch away from where you fly to. The comfort settings keep them still.
+- Above 30 m/s, stars stretch away from where you fly to. The comfort settings keep them still, and those are on at first, so press V to see it.
 - The numbers are sliders in the tuning panel for now, for whoever hosts, and aren't saved. If they matter for fairness they have to become settings of the server, which changes `PROTOCOL`.
 - **Doubt:** it may be too easy to find people, and too hard to get away.
 - **Later:** brighter where someone gained speed, from a blast, the pak or a kick, so that you can learn from how others move.
