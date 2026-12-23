@@ -51,11 +51,13 @@ USER player
 WORKDIR /home/player
 COPY server.toml map.toml ./
 # The server writes here how browsers can join, and the website shows it to them.
-RUN mkdir browsers settings
+RUN mkdir browsers settings recordings
 VOLUME /home/player/browsers
 # Settings and a map from outside, over the ones above (SERVER.md). Usually mounted
 # read-only from the machine.
 VOLUME /home/player/settings
+# Matches, if server.toml asks for that.
+VOLUME /home/player/recordings
 # Two for each room, the second one for browsers. Four rooms, as in server.toml.
 EXPOSE 5888-5895/udp
 # lightyear reports every input that reaches the server late as an error, in ten long
@@ -150,7 +152,7 @@ COPY server server
 RUN touch core/src/lib.rs server/src/main.rs \
   && cargo build --profile download --locked -p orbifrag-server \
     --target x86_64-unknown-linux-gnu --target aarch64-unknown-linux-gnu
-COPY server.toml map.toml SERVER.md orbifrag-server/
+COPY server.toml map.toml SERVER.md tools/matches.html orbifrag-server/
 RUN for it in x86_64:pc aarch64:arm; do \
     cp target/${it%:*}-unknown-linux-gnu/download/orbifrag-server orbifrag-server/ \
     && tar -czf /orbifrag-server-${it#*:}.tar.gz orbifrag-server || exit 1; \

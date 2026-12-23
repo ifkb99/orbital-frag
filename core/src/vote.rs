@@ -116,7 +116,7 @@ impl Ballot {
 
 /// What someone voted for, on their player, so that it leaves with them. Only on the host.
 #[derive(Component, Debug)]
-pub struct Voted(usize);
+pub struct Voted(pub(crate) usize);
 
 /// Whoever votes again changes their mind.
 pub fn hear_votes(

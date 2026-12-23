@@ -1,0 +1,670 @@
+<!doctype html>
+<!-- Shows the recordings of matches that a server writes (core/src/recording.rs). Open this file
+     in a browser and drop them on it. Everything stays on this computer. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'" />
+    <title>Orbifrag: recorded matches</title>
+    <style>
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      html, body { margin: 0; height: 100%; }
+      body {
+        display: grid; grid-template: auto 1fr / 270px 1fr 330px; background: #06080f; color: #cdd3e0;
+        font: 14px/1.4 system-ui, sans-serif; overflow: hidden;
+      }
+      header { grid-column: 1 / 4; display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; padding: 9px 14px; border-bottom: 1px solid #222a3e; }
+      h1 { margin: 0; font-size: 16px; }
+      h2 { margin: 18px 0 4px; font-size: 13px; color: #8fdcff; }
+      h2:first-child { margin-top: 0; }
+      aside { overflow-y: auto; padding: 14px; }
+      #list { border-right: 1px solid #222a3e; }
+      #facts { border-left: 1px solid #222a3e; }
+      button, select {
+        background: #141a28; color: inherit; border: 1px solid #3b455f; border-radius: 5px; padding: 5px 11px; font: inherit; cursor: pointer;
+      }
+      button:hover { background: #24304a; }
+      button[aria-pressed="true"], button[aria-selected="true"] { background: #10405a; border-color: #20c8ff; color: #fff; }
+      button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #20c8ff; outline-offset: 1px; }
+      .group { display: inline-flex; align-items: center; gap: 5px; }
+      .group > span { color: #8891a5; }
+      .match {
+        display: block; width: 100%; margin: 5px 0; padding: 7px 9px; text-align: left; line-height: 1.35;
+      }
+      .match small, .quiet { color: #8891a5; }
+      label { cursor: pointer; }
+      #view { position: relative; min-width: 0; overflow: hidden; }
+      #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+      #names { pointer-events: none; }
+      #legend { position: absolute; left: 12px; top: 10px; font-size: 13px; color: #a9b8dc; pointer-events: none; }
+      #legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; }
+      #replay { position: absolute; left: 12px; right: 12px; bottom: 10px; display: flex; gap: 10px; align-items: center; }
+      #replay input { flex: 1; accent-color: #20c8ff; }
+      #empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; padding: 20px; background: #06080f; }
+      body.dragging #view::after { content: "Drop them here"; position: absolute; inset: 8px; display: grid; place-content: center; border: 2px dashed #20c8ff; background: #06080fcc; font-size: 22px; }
+      table { width: 100%; border-collapse: collapse; }
+      th { text-align: right; font-weight: normal; color: #8891a5; padding: 2px 0 2px 8px; }
+      td { padding: 2px 0 2px 8px; text-align: right; font-variant-numeric: tabular-nums; border-top: 1px solid #182034; }
+      th:first-child, td:first-child { text-align: left; padding-left: 0; }
+      tr.never td { color: #ffb070; }
+      .bar { position: relative; z-index: 0; }
+      .bar::before { content: ""; position: absolute; z-index: -1; left: 0; top: 2px; bottom: 2px; width: var(--part); background: #14364a; border-radius: 2px; }
+      p { margin: 4px 0; }
+      #problems { color: #ffb070; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Recorded matches</h1>
+      <div class="group" id="who" role="group" aria-label="Whose">
+        <button data-who="people" aria-pressed="true">People</button>
+        <button data-who="bots" aria-pressed="false">Bots</button>
+        <button data-who="everyone" aria-pressed="false">Everyone</button>
+      </div>
+      <div class="group" id="kills" role="group" aria-label="Which deaths to mark">
+        <span>Deaths:</span>
+        <button data-kills="pp" title="A person killed by a person">person by person</button>
+        <button data-kills="pb" title="A person killed by a bot">person by bot</button>
+        <button data-kills="bp" title="A bot killed by a person">bot by person</button>
+        <button data-kills="bb" title="A bot killed by a bot">bot by bot</button>
+        <button data-kills="own" title="Their own rocket, or lost in space">own fault</button>
+      </div>
+      <div class="group" id="layers" role="group" aria-label="What to show">
+        <span>Show:</span>
+        <button data-layer="heat" aria-pressed="true">time spent</button>
+        <button data-layer="deaths" aria-pressed="true">deaths</button>
+        <button data-layer="shots" aria-pressed="false">shots</button>
+      </div>
+      <label><input type="checkbox" id="warmup" /> with the warm-up</label>
+    </header>
+    <aside id="list">
+      <button id="choose">Open files…</button>
+      <button id="choose-folder">Open a folder…</button>
+      <input id="files" type="file" multiple accept=".jsonl" hidden />
+      <input id="folder" type="file" webkitdirectory hidden />
+      <p id="problems" role="status"></p>
+      <h2>Map</h2>
+      <select id="map" aria-label="Map"></select>
+      <h2>Matches</h2>
+      <p class="quiet">Click one to see only that, or again to see all.</p>
+      <p><label><input type="checkbox" id="alone" /> hide those with only one person</label></p>
+      <div id="matches"></div>
+    </aside>
+    <main id="view">
+      <canvas id="scene"></canvas>
+      <canvas id="names"></canvas>
+      <div id="legend"></div>
+      <div id="replay" hidden>
+        <button id="play">Play</button>
+        <input id="time" type="range" min="0" step="0.05" aria-label="Moment" />
+        <span id="clock"></span>
+        <select id="speed" aria-label="Speed"><option value="1">1×</option><option value="4" selected>4×</option><option value="16">16×</option></select>
+        <button id="stop">Whole match</button>
+      </div>
+      <div id="empty">
+        <strong>Drop recordings here</strong>
+        <span>They're the <code>.jsonl</code> files in a server's <code>recordings</code> folder. Folders work too.<br />Nothing leaves this computer.</span>
+      </div>
+    </main>
+    <aside id="facts"></aside>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const FORMAT = 1;
+      const matches = [];
+      const state = {
+        who: "people", kills: new Set(["pp", "pb", "bp", "own"]), layers: new Set(["heat", "deaths"]),
+        map: "", only: null, warmup: false, hideAlone: false, time: null, playing: false,
+      };
+
+      // ---- Reading ----
+
+      function read(name, text) {
+        const lines = [];
+        for (const line of text.split("\n")) {
+          if (!line) continue;
+          // After a crash, the last line can be cut off.
+          try { lines.push(JSON.parse(line)); } catch { break; }
+        }
+        const [first] = lines;
+        if (first?.is !== "recording") throw new Error("not a recording");
+        if (first.format !== FORMAT) throw new Error(`made by another version (${first.format}, not ${FORMAT})`);
+        const match = { name, at: first.at, room: first.room, map: first.map, players: new Map(), looks: [], shots: [], hurt: [], took: [], left: [], phases: [], votes: null, results: null, length: 0 };
+        for (const line of lines.slice(1)) {
+          match.length = Math.max(match.length, line.t);
+          switch (line.is) {
+            case "joined": match.players.set(line.who, { name: line.name, bot: line.bot, from: line.t }); break;
+            case "look": match.looks.push(line); break;
+            case "shot": match.shots.push(line); break;
+            case "hurt": match.hurt.push(line); break;
+            case "took": match.took.push(line); break;
+            case "left": match.left.push(line); break;
+            case "phase": match.phases.push(line); break;
+            case "votes": match.votes = line.votes; break;
+            case "results": match.results = line.scores; break;
+          }
+        }
+        match.people = [...match.players.values()].filter((it) => !it.bot).length;
+        match.bots = match.players.size - match.people;
+        return match;
+      }
+
+      const phaseAt = (match, t) => match.phases.findLast((it) => it.t <= t)?.phase ?? "waiting";
+      // Without a time limit there's no warm-up.
+      const counts = (match, t) => state.warmup || ["playing", "endless"].includes(phaseAt(match, t));
+      const isBot = (match, who) => match.players.get(who)?.bot ?? false;
+      const wanted = (bot) => state.who === "everyone" || (state.who === "bots") === bot;
+      const kindOf = (match, it) => {
+        if (it.by === null || it.by === it.who) return "own";
+        return (isBot(match, it.who) ? "b" : "p") + (isBot(match, it.by) ? "b" : "p");
+      };
+      // "own" is only about whoever the switch is about.
+      const isMarked = (match, it) => {
+        const kind = kindOf(match, it);
+        return it.killed && state.kills.has(kind) && (kind !== "own" || wanted(isBot(match, it.who)));
+      };
+
+      async function open(files) {
+        const problems = [];
+        for (const file of files) {
+          if (matches.some((it) => it.name === file.name && it.size === file.size)) continue;
+          try { matches.push(Object.assign(read(file.name, await file.text()), { size: file.size })); }
+          catch (error) { problems.push(`${file.name}: ${error.message}`); }
+        }
+        matches.sort((a, b) => b.at - a.at);
+        $("problems").textContent = problems.slice(0, 5).join(" · ") + (problems.length > 5 ? ` · and ${problems.length - 5} more` : "");
+        if (!matches.length) return;
+        $("empty").hidden = true;
+        if (!matches.some((it) => mapKey(it) === state.map)) state.map = mapKey(matches[0]);
+        update(true);
+      }
+
+      // The same map with something moved is another one: marks would be in the wrong place.
+      const keys = new Map();
+      function mapKey(match) {
+        if (!match.key) {
+          const text = JSON.stringify(match.map);
+          if (!keys.has(text)) {
+            const same = [...keys.values()].filter((it) => it.title === match.map.title).length;
+            keys.set(text, { title: match.map.title, key: match.map.title + (same ? ` (version ${same + 1})` : "") });
+          }
+          match.key = keys.get(text).key;
+        }
+        return match.key;
+      }
+
+      // Everything has to be asked for before the first wait: after it, the browser forgets the drop.
+      async function dropped(data) {
+        const files = [], plain = [...data.files], items = [...data.items].filter((it) => it.kind === "file");
+        const add = (file) => file.name.endsWith(".jsonl") && files.push(file);
+        try {
+          // Chrome doesn't let a page opened from a file read what webkitGetAsEntry finds.
+          if (items[0]?.getAsFileSystemHandle) {
+            const look = async (it) => {
+              if (it.kind === "file") return add(await it.getFile());
+              for await (const one of it.values()) await look(one);
+            };
+            for (const it of await Promise.all(items.map((it) => it.getAsFileSystemHandle()))) await look(it);
+          } else {
+            const look = async (it) => {
+              if (it.isFile) return add(await new Promise((yes, no) => it.file(yes, no)));
+              const reader = it.createReader();
+              for (;;) {
+                const some = await new Promise((yes, no) => reader.readEntries(yes, no));
+                if (!some.length) break;
+                for (const one of some) await look(one);
+              }
+            };
+            for (const it of items.map((it) => it.webkitGetAsEntry())) await look(it);
+          }
+        } catch (error) {
+          console.error(error);
+          files.length = 0;
+          plain.forEach(add);
+        }
+        if (files.length) open(files);
+        else $("problems").textContent = "There were no .jsonl files in there that this browser lets a page read. Try the buttons.";
+      }
+      addEventListener("dragover", (event) => { event.preventDefault(); document.body.classList.add("dragging"); });
+      addEventListener("dragleave", (event) => { if (!event.relatedTarget) document.body.classList.remove("dragging"); });
+      addEventListener("drop", (event) => { event.preventDefault(); document.body.classList.remove("dragging"); dropped(event.dataTransfer); });
+      $("choose").onclick = () => $("files").click();
+      $("files").onchange = () => open($("files").files);
+      $("choose-folder").onclick = () => $("folder").click();
+      $("folder").onchange = () => open([...$("folder").files].filter((it) => it.name.endsWith(".jsonl")));
+
+      // ---- What to count ----
+
+      function chosen() {
+        return matches.filter((it) => mapKey(it) === state.map && (!state.hideAlone || it.people > 1) && (!state.only || it === state.only));
+      }
+
+      /// The asteroid whose ground is nearest, and how far above it that is, more or less.
+      function nearest(map, at) {
+        let best = null, height = Infinity;
+        for (const it of map.asteroids) {
+          const d = at.map((x, i) => x - it.at[i]);
+          const whole = Math.hypot(...d) || 1, ball = Math.hypot(...d.map((x, i) => x / it.radii[i])) || 1e-6;
+          const above = whole - whole / ball;
+          if (above < height) { height = above; best = it; }
+        }
+        return [best, height];
+      }
+
+      function count(all) {
+        const map = all[0].map, looked = 0.25, facts = {
+          time: new Map(map.asteroids.map((it) => [it.name, 0])), between: 0, total: 0,
+          weapons: new Map(["rocket launcher", "shotgun", "revolver", "sledgehammer"].map((it) => [it, { shots: 0, damage: 0, kills: 0 }])),
+          items: map.items.map(() => 0), left: [], deaths: { others: 0, self: 0, space: 0 }, votes: new Map(), boots: 0, rope: 0, bursts: 0,
+          heat: new Map(), marks: [], shots: [],
+        };
+        for (const match of all) {
+          for (const { t, all: everyone } of match.looks) {
+            if (!counts(match, t)) continue;
+            for (const [who, at, doing] of everyone) {
+              if (!wanted(isBot(match, who))) continue;
+              const [asteroid, height] = nearest(map, at);
+              facts.total += looked;
+              if (height > 12) facts.between += looked; else facts.time.set(asteroid.name, facts.time.get(asteroid.name) + looked);
+              if (doing & 1) facts.boots += looked;
+              if (doing & 2) facts.bursts++;
+              if (doing & 4) facts.rope += looked;
+              const cell = at.map((x) => Math.round(x / 2)).join();
+              facts.heat.set(cell, (facts.heat.get(cell) ?? 0) + 1);
+            }
+          }
+          for (const it of match.shots) {
+            if (!counts(match, it.t) || !wanted(isBot(match, it.who))) continue;
+            const weapon = facts.weapons.get(it.weapon);
+            if (weapon) weapon.shots++;
+            facts.shots.push(it.from);
+          }
+          for (const it of match.hurt) {
+            if (!counts(match, it.t)) continue;
+            const others = it.by !== null && it.by !== it.who;
+            if (others && it.weapon && wanted(isBot(match, it.by))) {
+              const weapon = facts.weapons.get(it.weapon);
+              weapon.damage += it.damage;
+              if (it.killed) weapon.kills++;
+            }
+            if (it.killed && wanted(isBot(match, it.who))) facts.deaths[it.lost ? "space" : others ? "others" : "self"]++;
+            if (isMarked(match, it)) facts.marks.push(it);
+          }
+          for (const it of match.took) if (counts(match, it.t) && wanted(isBot(match, it.who))) facts.items[it.item]++;
+          for (const it of match.left) {
+            // Once it's over, anyone may go.
+            if (phaseAt(match, it.t) === "results") continue;
+            if (wanted(isBot(match, it.who))) facts.left.push({ ...it, name: match.players.get(it.who)?.name, phase: phaseAt(match, it.t), stayed: it.t - match.players.get(it.who).from });
+          }
+          for (const [title, votes] of Object.entries(match.votes ?? {})) facts.votes.set(title, (facts.votes.get(title) ?? 0) + votes);
+        }
+        return facts;
+      }
+
+      // ---- The lists beside it ----
+
+      const make = (tag, text, more = {}) => Object.assign(document.createElement(tag), text === undefined ? {} : { textContent: text }, more);
+      const minutes = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+      const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+      function table(title, head, rows, note) {
+        const all = [make("h2", title)], it = make("table"), top = make("tr");
+        head.forEach((text) => top.append(make("th", text)));
+        it.append(top);
+        const most = Math.max(...rows.map((row) => row.part ?? 0), 1e-9);
+        for (const { cells, part, never } of rows) {
+          const row = make("tr");
+          if (never) row.className = "never";
+          cells.forEach((text, i) => {
+            const cell = make("td", text);
+            if (i === 0 && part !== undefined) { cell.className = "bar"; cell.style.setProperty("--part", `${(part / most) * 100}%`); }
+            row.append(cell);
+          });
+          it.append(row);
+        }
+        all.push(it);
+        if (note) all.push(make("p", note, { className: "quiet" }));
+        return all;
+      }
+
+      function showFacts(all, facts) {
+        const whose = { people: "people", bots: "bots", everyone: "everyone" }[state.who];
+        const percent = (s) => `${facts.total ? Math.round((s / facts.total) * 100) : 0}%`;
+        const parts = [make("h2", `${plural(all.length, "match", "matches")}, only ${whose}`.replace("only everyone", "people and bots"))];
+        const people = all.reduce((sum, it) => sum + it.people, 0), bots = all.reduce((sum, it) => sum + it.bots, 0);
+        parts.push(make("p", `${plural(people, "person", "people")} and ${plural(bots, "bot", "bots")} took part.`));
+        if (!facts.total) {
+          parts.push(make("p", `There's nothing about ${whose} here${state.warmup ? "" : " outside the warm-up"}.`));
+          $("facts").replaceChildren(...parts);
+          return;
+        }
+        parts.push(make("p", `${minutes(facts.total)} minutes alive together, boots on for ${percent(facts.boots)}, on the grapple for ${percent(facts.rope)}. The jump pak was used ${plural(facts.bursts, "time", "times")}.`));
+        const places = [...facts.time, ["in between", facts.between]].sort((a, b) => b[1] - a[1]);
+        parts.push(...table("Time spent", ["asteroid", "of the time"], places.map(([name, s]) => ({ cells: [name, percent(s)], part: s, never: s === 0 })), "Up to 12 m above an asteroid counts as being there."));
+        const weapons = [...facts.weapons].sort((a, b) => b[1].kills - a[1].kills);
+        parts.push(...table("Weapons", ["", "shots", "damage", "kills"], weapons.map(([name, it]) => ({ cells: [name, it.shots, Math.round(it.damage), it.kills], part: it.kills, never: !it.shots }))));
+        const { others, self, space } = facts.deaths;
+        parts.push(make("p", `Deaths: ${others} by others, ${self} by their own rocket, ${space} in space.`));
+        const map = all[0].map, items = facts.items.map((taken, i) => ({ taken, ...map.items[i] })).sort((a, b) => b.taken - a.taken);
+        parts.push(...table("Items", ["", "taken"], items.map((it) => ({ cells: [`${it.item}, ${nearest(map, it.at)[0].name}`, it.taken], part: it.taken, never: !it.taken }))));
+        parts.push(make("h2", "Who left early"));
+        const left = facts.left.sort((a, b) => a.stayed - b.stayed);
+        if (!left.length) parts.push(make("p", "Nobody.", { className: "quiet" }));
+        for (const it of left.slice(0, 40)) {
+          const during = it.phase === "playing" ? `with ${plural(it.lives, "life", "lives")} and ${plural(it.kills, "kill", "kills")}, when the leader had ${it.best}` : `during the ${it.phase === "endless" ? "endless match" : "warm-up"}`;
+          parts.push(make("p", `${it.name} after ${minutes(it.stayed)}, ${during}`));
+        }
+        if (facts.votes.size) parts.push(...table("Votes for the next map", ["", "votes"], [...facts.votes].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ cells: [name, n], part: n }))));
+        $("facts").replaceChildren(...parts);
+      }
+
+      function showList() {
+        const maps = new Map();
+        for (const it of matches) maps.set(mapKey(it), (maps.get(mapKey(it)) ?? 0) + 1);
+        $("map").replaceChildren(...[...maps].map(([key, n]) => new Option(`${key} (${n})`, key, false, key === state.map)));
+        const shown = matches.filter((it) => mapKey(it) === state.map && (!state.hideAlone || it.people > 1));
+        $("matches").replaceChildren(...shown.map((match) => {
+          const button = make("button", undefined, { className: "match" });
+          button.setAttribute("aria-pressed", match === state.only);
+          const when = new Date(match.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+          button.append(make("div", when), make("small", `${match.room ? match.room + " · " : ""}${plural(match.people, "person", "people")}, ${plural(match.bots, "bot", "bots")} · ${minutes(match.length)}${match.results ? "" : " · no results"}`));
+          button.onclick = () => { state.only = state.only === match ? null : match; state.time = null; state.playing = false; update(); };
+          return button;
+        }));
+        if (!shown.length) $("matches").replaceChildren(make("p", "None with more than one person.", { className: "quiet" }));
+      }
+
+      function showButtons() {
+        for (const it of document.querySelectorAll("[data-who]")) it.setAttribute("aria-pressed", it.dataset.who === state.who);
+        for (const it of document.querySelectorAll("[data-kills]")) it.setAttribute("aria-pressed", state.kills.has(it.dataset.kills));
+        for (const it of document.querySelectorAll("[data-layer]")) it.setAttribute("aria-pressed", state.layers.has(it.dataset.layer));
+        const lines = [];
+        const line = (color, text) => { const it = make("div"); const dot = make("i"); dot.style.background = color; it.append(dot, text); lines.push(it); };
+        if (state.time !== null) { line("#5fe0ff", "people"); line("#ffa04d", "bots"); line("#ff4060", "a death, for a while"); } else {
+          if (state.layers.has("heat")) line("linear-gradient(90deg,#1c4fa0,#ff9a3c,#fff)", "more time spent there");
+          if (state.layers.has("deaths")) line("#ff4060", "a death, and a line to where the other one was");
+          if (state.layers.has("shots")) line("#b48cff", "where a shot was fired from");
+        }
+        lines.push(make("div", "Drag to turn, right button to move, wheel to zoom", { className: "quiet" }));
+        $("legend").replaceChildren(...lines);
+      }
+
+      for (const it of document.querySelectorAll("[data-who]")) it.onclick = () => {
+        state.who = it.dataset.who;
+        state.kills = new Set({ people: ["pp", "pb", "bp", "own"], bots: ["pb", "bp", "bb", "own"], everyone: ["pp", "pb", "bp", "bb", "own"] }[state.who]);
+        update();
+      };
+      const toggle = (set, value) => { if (!set.delete(value)) set.add(value); update(); };
+      for (const it of document.querySelectorAll("[data-kills]")) it.onclick = () => toggle(state.kills, it.dataset.kills);
+      for (const it of document.querySelectorAll("[data-layer]")) it.onclick = () => toggle(state.layers, it.dataset.layer);
+      $("warmup").onchange = () => { state.warmup = $("warmup").checked; update(); };
+      $("alone").onchange = () => { state.hideAlone = $("alone").checked; if (state.hideAlone && state.only?.people < 2) state.only = null; update(); };
+      $("map").onchange = () => { state.map = $("map").value; state.only = null; state.time = null; state.playing = false; update(true); };
+
+      // ---- Drawing ----
+
+      const gl = $("scene").getContext("webgl2", { antialias: true });
+      if (!gl) $("empty").replaceChildren(make("strong", "This browser can't draw in 3D (WebGL 2)."));
+
+      function program(vertex, fragment) {
+        const it = gl.createProgram();
+        for (const [kind, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+          const shader = gl.createShader(kind);
+          gl.shaderSource(shader, "#version 300 es\nprecision highp float;\n" + text);
+          gl.compileShader(shader);
+          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+          gl.attachShader(it, shader);
+        }
+        gl.linkProgram(it);
+        return it;
+      }
+      const solid = gl && program(
+        `layout(location=0) in vec3 at; layout(location=1) in vec3 up; layout(location=2) in vec3 color; uniform mat4 camera; out vec3 normal; out vec3 tint;
+         void main() { gl_Position = camera * vec4(at, 1.0); normal = up; tint = color; }`,
+        `in vec3 normal; in vec3 tint; out vec4 pixel;
+         void main() { float light = 0.45 + 0.55 * max(dot(normalize(normal), normalize(vec3(0.5, 0.8, 0.4))), 0.0); pixel = vec4(tint * light, 1.0); }`);
+      const dots = gl && program(
+        `layout(location=0) in vec3 at; layout(location=1) in vec4 color; layout(location=2) in float size; uniform mat4 camera; uniform float scale; out vec4 tint;
+         void main() { gl_Position = camera * vec4(at, 1.0); gl_PointSize = clamp(size * scale / gl_Position.w, 3.0, 200.0); tint = color; }`,
+        `in vec4 tint; uniform float soft; out vec4 pixel;
+         void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard; float a = mix(1.0, pow(1.0 - d, 1.5), soft); pixel = vec4(tint.rgb * tint.a * a, tint.a * a * (1.0 - soft)); }`);
+      const lines = gl && program(
+        `layout(location=0) in vec3 at; layout(location=1) in vec4 color; uniform mat4 camera; out vec4 tint; void main() { gl_Position = camera * vec4(at, 1.0); tint = color; }`,
+        `in vec4 tint; out vec4 pixel; void main() { pixel = vec4(tint.rgb * tint.a, tint.a); }`);
+
+      function buffer(sizes) {
+        const array = gl.createVertexArray(), data = gl.createBuffer(), all = sizes.reduce((a, b) => a + b);
+        gl.bindVertexArray(array);
+        gl.bindBuffer(gl.ARRAY_BUFFER, data);
+        let offset = 0;
+        sizes.forEach((size, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, all * 4, offset * 4); offset += size; });
+        return { count: 0, set(numbers) { gl.bindBuffer(gl.ARRAY_BUFFER, data); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(numbers), gl.DYNAMIC_DRAW); this.count = numbers.length / all; }, draw(kind) { if (this.count) { gl.bindVertexArray(array); gl.drawArrays(kind, 0, this.count); } } };
+      }
+      const world = gl && buffer([3, 3, 3]), heat = gl && buffer([3, 4, 1]), marks = gl && buffer([3, 4, 1]), rays = gl && buffer([3, 4]);
+
+      const turn = ([x, y, z, w], [a, b, c]) => {
+        const tx = 2 * (y * c - z * b), ty = 2 * (z * a - x * c), tz = 2 * (x * b - y * a);
+        return [a + w * tx + y * tz - z * ty, b + w * ty + z * tx - x * tz, c + w * tz + x * ty - y * tx];
+      };
+      const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const minus = (a, b) => a.map((x, i) => x - b[i]);
+      const unit = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l); };
+
+      function buildWorld(map) {
+        const out = [];
+        for (const { at, radii, color } of map.asteroids) {
+          // Colors in the file are linear.
+          const tint = color.map((c) => c ** (1 / 2.2) * 0.62);
+          const point = (i, j) => {
+            const a = (i / 24) * Math.PI, b = (j / 48) * 2 * Math.PI;
+            const n = [Math.sin(a) * Math.sin(b), Math.cos(a), Math.sin(a) * Math.cos(b)];
+            return [...n.map((x, k) => at[k] + x * radii[k]), ...unit(n.map((x, k) => x / radii[k])), ...tint];
+          };
+          for (let i = 0; i < 24; i++) for (let j = 0; j < 48; j++) {
+            out.push(...point(i, j), ...point(i + 1, j), ...point(i + 1, j + 1), ...point(i, j), ...point(i + 1, j + 1), ...point(i, j + 1));
+          }
+        }
+        const face = (corners, at, rotation, tint) => {
+          const all = corners.map((it) => turn(rotation, it).map((x, i) => x + at[i]));
+          const n = unit(cross(minus(all[1], all[0]), minus(all[2], all[0])));
+          for (let i = 2; i < all.length; i++) for (const it of [all[0], all[i - 1], all[i]]) out.push(...it, ...n, ...tint);
+        };
+        for (const { parts } of map.pieces) for (const [at, size, rotation, shape] of parts) {
+          const [x, y, z] = size.map((it) => it / 2), tint = [0.42, 0.47, 0.58];
+          if (shape === "pillar") {
+            const ring = (i, h) => [Math.sin((i / 16) * 2 * Math.PI) * x, h, Math.cos((i / 16) * 2 * Math.PI) * x];
+            for (let i = 0; i < 16; i++) face([ring(i, -y), ring(i + 1, -y), ring(i + 1, y), ring(i, y)], at, rotation, tint);
+            face([...Array(16).keys()].map((i) => ring(i, y)), at, rotation, tint);
+            continue;
+          }
+          // A wedge has no height at +Z.
+          const front = shape === "wedge" ? -y : y;
+          const [a, b, c, d] = [[-x, -y, z], [x, -y, z], [x, front, z], [-x, front, z]];
+          const [e, f, g, h] = [[-x, -y, -z], [x, -y, -z], [x, y, -z], [-x, y, -z]];
+          const sides = [[f, e, h, g], [d, c, g, h], [e, f, b, a], [a, d, h, e], [b, f, g, c]];
+          if (shape !== "wedge") sides.push([a, b, c, d]);
+          for (const side of sides) face(side, at, rotation, tint);
+        }
+        world.set(out);
+      }
+
+      const eye = { yaw: 0.6, pitch: 0.45, away: 200, middle: [0, 0, 0] };
+      function look(map) {
+        const ends = [0, 1, 2].map((i) => [Math.min(...map.asteroids.map((it) => it.at[i] - it.radii[i])), Math.max(...map.asteroids.map((it) => it.at[i] + it.radii[i]))]);
+        eye.middle = ends.map(([a, b]) => (a + b) / 2);
+        eye.away = Math.hypot(...ends.map(([a, b]) => b - a)) * 0.95;
+      }
+      function camera(aspect) {
+        const { yaw, pitch, away, middle } = eye;
+        const back = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+        const right = unit(cross([0, 1, 0], back)), up = cross(back, right), at = middle.map((x, i) => x + back[i] * away);
+        const f = 1 / Math.tan(0.45), near = 1, far = 5000, dot = (a) => -(a[0] * at[0] + a[1] * at[1] + a[2] * at[2]);
+        const rows = [[...right, dot(right)], [...up, dot(up)], [...back, dot(back)]];
+        const x = rows[0].map((v) => (v * f) / aspect), y = rows[1].map((v) => v * f);
+        const z = rows[2].map((v, i) => (v * (far + near)) / (near - far) + (i === 3 ? (2 * far * near) / (near - far) : 0)), w = rows[2].map((v) => -v);
+        const matrix = [];
+        for (let i = 0; i < 4; i++) matrix.push(x[i], y[i], z[i], w[i]);
+        return { matrix, f, right, up };
+      }
+
+      const ramp = (part) => {
+        const stops = [[0.08, 0.25, 0.65], [1, 0.45, 0.12], [1, 1, 0.9]], at = part * 2, i = Math.min(Math.floor(at), 1);
+        return stops[i].map((c, k) => c + (stops[i + 1][k] - c) * (at - i));
+      };
+
+      function drawFacts(facts) {
+        const hot = [], sorted = [...facts.heat.values()].sort((a, b) => a - b), most = sorted[Math.floor(sorted.length * 0.98)] ?? 1;
+        if (state.layers.has("heat")) for (const [cell, n] of facts.heat) {
+          const part = Math.min(Math.log1p(n) / Math.log1p(most), 1);
+          hot.push(...cell.split(",").map((x) => x * 2), ...ramp(part), 0.25 + 0.6 * part, 4.5);
+        }
+        heat.set(hot);
+        const spots = [], strokes = [];
+        if (state.layers.has("shots")) for (const at of facts.shots) spots.push(...at, 0.7, 0.55, 1, 0.8, 0.7);
+        if (state.layers.has("deaths")) for (const it of facts.marks) {
+          spots.push(...it.at, 1, 0.25, 0.38, 1, 1.8);
+          if (it.from && it.by !== it.who) strokes.push(...it.from, 1, 0.25, 0.38, 0.05, ...it.at, 1, 0.25, 0.38, 0.6);
+        }
+        marks.set(spots);
+        rays.set(strokes);
+      }
+
+      // ---- One match, moment by moment ----
+
+      let labels = [];
+      function drawMoment(match, t) {
+        const next = match.looks.findIndex((it) => it.t > t), a = match.looks[next < 0 ? match.looks.length - 1 : Math.max(next - 1, 0)], b = match.looks[next] ?? a;
+        const part = b.t > a.t ? Math.min(Math.max((t - a.t) / (b.t - a.t), 0), 1) : 0;
+        const spots = [], strokes = [];
+        labels = [];
+        for (const [who, at, , health] of a.all) {
+          const bot = isBot(match, who);
+          if (!wanted(bot)) continue;
+          const then = b.all.find((it) => it[0] === who)?.[1];
+          // Someone who came back elsewhere didn't fly there.
+          const place = then && Math.hypot(...minus(then, at)) < 40 ? at.map((x, i) => x + (then[i] - x) * part) : at;
+          const color = bot ? [1, 0.63, 0.3] : [0.37, 0.88, 1];
+          spots.push(...place, ...color, 1, 2.4);
+          labels.push([place, `${match.players.get(who)?.name} ${health}`, color]);
+          let last = place;
+          for (let i = next < 0 ? match.looks.length - 1 : next - 1; i > 0 && t - match.looks[i].t < 4; i--) {
+            const before = match.looks[i].all.find((it) => it[0] === who)?.[1];
+            if (!before || Math.hypot(...minus(before, last)) > 40) break;
+            const fade = Math.max(1 - (t - match.looks[i].t) / 4, 0);
+            strokes.push(...last, ...color, fade, ...before, ...color, fade * 0.9);
+            last = before;
+          }
+        }
+        for (const it of match.hurt) if (it.t <= t && t - it.t < 6 && isMarked(match, it)) {
+          const fade = 1 - (t - it.t) / 6;
+          spots.push(...it.at, 1, 0.25, 0.38, fade, 3);
+          if (it.from && it.by !== it.who) strokes.push(...it.from, 1, 0.25, 0.38, fade, ...it.at, 1, 0.25, 0.38, fade);
+        }
+        for (const it of match.shots) if (it.t <= t && t - it.t < 0.4 && wanted(isBot(match, it.who))) spots.push(...it.from, 1, 1, 0.8, 1, 1);
+        heat.set([]);
+        marks.set(spots);
+        rays.set(strokes);
+        $("time").value = t;
+        $("clock").textContent = `${minutes(t)} · ${phaseAt(match, t)}`;
+      }
+      $("play").onclick = () => {
+        if (state.time === null || state.time >= state.only.length) state.time = 0;
+        state.playing = !state.playing;
+        update();
+      };
+      $("time").oninput = () => { state.time = Number($("time").value); showButtons(); $("stop").hidden = false; };
+      $("stop").onclick = () => { state.time = null; state.playing = false; update(); };
+
+      let current = null;
+      function update(newMap = false) {
+        if (!matches.length || !gl) return showButtons();
+        const all = chosen(), map = (all[0] ?? matches.find((it) => mapKey(it) === state.map)).map;
+        if (newMap) { buildWorld(map); look(map); }
+        showList();
+        showButtons();
+        current = { map, facts: all.length ? count(all) : null };
+        labels = [];
+        if (current.facts) { showFacts(all, current.facts); drawFacts(current.facts); } else { $("facts").replaceChildren(); heat.set([]); marks.set([]); rays.set([]); }
+        $("replay").hidden = !state.only;
+        if (state.only) $("time").max = state.only.length;
+        if (state.time === null) { $("clock").textContent = "the whole match"; $("time").value = 0; }
+        $("stop").hidden = state.time === null;
+        $("play").textContent = state.playing ? "Pause" : "Play";
+      }
+
+      let before = 0;
+      function frame(now) {
+        requestAnimationFrame(frame);
+        const passed = Math.min((now - before) / 1000, 0.1);
+        before = now;
+        if (!current) return;
+        if (state.only && state.time !== null) {
+          if (state.playing) {
+            state.time = Math.min(state.time + passed * Number($("speed").value), state.only.length);
+            if (state.time >= state.only.length) { state.playing = false; $("play").textContent = "Play"; }
+          }
+          drawMoment(state.only, state.time);
+        }
+        const canvas = $("scene"), sharp = devicePixelRatio, width = Math.round(canvas.clientWidth * sharp), height = Math.round(canvas.clientHeight * sharp);
+        for (const it of [canvas, $("names")]) if (it.width !== width || it.height !== height) Object.assign(it, { width, height });
+        const { matrix, f } = camera(width / height);
+        gl.viewport(0, 0, width, height);
+        gl.clearColor(0.024, 0.031, 0.059, 1);
+        gl.depthMask(true);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.enable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
+        const use = (it) => { gl.useProgram(it); gl.uniformMatrix4fv(gl.getUniformLocation(it, "camera"), false, matrix); };
+        use(solid);
+        world.draw(gl.TRIANGLES);
+        gl.enable(gl.BLEND);
+        gl.depthMask(false);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        use(dots);
+        gl.uniform1f(gl.getUniformLocation(dots, "scale"), (height * f) / 2);
+        gl.uniform1f(gl.getUniformLocation(dots, "soft"), 1);
+        heat.draw(gl.POINTS);
+        gl.uniform1f(gl.getUniformLocation(dots, "soft"), 0);
+        marks.draw(gl.POINTS);
+        use(lines);
+        rays.draw(gl.LINES);
+
+        const names = $("names").getContext("2d");
+        names.clearRect(0, 0, width, height);
+        names.font = `${12 * sharp}px system-ui, sans-serif`;
+        names.textAlign = "center";
+        const write = (at, text, color, up) => {
+          const p = [0, 1, 2, 3].map((i) => matrix[i] * at[0] + matrix[4 + i] * at[1] + matrix[8 + i] * at[2] + matrix[12 + i]);
+          if (p[3] < 1) return;
+          const x = (p[0] / p[3] / 2 + 0.5) * width, y = (0.5 - p[1] / p[3] / 2) * height - up * sharp;
+          names.lineWidth = 3 * sharp;
+          names.strokeStyle = "#06080fcc";
+          names.strokeText(text, x, y);
+          names.fillStyle = color;
+          names.fillText(text, x, y);
+        };
+        for (const it of current.map.asteroids) write([it.at[0], it.at[1] + it.radii[1], it.at[2]], it.name, "#a9b8dc", 10);
+        for (const [at, text, color] of labels) write(at, text, `rgb(${color.map((c) => c * 255)})`, 12);
+      }
+
+      const view = $("scene");
+      view.oncontextmenu = (event) => event.preventDefault();
+      view.onpointerdown = (event) => view.setPointerCapture(event.pointerId);
+      view.onpointermove = (event) => {
+        if (!event.buttons) return;
+        if (event.buttons & 1 && !event.shiftKey) {
+          eye.yaw -= event.movementX * 0.006;
+          eye.pitch = Math.min(Math.max(eye.pitch + event.movementY * 0.006, -1.5), 1.5);
+        } else {
+          const { right, up } = camera(1), step = (eye.away * 0.97) / view.clientHeight;
+          eye.middle = eye.middle.map((x, i) => x + (-right[i] * event.movementX + up[i] * event.movementY) * step);
+        }
+      };
+      view.addEventListener("wheel", (event) => { event.preventDefault(); eye.away = Math.min(Math.max(eye.away * Math.exp(event.deltaY * 0.001), 15), 1500); }, { passive: false });
+      showButtons();
+      $("scene").addEventListener("webglcontextlost", () => { $("problems").textContent = "The graphics card dropped the picture. Reload the page and open the files again."; });
+      if (gl) requestAnimationFrame(frame);
+    </script>
+  </body>
+</html>

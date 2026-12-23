@@ -1,6 +1,7 @@
 /target
 /client/web/pkg
 /logs
+/recordings
 /browsers
 /trace-*.json
 /orbifrag-*.sock

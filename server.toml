@@ -291,3 +291,11 @@ tick_rate = 64.0
 # computers.
 rooms_min = 1
 rooms_max = 4
+
+# ---- Recording ----
+
+# Only for the server program. 1 writes down every match with people in it, in
+# recordings/: where everyone is, who shoots and hurts whom, and which items they
+# take. No names, addresses or chat, and everyone who joins is told. SERVER.md says
+# how to look at them. They go after 30 days, or sooner above 200 MB together.
+record_matches = 0

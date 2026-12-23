@@ -122,6 +122,10 @@ VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in i
 - **Run the match** (who's there, kick someone, more bots for now, a new match): `cd ~/orbifrag-deploy && docker
   compose exec server orbifrag-server console`, then `help`. [SERVER.md](../SERVER.md#commands) lists the commands.
 - **Look at the logs**: `cd ~/orbifrag-deploy && docker compose logs -f server`
+- **Record matches**: `record_matches = 1` in `~/orbifrag-deploy/settings/server.toml`, then restart the server. They're in the
+  `recordings` volume, which needs the current `compose.yml`. To fetch them, on the VPS: `docker compose cp
+  server:/home/player/recordings .`, then copy that folder home and drop it on `tools/matches.html`.
+  [SERVER.md](../SERVER.md#recording-matches) says what's in them.
 - **Roll back**: Actions → the Deploy run of the commit you want → re-run the **deploy** job. Or on the VPS:
   `~/orbifrag-deploy/deploy.sh <commit sha>`, with all 64 characters (`git rev-parse HEAD`).
 - **After `deploy.sh` or `compose.yml` change here**: copy them again as in step 1. The Actions key can run

@@ -31,8 +31,11 @@ services:
       # Only what's in them counts, over the ones in the image. Restart the server after
       # changing server.toml; the map changes by itself.
       - ./settings:/home/player/settings:ro
+      # Matches, if record_matches is 1 in server.toml. They have to outlive the container.
+      - recordings:/home/player/recordings
     restart: unless-stopped
     logging: *logging
 
 volumes:
   browsers:
+  recordings:

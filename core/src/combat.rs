@@ -18,7 +18,9 @@ use crate::{
 };
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Hits>().add_message::<Hurt>();
+    app.init_resource::<Hits>()
+        .add_message::<Hurt>()
+        .add_message::<crate::items::Taken>();
 }
 
 pub const FULL_HEALTH: f32 = 100.0;

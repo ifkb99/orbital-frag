@@ -147,16 +147,26 @@ impl Items {
     }
 }
 
+/// Someone took one. Only for writing it down, on the host.
+#[derive(Message, Debug, Clone)]
+pub struct Taken {
+    pub by: Entity,
+    pub item: Item,
+    /// Which of the map's places for it.
+    pub which: usize,
+}
+
 /// Only on the host.
 pub fn pick_up(
     mut items: Single<(&mut Items, &Phase)>,
     mut players: Query<
-        (&Position, &mut Health, &mut Armor, &mut Pak),
+        (Entity, &Position, &mut Health, &mut Armor, &mut Pak),
         (With<Player>, Without<Dead>),
     >,
     map: Res<Map>,
     tuning: Res<Tuning>,
     tick: Res<CurrentTick>,
+    mut taken: MessageWriter<Taken>,
 ) {
     let (items, phase) = &mut *items;
     let phase = **phase;
@@ -173,7 +183,7 @@ pub fn pick_up(
             taken: 0,
         };
         spots.resize(places.len(), fresh);
-        for (spot, place) in spots.iter_mut().zip(places) {
+        for (which, (spot, place)) in spots.iter_mut().zip(places).enumerate() {
             // Before a match there are no rare ones, and after it they're gone.
             if first == NEVER || spot.from == NEVER {
                 spot.from = first;
@@ -183,12 +193,12 @@ pub fn pick_up(
             }
             let place = map.standing(place);
             let nearest = (players.iter_mut())
-                .map(|it| (it.0.distance(place), it))
-                .filter(|(distance, (_, health, armor, pak))| {
+                .map(|it| (it.1.distance(place), it))
+                .filter(|(distance, (_, _, health, armor, pak))| {
                     *distance < REACH && item.helps(health, armor, pak, &tuning)
                 })
                 .min_by(|(a, _), (b, _)| a.total_cmp(b));
-            let Some((_, (_, mut health, mut armor, mut pak))) = nearest else {
+            let Some((_, (by, _, mut health, mut armor, mut pak))) = nearest else {
                 continue;
             };
             match item {
@@ -199,6 +209,7 @@ pub fn pick_up(
             }
             spot.from = item.next(phase, *tick, &tuning);
             spot.taken += 1;
+            taken.write(Taken { by, item, which });
         }
     }
     items.set_if_neq(now);

@@ -26,8 +26,16 @@ pub const OWN_FILE: &str = "settings/server.toml";
 /// A map from outside, in place of [`MAP_FILE`].
 pub const OWN_MAP_FILE: &str = "settings/map.toml";
 
-/// How many rooms a server with a website has. In the same files as [`Tuning`], but not part of
-/// it: that's sent to everyone who joins, and this is only for whoever opens the rooms.
+/// What's in the same files as [`Tuning`], but not part of it: that's sent to everyone who joins,
+/// and this is only for the server itself. Whole numbers.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ServerOnly {
+    pub rooms: RoomLimits,
+    /// 0 is no, and anything else yes.
+    pub record_matches: usize,
+}
+
+/// How many rooms a server with a website has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoomLimits {
     /// Always open, also when nobody is there.
@@ -41,9 +49,13 @@ impl Default for RoomLimits {
     }
 }
 
-impl RoomLimits {
-    pub fn settings(&mut self) -> [(&'static str, &mut usize); 2] {
-        [("rooms_min", &mut self.min), ("rooms_max", &mut self.max)]
+impl ServerOnly {
+    pub fn settings(&mut self) -> [(&'static str, &mut usize); 3] {
+        [
+            ("rooms_min", &mut self.rooms.min),
+            ("rooms_max", &mut self.rooms.max),
+            ("record_matches", &mut self.record_matches),
+        ]
     }
 
     /// From the same files as the other settings.
@@ -52,16 +64,16 @@ impl RoomLimits {
     }
 
     fn load_from<'a>(files: impl IntoIterator<Item = &'a Path>) -> Self {
-        let mut limits = Self::default();
+        let mut only = Self::default();
         for path in files {
             // Loading the other settings already complains about a file that can't be read.
             let text = fs::read_to_string(path).unwrap_or_default();
-            for problem in limits.read(&text) {
+            for problem in only.read(&text) {
                 // The server asks before logging runs.
                 eprintln!("{}: {problem}", path.display());
             }
         }
-        limits
+        only
     }
 
     /// Uses what's in there and valid, and describes the rest.
@@ -88,8 +100,13 @@ impl RoomLimits {
     }
 
     fn write(mut self) -> String {
-        let mut text = String::from(ROOMS_HELP);
+        let mut text = String::new();
         for (name, value) in self.settings() {
+            match name {
+                "rooms_min" => text.push_str(ROOMS_HELP),
+                "record_matches" => text.push_str(RECORDING_HELP),
+                _ => {}
+            }
             text.push_str(&format!("{name} = {value}\n"));
         }
         text
@@ -104,6 +121,15 @@ const ROOMS_HELP: &str = "
 # it has been empty for five minutes. Each needs two UDP ports, from the server's
 # own on. At most 1 is one match and nothing else running, for the smallest
 # computers.
+";
+
+const RECORDING_HELP: &str = "
+# ---- Recording ----
+
+# Only for the server program. 1 writes down every match with people in it, in
+# recordings/: where everyone is, who shoots and hurts whom, and which items they
+# take. No names, addresses or chat, and everyone who joins is told. SERVER.md says
+# how to look at them. They go after 30 days, or sooner above 200 MB together.
 ";
 
 /// The settings and the logs are in the folder that the game was started from. When that
@@ -221,13 +247,13 @@ pub fn reload_map(world: &mut World) -> String {
 }
 
 pub fn save(tuning: &Tuning) -> io::Result<()> {
-    // The game can't change this one, so it stays as it is in the file.
-    let rooms = RoomLimits::load_from([Path::new(FILE)]);
-    fs::write(FILE, write(tuning, rooms))
+    // The game can't change these, so they stay as they are in the file.
+    let only = ServerOnly::load_from([Path::new(FILE)]);
+    fs::write(FILE, write(tuning, only))
 }
 
 /// As [`save`] writes it.
-pub fn write(tuning: &Tuning, rooms: RoomLimits) -> String {
+pub fn write(tuning: &Tuning, only: ServerOnly) -> String {
     let mut text = String::from("# Orbifrag server settings\n");
     let mut section = "";
     for setting in tuning.clone().settings() {
@@ -241,7 +267,7 @@ pub fn write(tuning: &Tuning, rooms: RoomLimits) -> String {
         }
         text.push_str(&format!("{} = {:?}\n", setting.name, setting.value));
     }
-    text + &rooms.write()
+    text + &only.write()
 }
 
 /// Uses every valid value and describes the rest, so one typo doesn't lose the others.
@@ -266,7 +292,7 @@ pub fn read(tuning: &mut Tuning, text: &str) -> Vec<String> {
             )),
         }
     }
-    let known = RoomLimits::default().settings().map(|(name, _)| name);
+    let known = ServerOnly::default().settings().map(|(name, _)| name);
     problems.extend(
         values
             .keys()
@@ -288,7 +314,7 @@ mod tests {
             ..default()
         };
         let mut loaded = Tuning::default();
-        let problems = read(&mut loaded, &write(&saved, RoomLimits::default()));
+        let problems = read(&mut loaded, &write(&saved, ServerOnly::default()));
         assert_eq!((loaded, problems), (saved, vec![]));
     }
 
@@ -297,31 +323,38 @@ mod tests {
         let folder = env::temp_dir().join(format!("orbifrag-rooms-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let (file, own) = (folder.join("server.toml"), folder.join("own.toml"));
-        let load = || RoomLimits::load_from([file.as_path(), own.as_path()]);
-        assert_eq!(load(), RoomLimits { min: 1, max: 4 }, "without files");
+        let load = || ServerOnly::load_from([file.as_path(), own.as_path()]);
+        let only = |min, max, record_matches| ServerOnly {
+            rooms: RoomLimits { min, max },
+            record_matches,
+        };
+        assert_eq!(load(), only(1, 4, 0), "without files");
         // What the game saves keeps what was there.
-        let limits = RoomLimits { min: 2, max: 9 };
-        fs::write(&file, write(&Tuning::default(), limits)).unwrap();
-        assert_eq!(load(), limits);
+        let written = only(2, 9, 1);
+        fs::write(&file, write(&Tuning::default(), written)).unwrap();
+        assert_eq!(load(), written);
         // As on the real server until its ports are open.
         fs::write(&own, "rooms_max = 1\nbots = 3").unwrap();
-        assert_eq!(load(), RoomLimits { min: 2, max: 1 });
+        assert_eq!(load(), only(2, 1, 1));
         fs::remove_dir_all(&folder).unwrap();
 
-        let mut limits = RoomLimits::default();
+        let mut limits = ServerOnly::default();
         assert_eq!(limits.read("rooms_min = -1\nrooms_max = 2.5").len(), 2);
-        assert_eq!(limits, RoomLimits::default());
+        assert_eq!(limits, ServerOnly::default());
         assert_eq!(limits.read("rooms_min = 0.0"), Vec::<String>::new());
-        assert_eq!(limits.min, 0);
+        assert_eq!(limits.rooms.min, 0);
     }
 
     /// Also that they aren't sent to players: no setting in [`Tuning`] is called that.
     #[test]
     fn the_projects_own_settings_file_has_the_usual_rooms() {
         let text = include_str!("../../server.toml");
-        let mut limits = RoomLimits { min: 7, max: 7 };
+        let mut limits = ServerOnly {
+            rooms: RoomLimits { min: 7, max: 7 },
+            record_matches: 7,
+        };
         assert_eq!(limits.read(text), Vec::<String>::new());
-        assert_eq!(limits, RoomLimits::default());
+        assert_eq!(limits, ServerOnly::default());
         assert!(text.ends_with(&limits.write()), "as the game writes it");
         for setting in Tuning::default().settings() {
             assert!(!setting.name.starts_with("rooms"), "{}", setting.name);
