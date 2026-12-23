@@ -7,7 +7,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use crate::{join::Way, play::Mode};
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(PostUpdate, rest_while_hidden)
+    app.add_systems(PostUpdate, (rest_while_hidden, show_link))
         .add_systems(Last, leave_the_loading_screen.run_if(run_once_shown));
 }
 
@@ -48,7 +48,23 @@ extern "C" {
     /// Reads the file that the core's `browsers.rs` writes, and puts what it says on the
     /// canvas. Fails with a text for the player.
     #[wasm_bindgen(js_name = findServer, catch)]
-    async fn ask_for_server() -> Result<(), wasm_bindgen::JsValue>;
+    async fn ask_for_server(same_room: bool) -> Result<(), wasm_bindgen::JsValue>;
+
+    /// Makes the browser's address a link to the room that the ticket was for, or to none.
+    #[wasm_bindgen(js_name = showLink)]
+    fn show_link_to_room(playing: bool);
+}
+
+/// While playing in a room, the address on top is the link to it. Leaving it takes that away, so
+/// that loading the page again doesn't lead back.
+fn show_link(mode: Res<Mode>, mut shown: Local<bool>) {
+    let playing = matches!(*mode, Mode::Join { .. });
+    // Also when it's another room. Nothing at the start, when whoever has a link may practice
+    // alone first.
+    if mode.is_changed() && (playing || *shown) {
+        show_link_to_room(playing);
+        *shown = playing;
+    }
 }
 
 #[wasm_bindgen]
@@ -95,9 +111,10 @@ pub fn mode() -> Mode {
 }
 
 /// Looks for the server again, because it may have a new certificate by now. If it was
-/// updated, only a new page can join it, so this one goes away.
-pub async fn find_server() -> Result<Mode, String> {
-    ask_for_server()
+/// updated, only a new page can join it, so this one goes away. The same room is where the last
+/// ticket was for. If it has closed, any will do.
+pub async fn find_server(same_room: bool) -> Result<Mode, String> {
+    ask_for_server(same_room)
         .await
         .map_err(|problem| problem.as_string().unwrap_or_default())?;
     if on_canvas("data-protocol") != Some(format!("{PROTOCOL:x}"))

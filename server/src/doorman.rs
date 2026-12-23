@@ -323,7 +323,7 @@ impl Desk {
             let ready = self.rooms.get(waiting.slot).is_some_and(|it| it.is_open());
             let door = self.doors[waiting.slot].as_ref().filter(|_| ready);
             let answer = match door {
-                Some(door) => door.ticket(waiting.browser),
+                Some(door) => door.ticket(waiting.browser, NAMES[waiting.slot]),
                 None if waiting.since.elapsed() > PATIENCE => refuse(Refusal::Trouble),
                 None => {
                     self.waiting.push(waiting);
@@ -456,11 +456,14 @@ impl Desk {
 }
 
 impl Door {
-    /// With the fingerprint in a third line for browsers, as each room has its own.
-    fn ticket(&self, browser: bool) -> Answer {
+    /// With two more lines: the fingerprint, which browsers need and each room has its own of,
+    /// and the room's name, for links to it.
+    fn ticket(&self, browser: bool, name: &str) -> Answer {
         match self.tokens.ticket(browser) {
-            Ok(ticket) if browser => (OK, format!("{}{}\n", ticket.to_text(), self.fingerprint)),
-            Ok(ticket) => (OK, ticket.to_text()),
+            Ok(ticket) => {
+                let ticket = ticket.to_text();
+                (OK, format!("{ticket}{}\n{name}\n", self.fingerprint))
+            }
             Err(error) => {
                 error!("Can't make a ticket: {error}");
                 (BROKEN, String::new())

@@ -109,7 +109,9 @@ enum Wish {
     Switch(Mode),
     /// Like [`Wish::Switch`], to the website's server.
     #[cfg(target_family = "wasm")]
-    PlayOnline,
+    PlayOnline {
+        same_room: bool,
+    },
     /// Like [`Wish::Switch`], to the server at this address or website. A website's server
     /// needs a new ticket for every connection.
     #[cfg(not(target_family = "wasm"))]
@@ -267,10 +269,10 @@ fn show(
         Some(Wish::Open(next)) => *screen = next,
         Some(Wish::Switch(next)) => switch.to(next),
         #[cfg(target_family = "wasm")]
-        Some(Wish::PlayOnline) => {
+        Some(Wish::PlayOnline { same_room }) => {
             if !busy {
                 status.0 = "Looking for the server...".into();
-                let search = bevy::tasks::IoTaskPool::get().spawn(find_server());
+                let search = bevy::tasks::IoTaskPool::get().spawn(find_server(same_room));
                 commands.insert_resource(Search(search));
             }
         }
@@ -410,7 +412,7 @@ fn show_start(ui: &mut Ui, settings: &mut LocalSettings, _: &mut ConnectionStatu
     let mut wish = None;
     ask_for_name(ui, settings);
     if button(ui, "Play online") {
-        wish = Some(Wish::PlayOnline);
+        wish = Some(Wish::PlayOnline { same_room: false });
     }
     if button(ui, "Practice alone") {
         wish = Some(Wish::Switch(Mode::Solo));
@@ -493,7 +495,7 @@ fn show_pause(
             _ => Wish::Switch(mode.clone()),
         };
         #[cfg(target_family = "wasm")]
-        let again = Wish::PlayOnline;
+        let again = Wish::PlayOnline { same_room: true };
         wish = Some(again);
     }
     if button(ui, "Settings") {

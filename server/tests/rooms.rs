@@ -164,17 +164,21 @@ fn rooms_open_and_have_their_own_tickets() {
     assert_eq!(server.ask("/browsers/token?room=pallas").0, 410);
     assert_eq!(server.ask("/browsers/other").0, 404);
 
-    // Each has a certificate of its own, which browsers have to know.
-    let fingerprint = |query| {
+    // Each has a certificate of its own, which browsers have to know. And whoever gets a ticket
+    // for any room has to know which one it is, for the link to it.
+    let about = |query| {
         let ticket = server.ask(&format!("/browsers/token{query}")).1;
-        ticket.lines().nth(2).map(String::from)
+        let lines: Vec<_> = ticket.lines().skip(2).map(String::from).collect();
+        <[String; 2]>::try_from(lines).unwrap()
     };
-    let (first, second) = (fingerprint("?room=ceres"), fingerprint("?room=vesta"));
-    assert!(first.is_some() && second.is_some() && first != second);
-    assert_eq!(fingerprint("?room=ceres&udp"), None);
+    let [first, name] = about("");
+    assert_eq!(name, "Ceres");
+    let [second, name] = about("?room=vesta&udp");
+    assert_eq!(name, "Vesta");
+    assert!(first.len() == 64 && second.len() == 64 && first != second);
     // The website's file is about the first one.
     let file = fs::read_to_string(server.folder.join("browsers/server.json")).unwrap();
-    assert!(file.contains(&first.unwrap()), "{file}");
+    assert!(file.contains(&first), "{file}");
     assert!(file.contains(&format!("127.0.0.1:{}", port + 1)), "{file}");
 
     // Commands go to each by its port, and the key isn't on any command line.

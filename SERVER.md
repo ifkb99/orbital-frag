@@ -67,8 +67,10 @@ closes rooms and hands out the tickets. When it stops, all rooms say goodbye to 
 TCP port 5890 (two after the first room's), which only the website should reach:
 
 - `/browsers/token` for a ticket, with `?room=vesta` for one room. It answers 409 when everything is full, 410 when there's no such room (any
-  more), and 503 when something is wrong.
-- `/browsers/rooms` for the list, with each room's map, people and bots.
+  more), and 503 when something is wrong. A ticket has the address and the token, each on a line of its own. With several rooms,
+  the fingerprint of the room's certificate and its name follow.
+- `/browsers/rooms` for the list, with each room's map, people and bots. The page shows it, and `?room=vesta` after the page's address is a
+  link to that room.
 
 With `rooms_max = 1`, there's no list (404), and a link to any room leads to the one match. A server without `browsers` always has one
 match.

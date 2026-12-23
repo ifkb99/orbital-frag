@@ -1,6 +1,6 @@
 # Rooms with invite links: the plan
 
-Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Steps 1 to 3 are built.
+Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Steps 1 to 4 are built.
 
 **The question:** does one link get a friend into your match within a minute, in the browser and in the desktop game?
 
@@ -138,19 +138,25 @@ In `server/src`: `rooms.rs` decides, `doorman.rs` starts and stops the programs 
 
 - The doorman starts its own program again for each room, and holds the other end of its input. The key goes in there, never on the command line, where other
   programs could read it. When that closes, the room says goodbye and stops, so none is left behind even if the doorman is killed.
-- Rooms say who's there, their map, and the fingerprint of their certificate. Each has its own certificate, so the fingerprint comes with the ticket, in a third line.
+- Rooms say who's there, their map, and the fingerprint of their certificate. Each has its own certificate, so the fingerprint comes with the ticket, in a third line. The fourth is the room's name.
 - A crashed room comes back at once on the same map, and its tickets still work. If it can't start, it's tried after 1, 2, 4 and up to 60 seconds, and people go elsewhere.
 - An empty room also waits for tickets that are still good, 10 minutes, as someone may be downloading the game.
 - `server.toml` ships with 1 room, 4 at most. For trying things here, the root `compose.yml` has five rooms open, one on each map.
 - Tests: the decisions with a clock of their own, the real program with rooms that crash and stop, and nine people who fill two rooms
   (`cargo test -p orbifrag -- --ignored nine_people`).
 
-### 4. The page
+### 4. The page (built)
 
-- The list, quick play, links, the address bar. `nginx.conf` already passes on the list (`/browsers/rooms`) like the tickets, with the same limit for each
-  visitor. "Play online" already works with several rooms.
-- "Try again" and the reload after an update stay in the same room.
-- Tested in a real browser, not only compiled.
+All in `client/web/index.html`, and a little in `client/src/web_page.rs`.
+
+- The list is asked for every 5 seconds, not while the tab is hidden, and never once the game starts. A click on a room joins it.
+- With a link, the big button says "Join Vesta". If that room is full or gone, the page says so, and the button is "Play online" again.
+- The ticket says which room it's for, so the address becomes the link once you play, also after "Play online". Leaving the match takes it away again.
+- Whoever opens a link and practices alone first still gets into that room with "Play online" in the game's menu.
+- "Try again" goes to the same room, and to any other if it has closed. The page loads again at the same address after an update.
+- With `rooms_max = 1` there's no list, and the page is what it was before. Links lead to the only match.
+- Tried in Chrome with the real game: links, the list, a room that crashes, a room that's gone, leaving. Not in Firefox or Safari yet.
+- The game's own menu in the browser has no list yet, and no "Copy invite link". Both come with step 5, as the desktop game needs the same.
 
 ### 5. Links in the desktop game: paste, type, copy
 
@@ -160,7 +166,7 @@ In `server/src`: `rooms.rs` decides, `doorman.rs` starts and stops the programs 
   a link fails.
 - The room is remembered for "Try again". "Update and restart" already passes on what was typed after the name, and gets the link
   from the menu too, so that an update doesn't lose the room.
-- The room list in the menu. "Join" by address stays, for playing at home.
+- The room list and "Copy invite link" in the menu, in the browser too. "Join" by address stays, for playing at home.
 - If the room runs another version, the game says "Update first", because the list has the protocol.
 
 ### 6. Links you can click: Windows and Linux
