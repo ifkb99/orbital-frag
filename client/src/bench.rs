@@ -42,6 +42,7 @@ fn number(name: &str, default: f32) -> f32 {
 /// lets it: a tiling one decides the size itself. None of it is saved.
 pub fn adjust(settings: &mut LocalSettings) {
     settings.max_fps = 0.0;
+    settings.vsync = false;
     settings.fullscreen = false;
     settings.resolution = Some((1920, 1080));
     // Heard, so that the sound still costs what it does, but quietly.

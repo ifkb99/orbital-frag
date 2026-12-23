@@ -60,7 +60,7 @@ mod website;
 use bevy::{
     app::{PluginGroup, TaskPoolOptions, TaskPoolPlugin},
     prelude::*,
-    window::{PresentMode, WindowResolution},
+    window::WindowResolution,
 };
 use orbifrag_core::logging;
 
@@ -151,8 +151,8 @@ fn window(settings: &LocalSettings) -> impl PluginGroup {
                 // view.rs takes care of fullscreen.
                 resolution: WindowResolution::new(width, height),
                 title: "Orbifrag".into(),
-                // Smoother than vsync when the system is busy. See pacing.rs.
-                present_mode: PresentMode::Mailbox,
+                #[cfg(not(target_family = "wasm"))]
+                present_mode: pacing::present_mode(settings),
                 // Browser only: draw into the page's canvas and fill the tab.
                 canvas: Some("#game".into()),
                 fit_canvas_to_parent: true,

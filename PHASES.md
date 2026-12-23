@@ -251,7 +251,7 @@ The question it answers: do lives and a clock make each fight matter? Not in it:
 - Starting the game without anything after its name opens the menu: join, host, practise, settings, quit. `orbifrag host` and `orbifrag join` still go straight into a match, and `orbifrag practice` is what starting without anything used to do.
 - Esc shows the menu during a match, next to the debug menu. Everyone sees the server's settings there, but only the host can change them.
 - In a browser, the page is the main menu at first. After that, the game has its own (since Phase 6).
-- Settings are each player's own, and are remembered: on Linux in `~/.config/orbifrag/settings.toml`, in a browser in its storage. Mouse sensitivity, roll speed, field of view, fullscreen, resolution, frame rate cap. Browsers have sharpness instead of the last three, which helps slow computers.
+- Settings are each player's own, and are remembered: on Linux in `~/.config/orbifrag/settings.toml`, in a browser in its storage. Mouse sensitivity, roll speed, field of view, fullscreen, resolution, VSync, frame rate cap. Browsers have sharpness instead of the last four, which helps slow computers.
 - Window managers that tile, such as i3, decide the size of windows themselves. There the resolution only matters in fullscreen.
 
 **Tests:** pull requests to `main` now run the tests before merging, except the ones that play over a network. Those need a machine to themselves, so they only run while developing.

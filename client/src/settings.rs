@@ -24,6 +24,9 @@ pub struct LocalSettings {
     pub field_of_view: f32,
     /// Frame rate cap. 0 means no cap. Browsers ignore it and follow the screen.
     pub max_fps: f32,
+    /// Shows one frame each time the screen refreshes, as `pacing.rs` explains. Browsers ignore
+    /// it, because they always do.
+    pub vsync: bool,
     pub fullscreen: bool,
     /// In pixels. Browsers ignore it, because the page decides.
     pub resolution: Option<(u32, u32)>,
@@ -60,6 +63,7 @@ impl Default for LocalSettings {
             roll_speed: 86.0,
             field_of_view: 75.0,
             max_fps: 240.0,
+            vsync: false,
             fullscreen: false,
             resolution: None,
             sharpness: 1.0,
@@ -236,6 +240,7 @@ mod tests {
         let settings = LocalSettings {
             mouse_sensitivity: 3.25,
             fullscreen: true,
+            vsync: true,
             resolution: Some((2560, 1440)),
             address: "192.168.1.20:7000".into(),
             name: "Ana \"the rocket\"".into(),

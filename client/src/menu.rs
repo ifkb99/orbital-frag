@@ -924,6 +924,12 @@ fn show_settings(
             ui.checkbox(&mut settings.links, "open in this game");
             ui.end_row();
         }
+        ui.label("VSync");
+        ui.checkbox(&mut settings.vsync, "match the screen")
+            .on_hover_text(
+                "No tearing and no wasted frames, but the mouse answers a little later.",
+            );
+        ui.end_row();
         ui.label("Frame rate cap");
         let mut capped = settings.max_fps > 0.0;
         ui.horizontal(|ui| {
