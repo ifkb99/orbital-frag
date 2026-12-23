@@ -20,6 +20,8 @@ mod input;
 mod items;
 mod join;
 mod keys;
+#[cfg(not(target_family = "wasm"))]
+mod link;
 mod logo;
 mod look;
 mod menu;
@@ -32,6 +34,7 @@ mod pacing;
 mod panel;
 mod perf;
 mod play;
+mod rooms;
 mod scenery;
 mod settings;
 mod sound;
@@ -61,7 +64,12 @@ use settings::LocalSettings;
 
 fn main() -> AppExit {
     #[cfg(not(target_family = "wasm"))]
-    let (play, bench) = match command_line::read() {
+    let command_line::Start {
+        play,
+        find,
+        port,
+        bench,
+    } = match command_line::read() {
         Ok(read) => read,
         Err(exit) => return exit,
     };
@@ -97,7 +105,12 @@ fn main() -> AppExit {
     ))
     .insert_resource(settings);
     #[cfg(not(target_family = "wasm"))]
-    app.add_plugins(orbifrag_core::config::plugin);
+    {
+        app.add_plugins(orbifrag_core::config::plugin);
+        if let Some(place) = find {
+            app.insert_resource(menu::Going { place, port });
+        }
+    }
     #[cfg(feature = "bench")]
     if bench {
         app.add_plugins(bench::plugin);
@@ -172,7 +185,7 @@ fn presentation(app: &mut App) {
         soundtrack::plugin,
         hud::plugin,
         panel::plugin,
-        update::plugin,
+        (update::plugin, rooms::plugin),
         menu::plugin,
         settings::plugin,
         #[cfg(not(target_family = "wasm"))]

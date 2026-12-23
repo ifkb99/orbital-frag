@@ -1,6 +1,6 @@
 # Rooms with invite links: the plan
 
-Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Steps 1 to 4 are built.
+Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Steps 1 to 5 are built.
 
 **The question:** does one link get a friend into your match within a minute, in the browser and in the desktop game?
 
@@ -156,18 +156,22 @@ All in `client/web/index.html`, and a little in `client/src/web_page.rs`.
 - "Try again" goes to the same room, and to any other if it has closed. The page loads again at the same address after an update.
 - With `rooms_max = 1` there's no list, and the page is what it was before. Links lead to the only match.
 - Tried in Chrome with the real game: links, the list, a room that crashes, a room that's gone, leaving. Not in Firefox or Safari yet.
-- The game's own menu in the browser has no list yet, and no "Copy invite link". Both come with step 5, as the desktop game needs the same.
 
-### 5. Links in the desktop game: paste, type, copy
+### 5. Links in the desktop game: paste, type, copy (built)
 
-- **Pasting doesn't work in the game at all today:** `bevy_egui`'s clipboard is switched off. Switch it on for the desktop and
-  see what it adds to the download. In the browser, the page can copy.
-- One function reads what was typed: a link, a website's name, or an address. `look_up` takes anything with `:` for an address now, so
-  a link fails.
-- The room is remembered for "Try again". "Update and restart" already passes on what was typed after the name, and gets the link
-  from the menu too, so that an update doesn't lose the room.
-- The room list and "Copy invite link" in the menu, in the browser too. "Join" by address stays, for playing at home.
-- If the room runs another version, the game says "Update first", because the list has the protocol.
+- `client/src/link.rs` reads what was typed: a link, a website's name or an address. It takes nothing from a link but the website and a room,
+  and always asks over HTTPS. Only a website on this computer may do without, so `http://localhost:3003/?room=vesta` works for trying things out.
+- Paste a link into the address box, and the button says "Join Vesta". The rooms of that website are listed below it.
+- `orbifrag join "https://orbifrag.nyaaa.fun/?room=vesta"` opens the menu and joins from there. So if it doesn't work, the window says why, and not
+  a terminal that whoever clicks a link doesn't have.
+- Before joining, the game asks the website which version the server has. If it's another one, the menu says so and offers the update, which then
+  follows the link.
+- "Copy invite link" in the pause menu, in the browser too. There's none for a match someone hosts at home, as it has no website.
+- "Try again" goes to the same room, and to any other if that one has closed.
+- After joining, the address box keeps the website but not the room, as that may be gone next time.
+- The menu asks the website in the address box for its rooms every 5 seconds, or every 30 if it has none, and only while its window is in front.
+- The clipboard makes the download at most 0.9 MB bigger on Linux (44.3 MB) and 0.2 MB on Windows (40.4 MB). The browser's stays the same.
+- Tried in a real window on Linux (X11), with the real clipboard. Not yet on Windows, on a Mac or with Wayland.
 
 ### 6. Links you can click: Windows and Linux
 

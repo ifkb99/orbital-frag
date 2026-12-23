@@ -2111,7 +2111,7 @@ fn only_those_with_a_ticket_get_in() {
         website.local_addr().unwrap()
     );
     tokens.clone().serve(website);
-    let crate::website::Answer::Ticket(asked) = crate::website::ask(&url) else {
+    let crate::website::Answer::Ticket(asked, None) = crate::website::ask(&url) else {
         panic!("no ticket from {url}");
     };
     assert_eq!(asked.address, host);
@@ -2255,9 +2255,9 @@ fn nine_people_fill_two_rooms() {
     let ticket = |query: &str| {
         for _ in 0..100 {
             match ask(&format!("{site}/token?udp{query}")) {
-                Answer::Ticket(ticket) => return Ok(ticket),
+                Answer::Ticket(ticket, room) => return Ok((ticket, room.unwrap())),
                 Answer::NoWebsite => std::thread::sleep(Duration::from_millis(20)),
-                Answer::Trouble(problem) => return Err(problem),
+                problem => return Err(problem),
             }
         }
         panic!("no answer from {site}");
@@ -2265,7 +2265,7 @@ fn nine_people_fill_two_rooms() {
     let mut ports = Vec::new();
     // Asking before anyone has joined, so the doorman has to remember who's on the way.
     for _ in 0..9 {
-        let ticket = ticket("").unwrap();
+        let (ticket, _) = ticket("").unwrap();
         ports.push(ticket.address.port());
         game.machines.push(player(
             Mode::Join {
@@ -2289,8 +2289,9 @@ fn nine_people_fill_two_rooms() {
     assert_eq!(game.count::<With<Player>>(0), 8);
     assert_eq!(game.count::<With<Player>>(8), 1);
     println!("{}", list());
-    assert!(ticket("&room=ceres").unwrap_err().contains("full"));
-    assert_eq!(ticket("&room=vesta").unwrap().address.port(), port + 2);
+    assert_eq!(ticket("&room=ceres"), Err(Answer::Full));
+    let (second, room) = ticket("&room=vesta").unwrap();
+    assert_eq!((second.address.port(), room.as_str()), (port + 2, "Vesta"));
 
     let stopped = Command::new("sh")
         .args(["-c", &format!("kill -INT {}", server.0.id())])

@@ -253,18 +253,35 @@
       }
 
       // For the game's own menu, which wants to know what went wrong as a text. "Try again" goes
-      // back to the same room, or to any if it has closed in the meantime. "Play online" goes to
-      // the room in the link, for who practiced first, or to any if that doesn't work.
-      window.findServer = async (sameRoom) => {
+      // back to the "same" room, or to any if it has closed in the meantime. "Play online", or
+      // "any", goes to the room in the link, for who practiced first, or to any if that doesn't
+      // work. A click on a room means "this" one.
+      window.findServer = async (which, room) => {
         try {
           try {
-            await findServer(sameRoom ? game.dataset.room : roomInLink());
+            await findServer(which === "this" ? room : which === "same" ? game.dataset.room : roomInLink());
           } catch (error) {
-            if (!(error instanceof Refused) || (sameRoom && error.cause !== "gone")) throw error;
+            const other = error instanceof Refused && (which === "any" || (which === "same" && error.cause === "gone"));
+            if (!other) throw error;
             await findServer("");
           }
         } catch (error) {
           throw error.message;
+        }
+      };
+
+      // The menu's list, or nothing for a server with one match.
+      window.listRooms = async () => {
+        const answer = await fetch("./browsers/rooms", { cache: "no-store" });
+        return answer.ok ? answer.text() : "";
+      };
+
+      // Some browsers don't let the game do it, as the click was a moment ago. Then the player can.
+      window.copyLink = async () => {
+        try {
+          await navigator.clipboard.writeText(location.href);
+        } catch {
+          prompt("The link to this match:", location.href);
         }
       };
 

@@ -27,6 +27,11 @@ Controls (Settings, then Keys, changes them)
   Esc               menu
   F11               fullscreen
 
+Playing with friends
+  Press Esc during a match on the public server and click "Copy invite link". Your
+  friend can open it in a browser, or paste it (Ctrl+V, on a Mac Cmd+V) where the address
+  goes in the game's menu. Below the address you see every room, and one click joins it.
+
 Things to pick up
   Red cross         health
   Blue plate        25 armor, up to 50. It takes damage in place of your health

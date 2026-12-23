@@ -32,7 +32,9 @@ The usual keys. Settings, then Keys, changes them: two for each action, keyboard
 
 ## Playing with friends
 
-- **Online:** everyone opens the website or runs `orbifrag join orbifrag.nyaaa.fun`. Type a name on the start screen,
+- **Online:** everyone opens the website or joins `orbifrag.nyaaa.fun` in the menu. To get a friend into your room, send them
+  the link from the pause menu. It works in a browser, in the menu's address box, and as
+  `orbifrag join "https://orbifrag.nyaaa.fun/?room=vesta"`. Type a name on the start screen,
   or the server picks one; a second "Ana" becomes "Ana 2".
 - **On your own network:** one of you clicks "Host a match" in the menu (or runs `orbifrag host`), and the others
   join the address it shows. The host's firewall has to let in UDP port 5888.

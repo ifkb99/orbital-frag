@@ -49,8 +49,10 @@ pub enum Mode {
         /// From the website, for a server that only lets in who has one. Good for one
         /// connection only.
         ticket: Option<Ticket>,
-        /// Where the desktop game got the ticket, to ask again for the next connection.
-        from: Option<String>,
+        /// Where the desktop game got the ticket, to ask again for the next connection, and to
+        /// invite others.
+        #[cfg(not(target_family = "wasm"))]
+        from: Option<crate::link::Link>,
     },
 }
 
@@ -74,7 +76,7 @@ impl Switch {
         self.to = Some(mode);
     }
 
-    #[cfg(test)]
+    #[cfg(not(target_family = "wasm"))]
     pub fn is_waiting(&self) -> bool {
         self.to.is_some()
     }

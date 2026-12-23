@@ -38,6 +38,11 @@ pub struct Updates {
     pub newest: Option<Newest>,
     /// What went wrong while installing it.
     pub trouble: String,
+    /// Look again, as a server has another version.
+    pub look_again: bool,
+    /// The link that only a newer version can follow.
+    #[cfg(not(target_family = "wasm"))]
+    pub then_join: Option<String>,
 }
 
 impl Updates {
@@ -78,12 +83,12 @@ pub struct Newest {
 
 /// Something that runs while the game goes on.
 #[cfg(not(target_family = "wasm"))]
-type Job<T> = std::thread::JoinHandle<T>;
+pub type Job<T> = std::thread::JoinHandle<T>;
 #[cfg(target_family = "wasm")]
-type Job<T> = bevy::tasks::Task<T>;
+pub type Job<T> = bevy::tasks::Task<T>;
 
 /// What the job came up with, once it's done.
-fn finished<T>(job: &mut Option<Job<T>>) -> Option<T> {
+pub fn finished<T>(job: &mut Option<Job<T>>) -> Option<T> {
     #[cfg(not(target_family = "wasm"))]
     {
         if !job.as_ref()?.is_finished() {
@@ -101,9 +106,14 @@ fn finished<T>(job: &mut Option<Job<T>>) -> Option<T> {
 
 fn look_when_the_menu_opens(mode: Res<Mode>, mut updates: ResMut<Updates>) {
     let opened = mode.is_changed() && *mode == Mode::Menu;
-    if !opened || COMMIT.is_none() || updates.looking.is_some() || updates.installing() {
+    if !(opened || updates.look_again)
+        || COMMIT.is_none()
+        || updates.looking.is_some()
+        || updates.installing()
+    {
         return;
     }
+    updates.look_again = false;
     #[cfg(not(target_family = "wasm"))]
     {
         updates.looking = Some(std::thread::spawn(|| {
@@ -134,7 +144,7 @@ fn follow_up(mut updates: ResMut<Updates>, mut exit: MessageWriter<AppExit>) {
         None => {}
         Some(Ok(program)) => {
             #[cfg(not(target_family = "wasm"))]
-            match desktop::start(&program) {
+            match desktop::start(&program, updates.then_join.as_deref()) {
                 Ok(()) => {
                     exit.write(AppExit::Success);
                 }
@@ -197,6 +207,7 @@ pub(crate) mod desktop {
     use bevy::log::info;
 
     use super::{Download, Manifest, Newest, PROGRAM, RELEASE};
+    use crate::command_line::joining;
 
     /// More than any download could be, so that a mistake can't fill the disk.
     const LARGEST: u64 = 500 * 1024 * 1024;
@@ -438,9 +449,14 @@ pub(crate) mod desktop {
             .collect()
     }
 
-    /// The new version, with what this one was started with.
-    pub fn start(program: &Path) -> std::io::Result<()> {
-        Command::new(program).args(env::args_os().skip(1)).spawn()?;
+    /// The new version, with what this one was started with, or to follow this link.
+    pub fn start(program: &Path, link: Option<&str>) -> std::io::Result<()> {
+        let mut command = Command::new(program);
+        match link {
+            Some(link) => command.args(joining(env::args().skip(1), link)),
+            None => command.args(env::args_os().skip(1)),
+        };
+        command.spawn()?;
         Ok(())
     }
 

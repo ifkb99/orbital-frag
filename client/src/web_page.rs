@@ -48,7 +48,15 @@ extern "C" {
     /// Reads the file that the core's `browsers.rs` writes, and puts what it says on the
     /// canvas. Fails with a text for the player.
     #[wasm_bindgen(js_name = findServer, catch)]
-    async fn ask_for_server(same_room: bool) -> Result<(), wasm_bindgen::JsValue>;
+    async fn ask_for_server(which: &str, room: &str) -> Result<(), wasm_bindgen::JsValue>;
+
+    /// The list as the server sends it, or nothing.
+    #[wasm_bindgen(js_name = listRooms, catch)]
+    async fn ask_for_rooms() -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
+
+    /// Copies the browser's address, which is the link while playing.
+    #[wasm_bindgen(js_name = copyLink)]
+    pub fn copy_link();
 
     /// Makes the browser's address a link to the room that the ticket was for, or to none.
     #[wasm_bindgen(js_name = showLink)]
@@ -74,6 +82,25 @@ extern "C" {
     async fn ask_for_version() -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
 }
 
+/// Which room to play in.
+pub enum Which {
+    /// The one in the browser's address if there is one, for whoever practiced first.
+    Any,
+    /// The one that the last ticket was for. If it has closed, any will do.
+    Same,
+    This(String),
+}
+
+/// The room that the last ticket was for, if the server has several.
+pub fn room() -> Option<String> {
+    on_canvas("data-room").filter(|it| !it.is_empty())
+}
+
+/// The list of rooms, if the server has one.
+pub async fn rooms() -> Option<String> {
+    ask_for_rooms().await.ok()?.as_string()
+}
+
 /// What the website has now, if it says.
 pub async fn newest_version() -> Option<String> {
     ask_for_version().await.ok()?.as_string()
@@ -92,8 +119,6 @@ fn server() -> Option<Mode> {
             fingerprint: on_canvas("data-fingerprint")?,
         },
         ticket: Some(Ticket::from_text(&on_canvas("data-ticket")?)?),
-        // The page asks again (`find_server`).
-        from: None,
     })
 }
 
@@ -111,10 +136,14 @@ pub fn mode() -> Mode {
 }
 
 /// Looks for the server again, because it may have a new certificate by now. If it was
-/// updated, only a new page can join it, so this one goes away. The same room is where the last
-/// ticket was for. If it has closed, any will do.
-pub async fn find_server(same_room: bool) -> Result<Mode, String> {
-    ask_for_server(same_room)
+/// updated, only a new page can join it, so this one goes away.
+pub async fn find_server(which: Which) -> Result<Mode, String> {
+    let (which, room) = match &which {
+        Which::Any => ("any", ""),
+        Which::Same => ("same", ""),
+        Which::This(room) => ("this", room.as_str()),
+    };
+    ask_for_server(which, room)
         .await
         .map_err(|problem| problem.as_string().unwrap_or_default())?;
     if on_canvas("data-protocol") != Some(format!("{PROTOCOL:x}"))

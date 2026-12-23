@@ -709,13 +709,14 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - On screen you're there at once. Mistakes of up to 10 m are still smoothed over; further than that, everyone would fly across the map for two seconds.
 - Bots play a minute on each map in a test: 6 to 11 kills, and nobody gets lost in space.
 
-## Rooms (built for the browser, not yet for the desktop game)
+## Rooms (built, not on the real server yet)
 
 **The question:** does one link get a friend into your match within a minute? [ROOMS.md](ROOMS.md) has the plan.
 
 - A server with a website opens another match when the others are full, and closes it when it's been empty for a while.
 - "Play online" finds the room with the most people. The page lists all rooms, and one click joins any of them.
-- While you play in the browser, the address is the link to your room. Links in the desktop game come next.
+- While you play in the browser, the address is the link to your room. "Copy invite link" in the pause menu gives it too.
+- The desktop game has the same list, and takes a link in its address box or after `orbifrag join`. Links that open it with a click come next.
 
 ## After that
 
