@@ -547,12 +547,10 @@ fn show_start(
     if button(ui, "Play online") {
         wish = Some(Wish::PlayOnline(Which::Any));
     }
-    if let Some(listing) = &rooms.listing {
-        if let Some(room) = rooms::show(ui, listing) {
-            wish = Some(Wish::PlayOnline(Which::This(room)));
-        }
-        ui.add_space(6.0);
+    if let Some(room) = rooms::show(ui, rooms.listing.as_ref(), rooms.why_empty()) {
+        wish = Some(Wish::PlayOnline(Which::This(room)));
     }
+    ui.add_space(6.0);
     ui.columns(2, |columns| {
         if button(&mut columns[0], "Practice alone") {
             wish = Some(Wish::Switch(Mode::Solo));
@@ -609,9 +607,13 @@ fn show_start(
     if !typed.has_focus() {
         rooms.of = link.cloned();
     }
-    if let Some(link) = link
-        && let Some(listing) = rooms.at(link)
-        && let Some(room) = rooms::show(ui, listing)
+    let why_empty = match link {
+        Some(_) => rooms.why_empty(),
+        None => "Only websites have a list of rooms.",
+    };
+    let listing = link.and_then(|link| rooms.at(link));
+    if let Some(room) = rooms::show(ui, listing, why_empty)
+        && let Some(link) = link
     {
         wish = Some(Wish::Find {
             place: Place::Website(link.to(Some(&room))),
