@@ -975,8 +975,10 @@ fn show_settings(
 fn show_comfort(ui: &mut Ui, settings: &mut LocalSettings) {
     ui.label("Comfort");
     let key = settings.keys.names(Action::Comfort);
-    ui.checkbox(&mut settings.comfort, key)
-        .on_hover_text("Helps against motion sickness. The key works while you fly, to compare.");
+    ui.checkbox(&mut settings.comfort, key).on_hover_text(
+        "Helps against motion sickness, and keeps the stars still. The key works while you \
+             fly, to compare.",
+    );
     ui.end_row();
     let on = settings.comfort;
     let name = |ui: &mut Ui, name: &str| {

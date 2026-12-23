@@ -23,7 +23,7 @@ Controls (Settings, then Keys, changes them)
                     at a time, and you can shoot before they're all in
   Q, E              roll, with the boots off
   Tab               scores
-  V                 comfort on/off, against motion sickness (see Settings)
+  V                 comfort on/off, against motion sickness. Starts on (see Settings)
   B, G              time trial: start again, ghost on/off
   Esc               menu
   F11               fullscreen
