@@ -41,7 +41,7 @@ use crate::{
     website::{Problem, look_up},
 };
 
-const WIDTH: f32 = 300.0;
+pub const WIDTH: f32 = 300.0;
 
 /// The title above the menu, at most this wide.
 const TITLE: f32 = 640.0;
@@ -89,10 +89,17 @@ const TRIAL_LINES: [(&[Action], &str); 2] = [
     (&[Action::Ghost], "ghost on/off"),
 ];
 
+/// Drawing the menu. Something else can take its place.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Shown;
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<Screen>()
         .add_systems(Update, notice_trouble)
-        .add_systems(EguiPrimaryContextPass, show.before(panel::show));
+        .add_systems(
+            EguiPrimaryContextPass,
+            show.in_set(Shown).before(panel::show),
+        );
     app.add_systems(Update, join_found_server.run_if(resource_exists::<Search>));
     #[cfg(not(target_family = "wasm"))]
     app.add_systems(Update, go.run_if(resource_exists::<Going>));
@@ -438,7 +445,7 @@ fn title_size(screen: Rect, widest: f32) -> Vec2 {
     Vec2::new(height * logo::ASPECT, height)
 }
 
-fn button(ui: &mut Ui, text: &str) -> bool {
+pub fn button(ui: &mut Ui, text: &str) -> bool {
     let label = RichText::new(text).size(17.0);
     ui.add_sized([ui.available_width(), 34.0], Button::new(label))
         .clicked()
@@ -911,6 +918,12 @@ fn show_settings(
                 }
             });
         ui.end_row();
+        #[cfg(not(target_family = "wasm"))]
+        if crate::register::OFFERED {
+            ui.label("Links on websites");
+            ui.checkbox(&mut settings.links, "open in this game");
+            ui.end_row();
+        }
         ui.label("Frame rate cap");
         let mut capped = settings.max_fps > 0.0;
         ui.horizontal(|ui| {

@@ -207,7 +207,7 @@ pub(crate) mod desktop {
     use bevy::log::info;
 
     use super::{Download, Manifest, Newest, PROGRAM, RELEASE};
-    use crate::command_line::joining;
+    use crate::command_line::{again, joining};
 
     /// More than any download could be, so that a mistake can't fill the disk.
     const LARGEST: u64 = 500 * 1024 * 1024;
@@ -454,7 +454,7 @@ pub(crate) mod desktop {
         let mut command = Command::new(program);
         match link {
             Some(link) => command.args(joining(env::args().skip(1), link)),
-            None => command.args(env::args_os().skip(1)),
+            None => command.args(again(env::args_os().skip(1))),
         };
         command.spawn()?;
         Ok(())

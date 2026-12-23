@@ -1,6 +1,6 @@
 # Rooms with invite links: the plan
 
-Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Steps 1 to 5 are built.
+Direction 1 in [NEXT.md](NEXT.md), and ideas 20 and 24 in `IDEAS.md` in their smallest useful form. Steps 1 to 6 are built.
 
 **The question:** does one link get a friend into your match within a minute, in the browser and in the desktop game?
 
@@ -173,21 +173,26 @@ All in `client/web/index.html`, and a little in `client/src/web_page.rs`.
 - The clipboard makes the download at most 0.9 MB bigger on Linux (44.3 MB) and 0.2 MB on Windows (40.4 MB). The browser's stays the same.
 - Tried in a real window on Linux (X11), with the real clipboard. Not yet on Windows, on a Mac or with Wayland.
 
-### 6. Links you can click: Windows and Linux
+### 6. Links you can click: Windows and Linux (built)
 
-- The page's button opens `orbifrag://orbifrag.nyaaa.fun/?room=vesta`. The game tells the system that it opens those: in the
-  registry for this user on Windows, and with a `.desktop` file on Linux. No admin rights. It checks at every start, in case the
-  folder moved. Only downloaded versions do this, and a setting turns it off and takes it back.
-- **The game already runs:** the second one passes the link on and quits. A lock file says that one is running, and a file next to it
-  holds the link. Only for clicked links, so that two copies on one computer still work.
-- **Any website can use such a link,** so the game trusts nothing in it: a website's name and a room, and nothing else. During a match it asks first,
-  and for any other website than ours it always asks, with the name.
-- The page can't know if the game is installed, so the button says "Start the game once first".
-- **Like Zoom:** once you've used the button, the page offers "Always open links in the game". From then on it tries that as soon as
-  a link opens, and "Play in the browser" stays there in case nothing happens. The browser asks for permission first, and some may still
-  want a click, so this has to be tried in each.
+- "Join in the installed game" on the page opens `orbifrag://orbifrag.nyaaa.fun/?room=vesta`. The system then runs `orbifrag open LINK`.
+- `client/src/register.rs` tells the system so, at every start, in case the folder moved: in the registry for this user on Windows, and with
+  `orbifrag-link.desktop` on Linux. No admin rights. Only downloaded versions do this. "Links on websites" in the settings turns it off and
+  takes it back.
+- **The game already runs** (`client/src/clicked.rs`): the second one leaves the link in a file for the first one, and quits when it's gone.
+  `running.lock` in the settings folder says who's first. If the first one hangs, the second goes on by itself after 15 seconds. Only for
+  clicked links, so two copies on one computer still work.
+- **Any website can use such a link,** so the game takes nothing from it but a website's name and a room. During a match it asks first,
+  and for any other website than ours it always asks, with the name. That website hears nothing from the game before the player agrees.
+- The page can't know if the game is installed. After a click it says what to do if nothing happens.
+- **Like Zoom:** then the page also offers "Always open links in the game". From then on it does that when a link opens, but not when
+  the page is loaded again, and "Join Vesta" stays there for playing in the browser. The browser asks for permission first.
 - Not a small web server inside the game that the page talks to. Zoom did that on Macs, and in 2019 it turned out that any website could use it to
   put people into a call.
+- Tried on Linux with Chrome, `xdg-open` and `gio`, and with i3: the game comes to the front, or is marked as urgent on another workspace.
+  Without a big desktop, `xdg-open` can't start a game from a folder with a space in its name, and `gio` can't with a `%`.
+- The Windows version was only tried under Wine, which doesn't look for links in this user's part of the registry, so there it was copied by hand.
+  Firefox stays on the page if there's no game. Its question before opening one, real Windows, GNOME, KDE, Wayland and Edge are still to try.
 
 ### 7. Links you can click: Macs
 

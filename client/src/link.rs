@@ -7,7 +7,10 @@
 
 use std::net::IpAddr;
 
-use crate::rooms::is_name;
+use crate::{rooms::is_name, settings::PUBLIC};
+
+/// What links start with that open this game instead of a browser.
+const CLICKABLE: &str = "orbifrag://";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
@@ -44,7 +47,7 @@ impl Place {
         if !is_whole && direct {
             return Ok(Self::Machine(site.into()));
         }
-        let known = scheme.is_none_or(|it| it == "https" || it == "http");
+        let known = scheme.is_none_or(|it| ["https", "http", "orbifrag"].contains(&it.as_str()));
         let allowed = |it: char| it.is_ascii_alphanumeric() || "-.:[]".contains(it);
         if !known || !site.chars().all(allowed) {
             return Err("That isn't a link to a game.".into());
@@ -92,6 +95,37 @@ impl Link {
             Some(room) => self.url(&format!("/?room={room}")),
             None => self.url("/"),
         }
+    }
+
+    /// From a click on a website, which can be anyone's. So it's only ever a website, never a
+    /// machine to join directly.
+    pub fn from_click(text: &str) -> Option<Self> {
+        /// No name of a website is longer.
+        const LONGEST: usize = 253;
+
+        let text = text.trim();
+        let start = text.get(..CLICKABLE.len())?;
+        match Place::read(text).ok()? {
+            Place::Website(link) if start.eq_ignore_ascii_case(CLICKABLE) => {
+                Some(link).filter(|it| it.site.len() <= LONGEST)
+            }
+            _ => None,
+        }
+    }
+
+    /// The opposite of [`Self::from_click`].
+    pub fn to_click(&self) -> String {
+        let room = self.room.as_ref().map(|it| format!("?room={it}"));
+        format!("{CLICKABLE}{}/{}", self.site, room.unwrap_or_default())
+    }
+
+    pub fn site(&self) -> &str {
+        &self.site
+    }
+
+    /// Whether it's our own server.
+    pub fn is_public(&self) -> bool {
+        self.site == PUBLIC
     }
 
     pub fn to(&self, room: Option<&str>) -> Self {
@@ -188,6 +222,40 @@ mod tests {
         }
         let here = website("http://localhost:3003/?room=vesta");
         assert_eq!(website(&here.without_room()), here.to(None));
+    }
+
+    #[test]
+    fn clicked_links_only_lead_to_websites() {
+        let link = Link::from_click("Orbifrag://orbifrag.nyaaa.fun/?room=Vesta").unwrap();
+        assert_eq!(link.to_share(), "https://orbifrag.nyaaa.fun/?room=vesta");
+        assert_eq!(link.to_click(), "orbifrag://orbifrag.nyaaa.fun/?room=vesta");
+        assert_eq!(Link::from_click(&link.to_click()), Some(link.clone()));
+        assert!(link.is_public());
+        for other in [
+            "orbifrag://example.com/?room=vesta",
+            "orbifrag://localhost:3003/",
+            "orbifrag://10.0.0.1:5888",
+            "orbifrag://orbifrag.nyaaa.fun.example.com/",
+            "orbifrag://orbifrag.nyaaa.fun:444/",
+        ] {
+            let link = Link::from_click(other).unwrap();
+            assert!(!link.is_public() && link.is_whole, "{other}");
+        }
+        for strange in [
+            "",
+            "orbifrag://",
+            "orbifrag:10.0.0.1:5888",
+            "orbifrag:orbifrag.nyaaa.fun",
+            "10.0.0.1:5888",
+            "https://orbifrag.nyaaa.fun/",
+            "orbifrag.nyaaa.fun",
+            "orbifrag://a b/",
+            "orbifrag://x\" host --port 1/",
+            "öööööööööööö",
+            &format!("orbifrag://{}/", "a".repeat(300)),
+        ] {
+            assert_eq!(Link::from_click(strange), None, "{strange}");
+        }
     }
 
     #[test]

@@ -31,6 +31,9 @@ Playing with friends
   Press Esc during a match on the public server and click "Copy invite link". Your
   friend can open it in a browser, or paste it (Ctrl+V, on a Mac Cmd+V) where the address
   goes in the game's menu. Below the address you see every room, and one click joins it.
+  On Windows and Linux, "Join in the installed game" on the website opens this game,
+  once you've started it yourself. The settings turn that off: "Links on websites". Do
+  that before you delete the game, and nothing of it stays behind but your settings.
 
 Things to pick up
   Red cross         health

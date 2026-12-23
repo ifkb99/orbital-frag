@@ -716,7 +716,7 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - A server with a website opens another match when the others are full, and closes it when it's been empty for a while.
 - "Play online" finds the room with the most people. The page lists all rooms, and one click joins any of them.
 - While you play in the browser, the address is the link to your room. "Copy invite link" in the pause menu gives it too.
-- The desktop game has the same list, and takes a link in its address box or after `orbifrag join`. Links that open it with a click come next.
+- The desktop game has the same list, and takes a link in its address box or after `orbifrag join`. On Windows and Linux, a button on the page opens it with a click. Macs come next.
 
 ## After that
 

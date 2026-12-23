@@ -35,6 +35,8 @@ pub struct LocalSettings {
     pub music: f32,
     /// Whether a ghost flies along in the time trial, and is heard.
     pub ghost: bool,
+    /// Whether links on websites open this game (`register.rs`). Browsers ignore it.
+    pub links: bool,
     /// Where to join, as last typed.
     pub address: String,
     /// What others see. Without one, the host picks one.
@@ -64,6 +66,7 @@ impl Default for LocalSettings {
             volume: 0.7,
             music: 0.6,
             ghost: true,
+            links: true,
             address: PUBLIC.into(),
             name: String::new(),
             keys: default(),
@@ -174,9 +177,12 @@ pub mod storage {
     use std::{fs, path::PathBuf};
 
     /// In the place this system has for it, so it doesn't matter where the game is started.
+    pub fn folder() -> Option<PathBuf> {
+        Some(dirs::config_dir()?.join("orbifrag"))
+    }
+
     fn file(name: &str) -> Option<PathBuf> {
-        let folder = dirs::config_dir()?.join("orbifrag");
-        Some(folder.join(format!("{name}.toml")))
+        Some(folder()?.join(format!("{name}.toml")))
     }
 
     pub fn read(name: &str) -> Option<String> {

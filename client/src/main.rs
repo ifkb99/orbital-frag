@@ -11,6 +11,8 @@ mod bench;
 mod bot_match;
 mod chat;
 #[cfg(not(target_family = "wasm"))]
+mod clicked;
+#[cfg(not(target_family = "wasm"))]
 mod command_line;
 mod dummies;
 mod effects;
@@ -34,6 +36,8 @@ mod pacing;
 mod panel;
 mod perf;
 mod play;
+#[cfg(not(target_family = "wasm"))]
+mod register;
 mod rooms;
 mod scenery;
 mod settings;
@@ -67,11 +71,21 @@ fn main() -> AppExit {
     let command_line::Start {
         play,
         find,
+        clicked,
         port,
         bench,
     } = match command_line::read() {
         Ok(read) => read,
         Err(exit) => return exit,
+    };
+    // A bench runs next to a game without getting in its way.
+    #[cfg(not(target_family = "wasm"))]
+    let links = match bench {
+        true => None,
+        false => match clicked::arrive(clicked) {
+            clicked::Arrival::Done => return AppExit::Success,
+            clicked::Arrival::Start(plugin) => Some(plugin),
+        },
     };
     #[cfg(target_family = "wasm")]
     let (play, bench) = (
@@ -109,6 +123,9 @@ fn main() -> AppExit {
         app.add_plugins(orbifrag_core::config::plugin);
         if let Some(place) = find {
             app.insert_resource(menu::Going { place, port });
+        }
+        if let Some(links) = links {
+            app.add_plugins((links, register::plugin));
         }
     }
     #[cfg(feature = "bench")]

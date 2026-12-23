@@ -1,16 +1,26 @@
 //! What you can type after the game's name to host or join a match. Desktop only.
 
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::{
+    ffi::OsString,
+    net::{SocketAddr, ToSocketAddrs},
+};
 
 use bevy::app::AppExit;
-use orbifrag_core::command_line::{self, OPTIONS, Options, check_port};
+use orbifrag_core::{
+    command_line::{self, OPTIONS, Options, check_port},
+    net::{DEFAULT_PORT, Trouble},
+};
 
 use crate::{
     join::Way,
-    link::Place,
+    link::{Link, Place},
     play::{Mode, Play},
     website::{Found, look_up},
 };
+
+/// What the system starts the game with for a clicked link. Not in the list below, as `join` does
+/// the same for people.
+const OPEN: &str = "open";
 
 const MODES: &str = "\
 Usage: orbifrag [MODE] [OPTIONS]
@@ -31,6 +41,8 @@ pub struct Start {
     pub play: Play,
     /// A website to ask where to go, once the menu can say how that went.
     pub find: Option<Place>,
+    /// Someone clicked this on a website.
+    pub clicked: Option<Link>,
     /// For machines that are joined directly.
     pub port: u16,
     /// Whether to measure the game instead, in builds with that feature only.
@@ -38,6 +50,23 @@ pub struct Start {
 }
 
 pub fn read() -> Result<Start, AppExit> {
+    if let Some(link) = clicked(std::env::args_os().skip(1)) {
+        orbifrag_core::config::find_folder();
+        let Some(link) = Link::from_click(&link) else {
+            eprintln!("That isn't a link to a game.");
+            return Err(AppExit::error());
+        };
+        return Ok(Start {
+            play: Play {
+                mode: Mode::Menu,
+                trouble: Trouble::default(),
+            },
+            find: None,
+            clicked: Some(link),
+            port: DEFAULT_PORT,
+            bench: false,
+        });
+    }
     command_line::read(&format!("{MODES}\n\n{OPTIONS}"), |options| {
         let trouble = options.trouble;
         let bench =
@@ -53,9 +82,19 @@ pub fn read() -> Result<Start, AppExit> {
         Ok(Start {
             play: Play { mode, trouble },
             find,
+            clicked: None,
             port,
             bench,
         })
+    })
+}
+
+/// The link, if the system started this for one (`register.rs`). Before anything else is read, and
+/// whatever comes after it doesn't count: a strange link may end up as more than one word.
+fn clicked(mut words: impl Iterator<Item = OsString>) -> Option<String> {
+    (words.next()? == OPEN).then(|| {
+        let link = words.next().unwrap_or_default();
+        link.to_string_lossy().into_owned()
     })
 }
 
@@ -97,6 +136,15 @@ impl From<Found> for Mode {
             ticket,
             from,
         }
+    }
+}
+
+/// What this game was started with, but not a link that someone clicked: that has been answered.
+pub fn again(started_with: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    let words: Vec<_> = started_with.collect();
+    match words.first() {
+        Some(first) if first == OPEN => Vec::new(),
+        _ => words,
     }
 }
 
@@ -181,6 +229,22 @@ mod tests {
     }
 
     #[test]
+    fn a_clicked_link_is_all_that_counts() {
+        let words = |line: &[&str]| line.iter().map(OsString::from).collect::<Vec<_>>();
+        let link = "orbifrag://example.com/";
+        for line in [&["open", link][..], &["open", link, "host", "--port", "1"]] {
+            assert_eq!(clicked(words(line).into_iter()).as_deref(), Some(link));
+            assert!(again(words(line).into_iter()).is_empty());
+        }
+        for line in [&["join", "open"][..], &["--ping", "60"], &[]] {
+            assert_eq!(clicked(words(line).into_iter()), None);
+            assert_eq!(again(words(line).into_iter()), words(line));
+        }
+        // To nothing.
+        assert_eq!(clicked(words(&["open"]).into_iter()).as_deref(), Some(""));
+    }
+
+    #[test]
     fn after_an_update_the_game_goes_where_it_should() {
         let link = "https://example.com/?room=vesta";
         for (before, after) in [
@@ -191,6 +255,7 @@ mod tests {
                 "--ping 60 --port 7000 ",
             ),
             ("practice --loss 3", "--loss 3 "),
+            ("open orbifrag://example.com/", ""),
         ] {
             let started_with = before.split_whitespace().map(String::from);
             let again = joining(started_with, link);
