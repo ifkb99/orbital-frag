@@ -5,6 +5,8 @@ use std::ops::RangeInclusive;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::look::Upright;
+
 /// The public server's website, and the address to join it by: the desktop game gets a ticket
 /// there (`website.rs`).
 pub const PUBLIC: &str = "orbifrag.nyaaa.fun";
@@ -28,6 +30,14 @@ pub struct LocalSettings {
     /// it, because they always do.
     pub vsync: bool,
     pub fullscreen: bool,
+    /// Whether the three after it count (`comfort.rs`).
+    pub comfort: bool,
+    /// How the view gets upright once the boots are on.
+    pub turn_upright: Upright,
+    /// Lines at the sides that never move.
+    pub visor: bool,
+    /// How dark the edges get in a fast turn, from 0 to 1.
+    pub dark_edges: f32,
     /// In pixels. Browsers ignore it, because the page decides.
     pub resolution: Option<(u32, u32)>,
     /// How finely browsers draw, where 1 is every pixel of the screen.
@@ -54,6 +64,7 @@ pub const FIELDS_OF_VIEW: RangeInclusive<f32> = 50.0..=110.0;
 pub const FRAME_RATES: RangeInclusive<f32> = 0.0..=500.0;
 pub const VOLUMES: RangeInclusive<f32> = 0.0..=1.0;
 pub const SHARPNESSES: RangeInclusive<f32> = 0.25..=1.0;
+pub const DARKNESSES: RangeInclusive<f32> = 0.0..=1.0;
 const SMALLEST_FRAME_RATE: f32 = 30.0;
 
 impl Default for LocalSettings {
@@ -65,6 +76,10 @@ impl Default for LocalSettings {
             max_fps: 240.0,
             vsync: false,
             fullscreen: false,
+            comfort: false,
+            turn_upright: Upright::Slowly,
+            visor: true,
+            dark_edges: 0.7,
             resolution: None,
             sharpness: 1.0,
             volume: 0.7,
@@ -79,6 +94,14 @@ impl Default for LocalSettings {
 }
 
 impl LocalSettings {
+    pub fn upright(&self) -> Upright {
+        if self.comfort {
+            self.turn_upright
+        } else {
+            Upright::Quickly
+        }
+    }
+
     /// Anything can be in a file that was edited by hand.
     fn sane(mut self) -> Self {
         let normal = Self::default();
@@ -98,6 +121,7 @@ impl LocalSettings {
             (&mut self.sharpness, SHARPNESSES, normal.sharpness),
             (&mut self.volume, VOLUMES, normal.volume),
             (&mut self.music, VOLUMES, normal.music),
+            (&mut self.dark_edges, DARKNESSES, normal.dark_edges),
         ] {
             *value = if value.is_finite() {
                 value.clamp(*range.start(), *range.end())
@@ -241,6 +265,8 @@ mod tests {
             mouse_sensitivity: 3.25,
             fullscreen: true,
             vsync: true,
+            comfort: true,
+            turn_upright: Upright::AtOnce,
             resolution: Some((2560, 1440)),
             address: "192.168.1.20:7000".into(),
             name: "Ana \"the rocket\"".into(),

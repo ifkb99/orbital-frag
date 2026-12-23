@@ -43,6 +43,7 @@ fn number(name: &str, default: f32) -> f32 {
 pub fn adjust(settings: &mut LocalSettings) {
     settings.max_fps = 0.0;
     settings.vsync = false;
+    settings.comfort = false;
     settings.fullscreen = false;
     settings.resolution = Some((1920, 1080));
     // Heard, so that the sound still costs what it does, but quietly.

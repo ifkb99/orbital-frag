@@ -12,6 +12,7 @@ mod bot_match;
 mod chat;
 #[cfg(not(target_family = "wasm"))]
 mod clicked;
+mod comfort;
 #[cfg(not(target_family = "wasm"))]
 mod command_line;
 mod dummies;
@@ -192,7 +193,7 @@ fn threads() -> TaskPoolPlugin {
 fn presentation(app: &mut App) {
     app.add_plugins((
         (input::plugin, chat::plugin, vote::plugin),
-        view::plugin,
+        (view::plugin, comfort::plugin),
         scenery::plugin,
         structures::plugin,
         astronaut::plugin,
