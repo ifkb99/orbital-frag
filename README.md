@@ -26,6 +26,7 @@ The usual keys. Settings, then Keys, changes them: two for each action, keyboard
 | Q, E | roll, with the boots off |
 | Tab | scores |
 | Enter, T | chat: Enter sends, Esc closes (in the browser, Esc also opens the menu). `/mute NAME` hides what someone says, `/unmute NAME` shows it again |
+| V | comfort on and off, against motion sickness: what it does is in Settings |
 | B, G | time trial: start again, ghost on and off |
 | Esc | menu |
 | F11 | fullscreen |

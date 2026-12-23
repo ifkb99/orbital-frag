@@ -25,12 +25,14 @@ use crate::{
     dummies,
     input::{is_captured, set_captured},
     keys::{self, Action, Bindings},
-    logo, panel,
+    logo,
+    look::Upright,
+    panel,
     play::{Mode, Switch},
     rooms::{self, RoomList},
     settings::{
-        FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES, SHARPNESSES,
-        VOLUMES,
+        DARKNESSES, FIELDS_OF_VIEW, FRAME_RATES, LocalSettings, ROLL_SPEEDS, SENSITIVITIES,
+        SHARPNESSES, VOLUMES,
     },
     update::{self, Updates},
 };
@@ -547,12 +549,10 @@ fn show_start(
     if button(ui, "Play online") {
         wish = Some(Wish::PlayOnline(Which::Any));
     }
-    if let Some(listing) = &rooms.listing {
-        if let Some(room) = rooms::show(ui, listing) {
-            wish = Some(Wish::PlayOnline(Which::This(room)));
-        }
-        ui.add_space(6.0);
+    if let Some(room) = rooms::show(ui, rooms.listing.as_ref(), rooms.why_empty()) {
+        wish = Some(Wish::PlayOnline(Which::This(room)));
     }
+    ui.add_space(6.0);
     ui.columns(2, |columns| {
         if button(&mut columns[0], "Practice alone") {
             wish = Some(Wish::Switch(Mode::Solo));
@@ -609,9 +609,13 @@ fn show_start(
     if !typed.has_focus() {
         rooms.of = link.cloned();
     }
-    if let Some(link) = link
-        && let Some(listing) = rooms.at(link)
-        && let Some(room) = rooms::show(ui, listing)
+    let why_empty = match link {
+        Some(_) => rooms.why_empty(),
+        None => "Only websites have a list of rooms.",
+    };
+    let listing = link.and_then(|link| rooms.at(link));
+    if let Some(room) = rooms::show(ui, listing, why_empty)
+        && let Some(link) = link
     {
         wish = Some(Wish::Find {
             place: Place::Website(link.to(Some(&room))),
@@ -853,6 +857,7 @@ fn show_settings(
     settings: &mut LocalSettings,
     monitors: &Query<&Monitor>,
 ) -> Option<Wish> {
+    let screen = ui.ctx().content_rect().size();
     let slider = |ui: &mut Ui, name: &str, value: &mut f32, range, unit: &str| {
         ui.label(name);
         ui.add(Slider::new(value, range).suffix(unit).max_decimals(1));
@@ -868,13 +873,19 @@ fn show_settings(
                 .max_decimals(1),
         );
         ui.end_row();
-        slider(
-            ui,
-            "Field of view",
-            &mut settings.field_of_view,
-            FIELDS_OF_VIEW,
-            "°",
-        );
+        ui.label("Field of view");
+        let view = &mut settings.field_of_view;
+        ui.add(
+            Slider::new(view, FIELDS_OF_VIEW)
+                .suffix("°")
+                .max_decimals(1),
+        )
+        .on_hover_text(format!(
+            "From top to bottom, which is {:.0}° from side to side. \
+                 Less can help against motion sickness.",
+            across(*view, screen),
+        ));
+        ui.end_row();
         slider(
             ui,
             "Roll speed",
@@ -889,6 +900,7 @@ fn show_settings(
         ui.label("Music");
         ui.add(Slider::new(&mut settings.music, VOLUMES).custom_formatter(percent));
         ui.end_row();
+        show_comfort(ui, settings);
         if in_browser {
             ui.label("Sharpness");
             ui.add(Slider::new(&mut settings.sharpness, SHARPNESSES).custom_formatter(percent));
@@ -924,6 +936,12 @@ fn show_settings(
             ui.checkbox(&mut settings.links, "open in this game");
             ui.end_row();
         }
+        ui.label("VSync");
+        ui.checkbox(&mut settings.vsync, "match the screen")
+            .on_hover_text(
+                "No tearing and no wasted frames, but the mouse answers a little later.",
+            );
+        ui.end_row();
         ui.label("Frame rate cap");
         let mut capped = settings.max_fps > 0.0;
         ui.horizontal(|ui| {
@@ -951,6 +969,55 @@ fn show_settings(
         };
     }
     button(ui, "Done").then_some(Wish::Open(Screen::Main))
+}
+
+/// Always all of it, so that nothing moves when it's switched on.
+fn show_comfort(ui: &mut Ui, settings: &mut LocalSettings) {
+    ui.label("Comfort");
+    let key = settings.keys.names(Action::Comfort);
+    ui.checkbox(&mut settings.comfort, key)
+        .on_hover_text("Helps against motion sickness. The key works while you fly, to compare.");
+    ui.end_row();
+    let on = settings.comfort;
+    let name = |ui: &mut Ui, name: &str| {
+        ui.add_enabled(on, egui::Label::new(format!("    {name}")));
+    };
+
+    name(ui, "Turn upright");
+    ui.add_enabled_ui(on, |ui| {
+        let describe = |how| match how {
+            Upright::Quickly => "quickly",
+            Upright::Slowly => "slowly",
+            Upright::AtOnce => "at once",
+        };
+        egui::ComboBox::from_id_salt("upright")
+            .selected_text(describe(settings.turn_upright))
+            .show_ui(ui, |ui| {
+                for how in [Upright::Slowly, Upright::AtOnce, Upright::Quickly] {
+                    ui.selectable_value(&mut settings.turn_upright, how, describe(how));
+                }
+            })
+            .response
+            .on_hover_text("When the mag boots find ground and you aren't level with it.");
+    });
+    ui.end_row();
+
+    name(ui, "Visor");
+    ui.add_enabled(on, egui::Checkbox::new(&mut settings.visor, "keeps still"));
+    ui.end_row();
+
+    name(ui, "Dark edges");
+    let percent = |value: f64, _| format!("{:.0}%", value * 100.0);
+    let slider = Slider::new(&mut settings.dark_edges, DARKNESSES).custom_formatter(percent);
+    ui.add_enabled(on, slider)
+        .on_hover_text("While you roll or spin fast.");
+    ui.end_row();
+}
+
+/// A field of view from top to bottom, from side to side. In degrees.
+fn across(view: f32, screen: Vec2) -> f32 {
+    let half = (view.to_radians() / 2.0).tan() * screen.x / screen.y.max(1.0);
+    2.0 * half.atan().to_degrees()
 }
 
 fn name(resolution: Option<(u32, u32)>) -> String {
@@ -1005,6 +1072,12 @@ mod tests {
         assert_eq!(forget_room("example.org", &went_to(link)), None);
         assert_eq!(forget_room("10.0.0.2", &went_to(link)), None);
         assert_eq!(forget_room("example.com", &went_to(link)), None);
+    }
+
+    #[test]
+    fn the_menu_knows_how_wide_the_view_is() {
+        assert_eq!(across(75.0, Vec2::new(1920.0, 1080.0)).round(), 108.0);
+        assert_eq!(across(75.0, Vec2::new(100.0, 100.0)).round(), 75.0);
     }
 
     #[test]
