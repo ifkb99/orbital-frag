@@ -665,14 +665,14 @@ Again on 23 December 2026, at a cap of 60, in a small window drawn by the proces
 | Joined to a server with 7 bots, the same | 1.3 ms, p99 1.8 ms | 1.3 ms, p99 1.8 ms |
 | Joined, all threads together | 120% of a core | 103% |
 | Joined, how often threads wake up | 43,000 times a second | 3,000 |
-| Joined, download | 42 kB/s | 29 kB/s |
+| Joined, download | 42 kB/s | 30 kB/s |
 | Server, how long a tick with 8 bots keeps it, in real time | 7.0 ms, p99 12.5 ms | 0.8 ms, p99 1.4 ms |
 | Server with 7 bots and 1 person, all threads together | 12% of a core | 11% |
 
 - Bots make their plans on another thread (`core/src/later.rs`), and each plan begins two ticks after they start on it. Whoever needs a plan that isn't ready waits for it or makes it, so bots do the same on every computer, however busy it is. It's the same work, only not all at once, so it doesn't help a computer with a single core. They get around as fast as before, and won 977 of 1152 duels instead of 967.
 - The game runs its systems one after the other, like the server and browsers, and has 1 thread for sharing out big lists instead of 4 (`client/src/threads.rs`). Most systems take less than 0.01 ms, and Bevy woke up threads about 40,000 times a second to share them out. Drawing still has a thread of its own. Hosting 7 bots on a real screen, at 4K and 60 fps, the game's part of a frame went from 2.4 ms (p99 7.8) to 1.1 ms (p99 2.1), together with the bots' plans. Not tried yet: a real graphics card without a cap, where 1 thread was slower than 4 on 21 December, before the systems ran in order. `ORBIFRAG_AT_ONCE=1 ORBIFRAG_THREADS=4 cargo fps` is the old way.
 - Everyone hears of each key of a bot three times instead of five. There are no more replays than before, with 3% of messages lost at random; losing several in a row wasn't tried.
-- Places and speeds are rounded to 1/2048 m and m/s, and turns to less than a hundredth of a degree, on every machine at the end of every tick (`core/src/rounded.rs`). So they take 24 bytes instead of 40 for each player, and what arrives is still exactly what the host has. Rounding only what's sent was tried first: small differences grew to 9 mm, with twice as many replays. This changed `PROTOCOL` to `..001a`, so older desktop versions have to update.
+- Places are rounded to 1/2048 m, speeds to 1/8192 m/s, and turns to less than a hundredth of a degree, on every machine at the end of every tick (`core/src/rounded.rs`). So they take 24 bytes instead of 40 for each player, and what arrives is still exactly what the host has. After 10 seconds of drifting, someone is typically 1.3 cm from where they'd be without rounding; starting 1 cm/s faster makes 4.9 cm. Rounding only what's sent was tried first: small differences grew to 9 mm, with twice as many replays. In 30 matches with and 30 without, rounding took 29.6 kB/s instead of 34.2, with as many replays (2.2 and 2.1 in 6 seconds). This changed `PROTOCOL` to `..001a`, so older desktop versions have to update.
 - Left: the arithmetic of looking ahead has no slow part that stands out.
 
 ## Phase 18: Polish before announcing it (built, needs a look)
