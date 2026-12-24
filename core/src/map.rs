@@ -5,12 +5,14 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::{platform::collections::HashSet, prelude::*};
 use serde::{Deserialize, Serialize};
+use toml::Spanned;
 
 use crate::{
     ground::Ground,
     host::MOST_PLAYERS,
     items::Item,
     player::RADIUS,
+    rules::FEWEST_PLAYERS,
     shapes::{Kind, Part},
     trial::MOST_CHECKPOINTS,
 };
@@ -115,6 +117,66 @@ pub const MOST_COVER: u8 = 3;
 /// The one that comes with the game.
 pub const BUILT_IN: &str = include_str!("../../map.toml");
 
+/// What a file says about its map. It's not a part of [`Map`], which decides which ghosts
+/// count: they should outlast a new title.
+#[derive(Debug, Default, PartialEq)]
+pub struct About {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    /// How many people it's made for, if it's fewer than usual, as for duels.
+    pub players: Option<usize>,
+}
+
+/// A map file, or what's wrong with it.
+pub fn read(text: &str) -> Result<(About, Map), String> {
+    #[derive(Deserialize)]
+    struct Raw {
+        title: Option<Spanned<String>>,
+        author: Option<Spanned<String>>,
+        players: Option<Spanned<usize>>,
+    }
+
+    let raw: Raw = toml::from_str(text).map_err(|error| error.to_string())?;
+    // Spaces instead of these lines, so that mistakes in others are still where it says.
+    let mut rest = text.to_owned();
+    let values = [
+        raw.title.as_ref().map(Spanned::span),
+        raw.author.as_ref().map(Spanned::span),
+        raw.players.as_ref().map(Spanned::span),
+    ];
+    for value in values.into_iter().flatten() {
+        let start = text[..value.start].rfind('\n').map_or(0, |it| it + 1);
+        let line = start..value.end;
+        let blank = |c: char| {
+            if c == '\n' {
+                "\n".into()
+            } else {
+                " ".repeat(c.len_utf8())
+            }
+        };
+        let blank: String = text[line.clone()].chars().map(blank).collect();
+        rest.replace_range(line, &blank);
+    }
+    let map: Map = toml::from_str(&rest).map_err(|error| error.to_string())?;
+    let about = About {
+        title: raw.title.map(Spanned::into_inner),
+        author: raw.author.map(Spanned::into_inner),
+        players: raw.players.map(Spanned::into_inner),
+    };
+    let mut problems = map.problems();
+    if let Some(players) = about.players
+        && !(FEWEST_PLAYERS..=MOST_PLAYERS).contains(&players)
+    {
+        problems.push(format!(
+            "players must be {FEWEST_PLAYERS} to {MOST_PLAYERS}, not {players}"
+        ));
+    }
+    match problems {
+        problems if problems.is_empty() => Ok((about, map)),
+        problems => Err(problems.join("\n")),
+    }
+}
+
 impl Default for Map {
     fn default() -> Self {
         Self::read(BUILT_IN).expect("a test reads it too")
@@ -124,11 +186,7 @@ impl Default for Map {
 impl Map {
     /// Or what's wrong with it.
     pub fn read(text: &str) -> Result<Self, String> {
-        let map: Self = toml::from_str(text).map_err(|error| error.to_string())?;
-        match map.problems() {
-            problems if problems.is_empty() => Ok(map),
-            problems => Err(problems.join("\n")),
-        }
+        read(text).map(|(_, map)| map)
     }
 
     /// Nothing here can be trusted: people make mistakes, and others' maps come from

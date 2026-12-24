@@ -352,7 +352,7 @@
         const left = facts.left.sort((a, b) => a.stayed - b.stayed);
         if (!left.length) parts.push(make("p", "Nobody.", { className: "quiet" }));
         for (const it of left.slice(0, 40)) {
-          const during = it.phase === "playing" ? `with ${plural(it.lives, "life", "lives")} and ${plural(it.kills, "kill", "kills")}${"leader_kills" in it ? `, when the leader had ${plural(it.leader_kills, "kill", "kills")}` : ""}` : `during the ${it.phase === "endless" ? "endless match" : "warm-up"}`;
+          const during = it.phase === "playing" ? `with ${plural(it.lives, "life", "lives")} and ${plural(it.kills, "kill", "kills")}${"leader_kills" in it ? `, when the leader had ${plural(it.leader_kills, "kill", "kills")}` : ""}${"points" in it ? ` (${it.points} points against ${it.leader_points})` : ""}` : `during the ${it.phase === "endless" ? "endless match" : "warm-up"}`;
           parts.push(make("p", `${it.name} after ${minutes(it.stayed)}, ${during}`));
         }
         if (facts.votes.size) parts.push(...table("Votes for the next map", ["", "votes"], [...facts.votes].sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ cells: [name, n], part: n }))));

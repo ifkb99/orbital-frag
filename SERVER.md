@@ -47,11 +47,22 @@ The server reads its files from the folder it was started in:
   it, and everyone in the match gets the new map.
 - `settings/server.toml`: your own changes on top of `server.toml`. Only the settings you put in it count, so it can
   be just a few lines, such as `bots = 2.0`.
+- `settings/maps/`: maps of your own, one file each. [How to make one](https://github.com/ifkb99/orbital-frag/tree/main/maps).
 - `settings/map.toml`: a map of your own, used instead of `map.toml`.
 
-After each match the players vote for the next map, among Arch, Slingshot, Leviathan, Shoal and Two Worlds. Arch is the one
-in `map.toml`, or in `settings/map.toml` if there is one; the others are built in. If nobody votes, the next one in that order
-comes. Saving a map file goes to that map right away, whichever is on.
+After each match the players vote for the next map, among Arch, Slingshot, Leviathan, Shoal, Two Worlds, Perigee, and then those in
+`settings/maps/`. Arch is the one in `map.toml`, or in `settings/map.toml` if there is one; the others are built in. If nobody
+votes, the next one in that order comes. `maps` in `settings/server.toml` picks which ones are in the vote, and their order, such as
+`maps = ["my_map", "slingshot"]`. With more than nine, each vote is about the next nine.
+
+Players can also ask for a vote during a match, with `/rtv` in the chat. Once half of them have, everyone has 20 seconds to vote. If
+more than half of all players want another map, a new match begins there at once. After that, it takes a minute until they can ask again.
+
+Some maps are for duels, such as Perigee: `players = 2` in the file. Bots only fill such a map up to two, and it isn't in the vote when more
+than two people are there. `map perigee` goes there whoever is on.
+
+A new file in `settings/maps/` is in the vote from then on, without a restart. Saving a map that the server already has goes to it right
+away, whichever is on. A file with a mistake is left out, and the log and the `map` command say what's wrong with it.
 
 - `logs/`: what happened, one file each time the server starts. Rooms have a folder each, such as `logs/vesta/`.
 - `recordings/`: matches, if you ask for them, as explained below.
@@ -161,9 +172,9 @@ Without Docker, run `orbifrag-server command status` from the folder the server 
 | `status` | the match, who is in it with their ping, and how long ticks take |
 | `kick NAME` | removes someone. Their game says so, and everyone else is told. They can join again: there's no ban yet |
 | `restart` | a new match, without results for this one |
-| `map` | which maps there are, and which one is on |
+| `map` | which maps there are, which one is on, and what's wrong with map files |
 | `map NAME` | a new match on that map, such as `map slingshot`, without waiting for a vote |
-| `map file` | reads the map file again. It also does that by itself whenever it's saved |
+| `map file` | reads the map files again, and says what's wrong with them. It also does that by itself whenever one is saved |
 | `say TEXT` | tells everyone, in the chat, as `[server] TEXT` |
 | `settings` | every setting and its value |
 | `NAME` | a setting's value and what it does, such as `bots` |
@@ -255,13 +266,15 @@ And some of their own:
 
 ### Match
 
-- `lives`: how often you can die before you're out (next match). Once only one is left, the most kills win. 0 means no matches,
+- `lives`: how often you can die before you're out (next match). Once only one is left, the most points win. 0 means no matches,
   just fighting without end.
+- `life_points`: points for each life someone has left. A kill is 100. The more, the more it pays to be careful.
+- `streak_points`: what each kill since the last death adds to the next one. With 25: 100, 125, 150 and so on, without a limit.
 - `bots`: how many bots play while anyone is on the server. They all go when nobody is left. 0 means none. Only
   on `orbifrag-server`: whoever hosts from the game's menu adds bots there.
 - `bot_mode`: 0 is **seeding**: bots until there are `bots` players, so one leaves for each person who joins, which
   suits a server where people want to play each other. 1 is **active**: `bots` bots stay, and only leave to make room
-  once the server's 8 places are full.
+  once the server's 8 places are full. On a map for duels, both stop at its two places.
 - `bot_level`: how good bots are. 1 is **easy**: slow and unsteady, and keeps fighting when hurt. 2 is **middle**:
   shoots rockets at your feet, and backs off when hurt. 3 is **hard**: quicker and steadier, and hides to reload when hurt. Bots already
   playing change at once. Each bot also has a habit, which is in its name: the **Grudge Bot** goes for whoever killed
@@ -270,7 +283,7 @@ And some of their own:
 - `bot_plans`: how many bots can plan their next moves in the same tick, at most. Planning is what costs a server
   most. Each bot has a turn of its own 8 times a second, so this only matters when many need a plan at once, as at the
   start of a match. 1 suits the smallest computers: then the last of eight bots starts moving an eighth of a second later.
-- `match_minutes`: the longest a match lasts (next match). Then most kills wins, then most lives. 0 is no limit.
+- `match_minutes`: the longest a match lasts (next match). Then most points wins. 0 is no limit.
 - `countdown`: seconds to warm up once there are two players.
 - `results_delay`: seconds the results stay up before the next match, which is also how long people can vote for a map.
 - `respawn_delay`: seconds between dying and coming back.

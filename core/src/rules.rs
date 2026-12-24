@@ -84,11 +84,53 @@ pub struct Score {
     /// still count.
     pub lives: u32,
     pub kills: u32,
+    /// What decides who wins: for kills, more for several in a row, and for each life left.
+    pub points: u32,
+    /// Kills since they last died.
+    pub streak: u32,
 }
 
-/// Who's ahead: the most kills, then the most lives. So hiding wins nothing.
+/// What a kill is worth, without a streak.
+pub const KILL_POINTS: u32 = 100;
+
+impl Score {
+    /// At the start of a match, or for someone who joins one.
+    pub fn with_lives(lives: u32, tuning: &Tuning) -> Self {
+        Self {
+            lives,
+            points: lives * whole(tuning.life_points),
+            ..default()
+        }
+    }
+
+    /// Returns the points for it.
+    pub fn count_kill(&mut self, tuning: &Tuning) -> u32 {
+        let points = KILL_POINTS + self.streak * whole(tuning.streak_points);
+        self.kills += 1;
+        self.streak += 1;
+        self.points += points;
+        points
+    }
+
+    /// Without a match, there are no lives to lose.
+    pub fn count_death(&mut self, costs_a_life: bool, tuning: &Tuning) {
+        self.streak = 0;
+        if costs_a_life && self.lives > 0 {
+            self.lives -= 1;
+            self.points = self.points.saturating_sub(whole(tuning.life_points));
+        }
+    }
+}
+
+/// Points are whole numbers, whatever the setting says.
+fn whole(points: f32) -> u32 {
+    points.max(0.0).round() as u32
+}
+
+/// Who's ahead: the most points, then the most kills. A life is worth half a kill, so even
+/// someone who dies as often as they kill gains on someone who hides.
 pub fn rank(score: &Score) -> impl Ord + use<> {
-    std::cmp::Reverse((score.kills, score.lives))
+    std::cmp::Reverse((score.points, score.kills))
 }
 
 /// The lives of someone who joins a match that's already going: as many as whoever has the
@@ -155,7 +197,7 @@ pub fn advance(
         && !matches!(next, Phase::Results { .. });
     for (_, mut score, dead) in &mut players {
         if matches!(next, Phase::Playing { .. }) {
-            *score = Score { lives, kills: 0 };
+            *score = Score::with_lives(lives, &tuning);
         } else if ended {
             *score = Score::default();
             // Whoever was out of the match can warm up for the next one.

@@ -22,9 +22,9 @@ use orbifrag_core::{
     bots::Bot,
     browsers::Fingerprint,
     host::{is_connected, say_goodbye},
+    maps::{self, Atlas, Label},
     player::Player,
     tokens::Key,
-    vote::{Atlas, MAPS},
 };
 
 /// How long to wait for everyone to leave after saying goodbye.
@@ -35,8 +35,7 @@ const PATIENCE: Duration = Duration::from_secs(2);
 pub struct Report {
     pub people: usize,
     pub bots: usize,
-    /// Which of [`MAPS`].
-    pub map: usize,
+    pub map: Label,
     /// Of its certificate, for browsers.
     pub fingerprint: String,
 }
@@ -49,20 +48,21 @@ impl Report {
             map,
             fingerprint,
         } = self;
-        format!("{people} {bots} {map} {fingerprint}")
+        format!("{people} {bots} {fingerprint} {} {}", map.name, map.title)
     }
 
     /// The opposite of [`Self::to_line`]. None if it isn't one.
     pub fn from_line(line: &str) -> Option<Self> {
-        let [people, bots, map, fingerprint] = line
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .try_into()
-            .ok()?;
+        // The title comes last, as it can have spaces.
+        let [people, bots, fingerprint, name, title] =
+            line.splitn(5, ' ').collect::<Vec<_>>().try_into().ok()?;
+        if fingerprint.is_empty() || maps::name(name).as_deref() != Some(name) {
+            return None;
+        }
         Some(Self {
             people: people.parse().ok()?,
             bots: bots.parse().ok()?,
-            map: map.parse().ok().filter(|map| *map < MAPS.len())?,
+            map: Label::new(name, Some(title)),
             fingerprint: fingerprint.into(),
         })
     }
@@ -124,7 +124,7 @@ fn report(
     let report = Report {
         people: people.iter().len(),
         bots: bots.iter().len(),
-        map: atlas.playing(),
+        map: atlas.playing().label.clone(),
         fingerprint: fingerprint.0.clone(),
     };
     if report != *last {
@@ -159,11 +159,11 @@ mod tests {
         let report = Report {
             people: 3,
             bots: 2,
-            map: 4,
+            map: Label::new("deep_pit", Some("The 2nd Pit")),
             fingerprint: "0a1b".into(),
         };
         assert_eq!(Report::from_line(&report.to_line()), Some(report));
-        for nonsense in ["", "1 2 3", "1 2 99 ab", "a b c d", "1 2 3 ab more"] {
+        for nonsense in ["", "1 2 3", "1 2 ab a/b Pit", "a b c d e", "1 2  pit Pit"] {
             assert_eq!(Report::from_line(nonsense), None, "{nonsense}");
         }
         let key: Key = std::array::from_fn(|i| i as u8 * 7);

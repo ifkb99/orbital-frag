@@ -23,6 +23,7 @@ use crate::{
     controls::PlayerInput,
     items::Items,
     map::Map,
+    maps::Atlas,
     net::{
         Chat, ChatChannel, Farewell, Introduction, Known, News, NewsChannel, PROTOCOL, Say,
         SharedMap, SharedTuning, Trouble, skip_what_stayed_the_same,
@@ -31,7 +32,7 @@ use crate::{
     rules::{self, Absent, Phase, Practice, Score},
     simulation::{CurrentTick, TickRate},
     tuning::Tuning,
-    vote::{self, Ballot},
+    vote::{self, Ballot, Offered},
     weapons::{Exploded, Shot},
 };
 #[cfg(not(target_family = "wasm"))]
@@ -49,8 +50,8 @@ pub struct DedicatedServer {
     pub trouble: Trouble,
     /// For the tickets that `tokens.rs` hands out. All zeros lets anyone in.
     pub key: Key,
-    /// Which of [`vote::MAPS`] comes first.
-    pub map: usize,
+    /// The name of the map that comes first, if it isn't the first one (`maps.rs`).
+    pub map: Option<String>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -62,7 +63,7 @@ impl Plugin for DedicatedServer {
             trouble: self.trouble,
             key: self.key,
         };
-        let first = self.map;
+        let first = self.map.clone();
         app.insert_resource(Dedicated)
             .add_plugins((
                 crate::windowless::plugin,
@@ -71,10 +72,16 @@ impl Plugin for DedicatedServer {
                 crate::game,
             ))
             .add_systems(Startup, move |world: &mut World| {
-                // Only now, as the map file has been read, which is about the first one.
-                world.resource_scope(|world, mut atlas: Mut<vote::Atlas>| {
-                    atlas.switch(first, &mut world.resource_mut::<Map>());
-                });
+                // Only now, as the map files have been read.
+                if let Some(first) = &first {
+                    world.resource_scope(|world, mut atlas: Mut<Atlas>| {
+                        match atlas.position(first) {
+                            Some(first) => atlas.switch(first, &mut world.resource_mut::<Map>()),
+                            // Its file may be gone in the meantime. Any map is better than none.
+                            None => warn!("There's no map called {first}"),
+                        }
+                    });
+                }
                 open(world, host);
             });
         if let Some(browsers) = self.browsers.clone() {
@@ -103,6 +110,7 @@ pub fn plugin(app: &mut App) {
         tick_duration: TickRate::default().tick_length(),
     })
     .add_plugins(bots::plugin)
+    .add_message::<vote::Asked>()
     .add_systems(
         Update,
         (
@@ -113,7 +121,7 @@ pub fn plugin(app: &mut App) {
             fill_with_bots.run_if(resource_exists::<Dedicated>),
             hear_introductions,
             name_players,
-            pass_on_chat,
+            (pass_on_chat, vote::hear_asking, say_so).chain(),
             vote::hear_votes,
         )
             .run_if(resource_exists::<Referee>),
@@ -169,7 +177,7 @@ pub fn open(world: &mut World, host: Host) -> Entity {
         SharedTuning(tuning),
         SharedMap(map),
         Phase::Waiting,
-        Ballot::default(),
+        (Ballot::default(), Offered::default()),
         Items::default(),
         Replicate::to_clients(NetworkTarget::All),
     ));
@@ -368,6 +376,63 @@ fn name_players(
 /// The most characters in a line of chat.
 pub const LONGEST_LINE: usize = 120;
 
+/// A line of chat from the game itself, for the host to send.
+#[derive(Message, Debug, Clone, PartialEq)]
+pub struct Tell {
+    /// The connection it's for. Everyone, if there's none.
+    to: Option<Entity>,
+    text: String,
+}
+
+impl Tell {
+    pub fn all(text: impl Into<String>) -> Self {
+        Self {
+            to: None,
+            text: text.into(),
+        }
+    }
+
+    pub fn one(machine: Entity, text: impl Into<String>) -> Self {
+        Self {
+            to: Some(machine),
+            text: text.into(),
+        }
+    }
+}
+
+fn say_so(
+    mut lines: MessageReader<Tell>,
+    machines: Query<(Option<&RemoteId>, Has<HostClient>)>,
+    server: Single<&Endpoint, With<NetcodeServer>>,
+    mut sender: ServerMultiMessageSender,
+    mut shown: MessageWriter<Chat>,
+) {
+    for Tell { to, text } in lines.read() {
+        let chat = Chat {
+            from: None,
+            text: text.clone(),
+        };
+        let to = match to {
+            None => {
+                shown.write(chat.clone());
+                NetworkTarget::All
+            }
+            Some(machine) => match machines.get(*machine) {
+                Ok((_, true)) => {
+                    shown.write(chat);
+                    continue;
+                }
+                Ok((Some(remote), _)) => NetworkTarget::Single(remote.0),
+                // Gone in the meantime.
+                _ => continue,
+            },
+        };
+        if let Err(error) = sender.send::<_, ChatChannel>(&chat, *server, &to) {
+            error!("Can't say \"{text}\": {error}");
+        }
+    }
+}
+
 /// How much someone may say: this many lines at once, and then one every so many seconds.
 const LINES_AT_ONCE: f32 = 4.0;
 const SECONDS_A_LINE: f32 = 2.0;
@@ -381,32 +446,28 @@ struct Allowance {
     warned: bool,
 }
 
-/// Passes on what people say, under the name that this host knows them by. Every line is
-/// written to the host's log.
+/// Passes on what people say, under the name that this host knows them by, and does what they
+/// ask for with a `/`. Every line is written to the host's log.
 fn pass_on_chat(
-    mut machines: Query<(
-        Entity,
-        &mut MessageReceiver<Say>,
-        Option<&mut Allowance>,
-        Option<&RemoteId>,
-        Has<HostClient>,
-    )>,
-    players: Query<(&ControlledBy, &Name), With<Player>>,
+    mut machines: Query<(Entity, &mut MessageReceiver<Say>, Option<&mut Allowance>)>,
+    players: Query<(Entity, &ControlledBy, &Name), With<Player>>,
     server: Single<&Endpoint, With<NetcodeServer>>,
     mut sender: ServerMultiMessageSender,
     mut shown: MessageWriter<Chat>,
+    mut asked: MessageWriter<vote::Asked>,
+    mut tell: MessageWriter<Tell>,
     time: Res<Time<Real>>,
     mut commands: Commands,
 ) {
     let now = time.elapsed_secs();
-    for (machine, mut receiver, stored, remote, here) in &mut machines {
+    for (machine, mut receiver, stored) in &mut machines {
         let said: Vec<Say> = receiver.receive().collect();
         if said.is_empty() {
             continue;
         }
-        let Some(name) = (players.iter())
-            .find(|(controlled, _)| controlled.owner == machine)
-            .map(|(_, name)| name.to_string())
+        let Some((player, name)) = (players.iter())
+            .find(|(_, controlled, _)| controlled.owner == machine)
+            .map(|(player, _, name)| (player, name.to_string()))
         else {
             continue;
         };
@@ -425,20 +486,8 @@ fn pass_on_chat(
                 if !allowance.warned {
                     allowance.warned = true;
                     info!("{name} is saying too much");
-                    let warning = Chat {
-                        from: None,
-                        text: "Too fast. Wait a moment before you say more.".into(),
-                    };
-                    // Only to them.
-                    if here {
-                        shown.write(warning);
-                    } else if let Some(remote) = remote {
-                        let them = NetworkTarget::Single(remote.0);
-                        if let Err(error) = sender.send::<_, ChatChannel>(&warning, *server, &them)
-                        {
-                            error!("Can't warn {name}: {error}");
-                        }
-                    }
+                    let warning = "Too fast. Wait a moment before you say more.";
+                    tell.write(Tell::one(machine, warning));
                 }
                 continue;
             }
@@ -448,6 +497,19 @@ fn pass_on_chat(
             allowance.lines -= 1.0;
             allowance.warned = false;
             info!("{name}: {text}");
+            // Nobody else sees commands.
+            if let Some(command) = text.strip_prefix('/') {
+                match command.trim().to_ascii_lowercase().as_str() {
+                    "rtv" => {
+                        asked.write(vote::Asked { player, machine });
+                    }
+                    _ => {
+                        let answer = format!("There's no {text}. /help says what there is.");
+                        tell.write(Tell::one(machine, answer));
+                    }
+                }
+                continue;
+            }
             let chat = Chat {
                 from: Some(name.clone()),
                 text,
@@ -554,13 +616,20 @@ impl BotMode {
     }
 }
 
-/// How many bots there should be with this many people. None without people.
-pub fn bots_wanted(people: usize, tuning: &Tuning) -> usize {
+/// Whether a server adds and removes its bots by itself. Otherwise, they're up to whoever adds
+/// them.
+pub fn bots_come_and_go(tuning: &Tuning) -> bool {
+    tuning.bots.round() >= 1.0
+}
+
+/// How many bots there should be with this many people, on a map with this many places. None
+/// without people.
+pub fn bots_wanted(people: usize, places: usize, tuning: &Tuning) -> usize {
     let bots = tuning.bots.round().clamp(0.0, MOST_PLAYERS as f32) as usize;
     match BotMode::of(tuning) {
         _ if people == 0 => 0,
-        BotMode::Seeding => bots.saturating_sub(people),
-        BotMode::Active => bots.min(MOST_PLAYERS.saturating_sub(people)),
+        BotMode::Seeding => bots.min(places).saturating_sub(people),
+        BotMode::Active => bots.min(places.saturating_sub(people)),
     }
 }
 
@@ -571,14 +640,14 @@ fn fill_with_bots(
     mut newcomers: Newcomers,
     bots: Query<(Entity, &Score, &Habit), With<Bot>>,
     people: Query<(), (With<Player>, Without<Bot>)>,
+    atlas: Res<Atlas>,
     tuning: Res<Tuning>,
     tick: Res<CurrentTick>,
 ) {
-    // Then they're up to whoever adds them.
-    if tuning.bots.round() < 1.0 {
+    if !bots_come_and_go(&tuning) {
         return;
     }
-    let wanted = bots_wanted(people.iter().len(), &tuning);
+    let wanted = bots_wanted(people.iter().len(), atlas.playing().places(), &tuning);
     let present = bots.iter().len();
     if present < wanted {
         let taken = bots.iter().map(|(.., habit)| *habit).collect();
@@ -616,6 +685,7 @@ pub struct Newcomers<'w, 's> {
     >,
     phase: Single<'w, 's, &'static Phase>,
     map: Res<'w, Map>,
+    tuning: Res<'w, Tuning>,
     commands: Commands<'w, 's>,
 }
 
@@ -650,6 +720,7 @@ impl Newcomers<'_, '_> {
             .iter()
             .map(|(.., name)| name.as_str().to_owned())
             .collect();
+        let score = Score::with_lives(lives, &self.tuning);
         let name = unique_name(&name(number), &taken);
         info!("{name} joined");
         let mut spawned = self.commands.spawn((
@@ -660,7 +731,7 @@ impl Newcomers<'_, '_> {
             shared_player(),
         ));
         // Not together with the body, which has a score of its own.
-        spawned.insert(Score { lives, kills: 0 });
+        spawned.insert(score);
         spawned
     }
 }
@@ -797,13 +868,17 @@ mod tests {
         let seeding = tuning(4.0, 0.0);
         let wanted = |tuning: &Tuning| {
             (0..=8)
-                .map(|people| bots_wanted(people, tuning))
+                .map(|people| bots_wanted(people, MOST_PLAYERS, tuning))
                 .collect::<Vec<_>>()
         };
         assert_eq!(wanted(&seeding), [0, 3, 2, 1, 0, 0, 0, 0, 0]);
         // Until the server is full: 8 players.
         assert_eq!(wanted(&tuning(4.0, 1.0)), [0, 4, 4, 4, 4, 3, 2, 1, 0]);
         assert_eq!(wanted(&tuning(0.0, 1.0)), [0; 9]);
+        // A duel stays one.
+        let in_duel = |tuning: &Tuning| [0, 1, 2, 3].map(|it| bots_wanted(it, 2, tuning));
+        assert_eq!(in_duel(&seeding), [0, 1, 0, 0]);
+        assert_eq!(in_duel(&tuning(4.0, 1.0)), [0, 1, 0, 0]);
     }
 
     #[test]

@@ -79,17 +79,14 @@ pub fn show(
                     if place.height > 0.2 {
                         line += &format!(", height = {:.1}", place.height);
                     }
-                    ui.label("You're here, as map.toml puts it:");
+                    ui.label("You're here, as a map file puts it:");
                     ui.monospace(line);
                 }
                 for (name, fighter) in &bots {
                     ui.label(format!("{name}: {}", fighter.why));
                 }
                 if mode.decides() && !trouble.0.is_empty() {
-                    ui.colored_label(
-                        egui::Color32::LIGHT_RED,
-                        format!("Can't use map.toml:\n{}", trouble.0),
-                    );
+                    ui.colored_label(egui::Color32::LIGHT_RED, &trouble.0);
                 }
                 if !mode.decides() {
                     ui.label("The host decides these.");

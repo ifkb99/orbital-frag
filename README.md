@@ -25,11 +25,23 @@ The usual keys. Settings, then Keys, changes them: two for each action, keyboard
 | R | reload |
 | Q, E | roll, with the boots off |
 | Tab | scores |
-| Enter, T | chat: Enter sends, Esc closes (in the browser, Esc also opens the menu). `/mute NAME` hides what someone says, `/unmute NAME` shows it again |
+| Enter, T | chat: Enter sends, Esc closes (in the browser, Esc also opens the menu). Commands start with `/`, as below |
 | V | comfort on and off, against motion sickness. It starts on: what it does is in Settings |
 | B, G | time trial: start again, ghost on and off |
 | Esc | menu |
 | F11 | fullscreen |
+
+Commands in the chat:
+
+| Command | |
+|---|---|
+| `/rtv` | asks for a vote on the map, also during a match. It begins once half of the players have asked, and more than half have to vote for another map |
+| `/1` to `/9` | votes for that map. After a match, the number keys do too |
+| `/mute NAME` | hides what someone says, `/unmute NAME` shows it again |
+| `/help` | lists these |
+
+**Points decide who wins.** A kill is 100, and each one you already have since you last died adds 25: 100, 125, 150 and
+so on. Each life you have left is 50.
 
 ## Playing with friends
 
@@ -55,7 +67,7 @@ orbifrag-server                        # desktop players, on UDP 5888
 orbifrag-server browsers PUBLIC_IP     # browsers too, on UDP 5889
 ```
 
-The rules are in `server.toml`, and the map in `map.toml`. [SERVER.md](SERVER.md) explains every setting, how to
+The rules are in `server.toml`, and [maps are files](maps/README.md) that anyone can make. [SERVER.md](SERVER.md) explains every setting, how to
 change them with a file of your own, and how to run the server with Docker. [deploy/README.md](deploy/README.md)
 describes the public server: how it's set up, and how a push to `main` deploys it.
 

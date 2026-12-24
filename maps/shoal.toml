@@ -3,10 +3,10 @@
 #
 # One side is warm and the other cold, so you can tell where you're facing.
 #
-# To try it, in the folder of the project, also while a match is running:
-#     mkdir -p settings && cp maps/shoal.toml settings/map.toml
-# And back to the usual map: rm settings/map.toml
+# To change it while playing: mkdir -p settings/maps && cp maps/shoal.toml settings/maps/
+# Then edit it there. maps/README.md says more.
 
+title = "Shoal"
 middle = [0, 0, 0]
 
 asteroids = [

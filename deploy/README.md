@@ -116,8 +116,8 @@ VPS itself, past `ufw`. If your hosting provider has a firewall of its own, in i
 
 - **Change the settings** (gravity, weapons, bots, ...): for good, edit `server.toml`, commit, push. The same goes
   for the map, in `map.toml`. To try something without a deploy, put only the settings you want to change in
-  `~/orbifrag-deploy/settings/server.toml` on the VPS, then `docker compose restart server`. A `settings/map.toml`
-  there replaces the map as soon as you save it. `compose.yml` mounts that folder read-only, and a deploy leaves it
+  `~/orbifrag-deploy/settings/server.toml` on the VPS, then `docker compose restart server`. Maps of your
+  own go into `settings/maps/` there, and are in the next vote without a restart. `compose.yml` mounts that folder read-only, and a deploy leaves it
   alone. [SERVER.md](../SERVER.md) explains every setting.
 - **Run the match** (who's there, kick someone, more bots for now, a new match): `cd ~/orbifrag-deploy && docker
   compose exec server orbifrag-server console`, then `help`. [SERVER.md](../SERVER.md#commands) lists the commands.

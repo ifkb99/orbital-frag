@@ -10,10 +10,10 @@
 # The lanes past the Giant are level with the harbors. The side rocks are above and below them,
 # because the boots pull towards whatever is nearest, and rocks beside a lane spoil the dive.
 #
-# To try it, in the folder of the project, also while a match is running:
-#     mkdir -p settings && cp maps/slingshot.toml settings/map.toml
-# And back to the usual map: rm settings/map.toml
+# To change it while playing: mkdir -p settings/maps && cp maps/slingshot.toml settings/maps/
+# Then edit it there. maps/README.md says more.
 
+title = "Slingshot"
 middle = [0, 0, 0]
 
 asteroids = [

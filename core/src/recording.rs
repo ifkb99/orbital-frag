@@ -31,6 +31,7 @@ use crate::{
     items::{Item, Taken},
     logging::Room,
     map::Map,
+    maps::Atlas,
     net::{Chat, ChatChannel, PROTOCOL},
     pak::Pak,
     player::Player,
@@ -38,7 +39,7 @@ use crate::{
     shapes::Shape,
     simulation::{CurrentTick, Simulation},
     tuning::Tuning,
-    vote::{Atlas, Ballot, MAPS},
+    vote::{Ballot, Choice},
     weapons::{Shot, Weapon},
 };
 
@@ -59,7 +60,7 @@ const MOST_BYTES: u64 = 200_000_000;
 /// How much a crash can lose.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 
-/// Changes when what's in the files does.
+/// Changes when `tools/matches.html` can't read older files any more.
 const FORMAT: u32 = 1;
 
 pub struct Recorder {
@@ -111,8 +112,9 @@ struct Recording {
     people: u32,
     bots: u32,
     phase: Option<Phase>,
-    map: usize,
-    votes: [u8; MAPS.len()],
+    /// Its name.
+    map: String,
+    votes: Vec<Choice>,
 }
 
 struct Someone {
@@ -181,7 +183,7 @@ enum Line<'a> {
     /// As it ended, by the names of the maps.
     Votes {
         t: f32,
-        votes: BTreeMap<&'static str, u8>,
+        votes: BTreeMap<String, u8>,
     },
     /// With how it stood for them, and for the leader.
     Left {
@@ -190,11 +192,13 @@ enum Line<'a> {
         lives: u32,
         kills: u32,
         leader_kills: u32,
+        points: u32,
+        leader_points: u32,
     },
-    /// The results: number, lives and kills.
+    /// The results: number, lives, kills and points.
     Results {
         t: f32,
-        scores: Vec<(u32, u32, u32)>,
+        scores: Vec<(u32, u32, u32, u32)>,
     },
 }
 
@@ -202,7 +206,7 @@ enum Line<'a> {
 /// nothing of how it's built.
 #[derive(Serialize)]
 struct Drawing<'a> {
-    title: &'static str,
+    title: &'a str,
     middle: [f32; 3],
     asteroids: Vec<Asteroid<'a>>,
     pieces: Vec<Piece>,
@@ -232,7 +236,7 @@ struct Spot {
 }
 
 impl<'a> Drawing<'a> {
-    fn new(map: &'a Map, playing: usize, cover: u8) -> Self {
+    fn new(map: &'a Map, title: &'a str, cover: u8) -> Self {
         let pieces = map.built(cover).map(|it| Piece {
             kind: format!("{:?}", it.kind).to_lowercase(),
             parts: (it.parts.iter())
@@ -250,7 +254,7 @@ impl<'a> Drawing<'a> {
                 .collect(),
         });
         Self {
-            title: MAPS[playing].title,
+            title,
             middle: place(map.middle),
             asteroids: (map.asteroids.iter())
                 .map(|it| Asteroid {
@@ -341,7 +345,7 @@ fn record(
 ) {
     let (phase, ballot) = *shared;
     let tick = *tick;
-    let playing = atlas.playing();
+    let playing = &atlas.playing().label;
     let anyone = (players.iter()).any(|(.., bot)| !bot || settings.without_people);
     if !anyone {
         if let Some(now) = &mut current.0 {
@@ -363,7 +367,7 @@ fn record(
         );
         now.phase = Some(*phase);
         // A file that the map was read from may have changed too.
-        let another_map = now.map != playing || map.is_changed();
+        let another_map = now.map != playing.name || map.is_changed();
         let long = tick.0.saturating_sub(now.began) > tick.count(LONGEST);
         if after_a_match || another_map || long {
             current.0 = None;
@@ -385,7 +389,7 @@ fn record(
         }
         let mut values = tuning.clone();
         let mut new = Recording {
-            to: Output::new(settings.folder.clone(), folder, MAPS[playing].name),
+            to: Output::new(settings.folder.clone(), folder, playing.name.clone()),
             began: tick.0,
             next_look: tick.0,
             last_look: tick.0,
@@ -393,7 +397,7 @@ fn record(
             people: 0,
             bots: 0,
             phase: None,
-            map: playing,
+            map: playing.name.clone(),
             votes: default(),
         };
         new.to.write(&Line::Recording {
@@ -401,7 +405,7 @@ fn record(
             protocol: format!("{PROTOCOL:x}"),
             at: (SystemTime::now().duration_since(UNIX_EPOCH)).map_or(0, |it| it.as_secs()),
             room,
-            map: Drawing::new(&map, playing, tuning.cover.round() as u8),
+            map: Drawing::new(&map, &playing.title, tuning.cover.round() as u8),
             settings: (values.settings().into_iter())
                 .map(|it| (it.name, *it.value))
                 .collect(),
@@ -451,19 +455,22 @@ impl Recording {
                 someone.score = *score;
             }
         }
-        let leader_kills =
-            (self.players.values().map(|it| it.score.kills).max()).unwrap_or_default();
+        let best = |of: fn(&Score) -> u32| {
+            (self.players.values().map(|it| of(&it.score)).max()).unwrap_or_default()
+        };
+        let (leader_kills, leader_points) = (best(|it| it.kills), best(|it| it.points));
         let to = &mut self.to;
         self.players.retain(|player, Someone { id, score }| {
             let stays = players.contains(*player);
             if !stays {
-                let Score { lives, kills } = *score;
                 to.write(&Line::Left {
                     t,
                     who: *id,
-                    lives,
-                    kills,
+                    lives: score.lives,
+                    kills: score.kills,
                     leader_kills,
+                    points: score.points,
+                    leader_points,
                 });
             }
             stays
@@ -536,7 +543,7 @@ impl Recording {
                 let mut scores: Vec<_> = (players.iter())
                     .filter_map(|(player, _, score, ..)| {
                         let id = self.players.get(&player)?.id;
-                        Some((id, score.lives, score.kills))
+                        Some((id, score.lives, score.kills, score.points))
                     })
                     .collect();
                 scores.sort_unstable();
@@ -544,10 +551,14 @@ impl Recording {
             }
         }
         match ballot {
-            Some(ballot) if ballot.open => self.votes = ballot.votes,
-            _ if self.votes.iter().any(|it| *it > 0) => {
-                let votes = (MAPS.iter().zip(std::mem::take(&mut self.votes)))
-                    .map(|(map, votes)| (map.title, votes))
+            Some(ballot) if ballot.open => {
+                if self.votes != ballot.choices {
+                    self.votes.clone_from(&ballot.choices);
+                }
+            }
+            _ if self.votes.iter().any(|it| it.votes > 0) => {
+                let votes = (std::mem::take(&mut self.votes).into_iter())
+                    .map(|it| (it.title.into(), it.votes))
                     .collect();
                 self.to.write(&Line::Votes { t, votes });
             }
@@ -590,12 +601,12 @@ struct Output {
 }
 
 impl Output {
-    fn new(all: PathBuf, folder: PathBuf, map: &'static str) -> Self {
+    fn new(all: PathBuf, folder: PathBuf, map: String) -> Self {
         let (lines, received) = mpsc::channel::<String>();
         let work = move || -> io::Result<()> {
             fs::create_dir_all(&folder)?;
             remove_old(&all, KEEP_FOR, MOST_BYTES)?;
-            let (path, file) = create(&folder, map)?;
+            let (path, file) = create(&folder, &map)?;
             info!("Recording this match in {}", path.display());
             let mut file = BufWriter::new(file);
             loop {
@@ -831,7 +842,7 @@ mod tests {
                 let mut players = world.query_filtered::<(&Name, &Score), With<Player>>();
                 for (name, score) in players.iter(world) {
                     names.push(name.to_string());
-                    scores.push((score.lives, score.kills));
+                    scores.push([score.lives, score.kills, score.points]);
                 }
                 let mut players = world.query_filtered::<Entity, With<Player>>();
                 let voter = players.iter(world).next().unwrap();
@@ -863,12 +874,7 @@ mod tests {
 
         let results = of(lines, "results")[0]["scores"].as_array().unwrap();
         let mut recorded: Vec<_> = (results.iter())
-            .map(|it| {
-                (
-                    it[1].as_u64().unwrap() as u32,
-                    it[2].as_u64().unwrap() as u32,
-                )
-            })
+            .map(|it| [1, 2, 3].map(|column| it[column].as_u64().unwrap() as u32))
             .collect();
         recorded.sort();
         scores.sort();
@@ -962,13 +968,14 @@ mod tests {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/recordings");
         let _ = fs::remove_dir_all(&folder);
         let mut app = server(&folder, true, 4.0);
-        for number in 0..MAPS.len() {
+        let maps = crate::maps::built_in();
+        for number in 0..maps.len() {
             for _ in 0..64 * 60 * 6 {
                 app.update();
                 let world = app.world_mut();
                 let phase = *world.query::<&Phase>().single(world).unwrap();
-                let on = world.resource::<Atlas>().playing();
-                if on == (number + 1) % MAPS.len() && matches!(phase, Phase::Waiting) {
+                let on = &world.resource::<Atlas>().playing().label;
+                if *on == maps[(number + 1) % maps.len()].label && matches!(phase, Phase::Waiting) {
                     break;
                 }
             }
@@ -1072,7 +1079,7 @@ mod tests {
     #[test]
     fn everything_taken_is_an_item_on_the_drawing() {
         let map = Map::default();
-        let drawing = Drawing::new(&map, 0, 2);
+        let drawing = Drawing::new(&map, "Arch", 2);
         for item in Item::ALL {
             for (which, spot) in map.places(item).iter().enumerate() {
                 let by = Entity::PLACEHOLDER;

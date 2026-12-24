@@ -23,6 +23,7 @@ pub mod logging;
 pub mod map;
 #[cfg(test)]
 mod map_tests;
+pub mod maps;
 pub mod movement;
 pub mod net;
 #[cfg(not(target_family = "wasm"))]

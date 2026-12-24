@@ -792,10 +792,10 @@ fn how_long_bots_think() {
 /// each other, and nobody gets lost in space.
 #[test]
 fn bots_play_on_every_map() {
-    let play = |listed: &'static crate::vote::Listed| {
+    let play = |listed: crate::maps::Listed| {
         let mut app = App::new();
         app.add_plugins((windowless::plugin, crate::host::plugin, crate::game))
-            .insert_resource(listed.read())
+            .insert_resource(listed.map)
             .insert_resource(TimeUpdateStrategy::ManualDuration(
                 TickRate::default().tick_length(),
             ));
@@ -833,10 +833,10 @@ fn bots_play_on_every_map() {
         let lost: u32 = (scores.iter())
             .map(|it| Tuning::default().lives as u32 - it.lives)
             .sum();
-        (listed.title, kills, lost)
+        (listed.label.title, kills, lost)
     };
     let results: Vec<_> = std::thread::scope(|scope| {
-        let games: Vec<_> = (crate::vote::MAPS.iter())
+        let games: Vec<_> = (crate::maps::built_in().into_iter())
             .map(|it| {
                 (std::thread::Builder::new().stack_size(64 << 20))
                     .spawn_scoped(scope, move || play(it))

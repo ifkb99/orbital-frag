@@ -73,8 +73,8 @@ each kind, and saving the settings from the game must keep the lines it doesn't 
 
 ### Maps and the vote
 
-All five are on offer: **Arch** (a working title for `map.toml`), Slingshot, Leviathan, Shoal and Two Worlds. They're built into the program, so that hosting from
-the game has them too. As before, `settings/map.toml` replaces Arch. The name stays out of `Map`, which decides which ghosts count.
+All of the game's own are on offer: **Arch** (a working title for `map.toml`), Slingshot, Leviathan, Shoal, Two Worlds and, since 24 December, Perigee. They're built into the program, so that hosting from
+the game has them too. As before, `settings/map.toml` replaces Arch, and since 23 December files in `settings/maps/` join the list ([how](maps/README.md)). The name stays out of `Map`, which decides which ghosts count.
 
 The vote is the one in `MAPS.md`: during the 12 s of results, everyone picks a map with a key. Most votes win, and a tie is drawn. Bots don't vote. If nobody does, the
 next map in the list comes. The new one loads before the countdown. The map just played can be picked again.
@@ -141,7 +141,7 @@ In `server/src`: `rooms.rs` decides, `doorman.rs` starts and stops the programs 
 - Rooms say who's there, their map, and the fingerprint of their certificate. Each has its own certificate, so the fingerprint comes with the ticket, in a third line. The fourth is the room's name.
 - A crashed room comes back at once on the same map, and its tickets still work. If it can't start, it's tried after 1, 2, 4 and up to 60 seconds, and people go elsewhere.
 - An empty room also waits for tickets that are still good, 10 minutes, as someone may be downloading the game.
-- `server.toml` ships with 1 room, 4 at most. For trying things here, the root `compose.yml` has five rooms open, one on each map.
+- `server.toml` ships with 1 room, 4 at most. For trying things here, the root `compose.yml` has five rooms open, each on a different map.
 - Tests: the decisions with a clock of their own, the real program with rooms that crash and stop, and nine people who fill two rooms
   (`cargo test -p orbifrag -- --ignored nine_people`).
 

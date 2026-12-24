@@ -1,38 +1,32 @@
-//! Loads and saves [`Tuning`] as a commented file that's easy to edit by hand, and loads
-//! the [`Map`] whenever someone edits it.
+//! Loads and saves [`Tuning`] as a commented file that's easy to edit by hand, and has the maps
+//! loaded (`maps.rs`) whenever someone edits them.
 
-use std::{
-    env, fs, io,
-    path::Path,
-    time::{Duration, SystemTime},
-};
+use std::{env, fs, io, path::Path, time::Duration};
 
 use bevy::{prelude::*, time::common_conditions::on_real_timer};
 
 use crate::{
-    map::{Map, MapTrouble},
+    maps::{self, Files},
     rules,
     trial::Trial,
     tuning::Tuning,
-    vote::Atlas,
 };
 
 pub const FILE: &str = "server.toml";
-pub const MAP_FILE: &str = "map.toml";
 /// Settings from outside: only those in it count, over the ones in [`FILE`]. On the real
 /// server it's a read-only folder on the machine, so that changing a setting needs no new
 /// version of the game.
 pub const OWN_FILE: &str = "settings/server.toml";
-/// A map from outside, in place of [`MAP_FILE`].
-pub const OWN_MAP_FILE: &str = "settings/map.toml";
 
 /// What's in the same files as [`Tuning`], but not part of it: that's sent to everyone who joins,
-/// and this is only for the server itself. Whole numbers.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// and this is only for whoever hosts.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ServerOnly {
     pub rooms: RoomLimits,
     /// 0 is no, and anything else yes.
     pub record_matches: usize,
+    /// The names of the maps that people vote for, in their order. Empty for all.
+    pub maps: Vec<String>,
 }
 
 /// How many rooms a server with a website has.
@@ -50,6 +44,7 @@ impl Default for RoomLimits {
 }
 
 impl ServerOnly {
+    /// Those that are whole numbers.
     pub fn settings(&mut self) -> [(&'static str, &mut usize); 3] {
         [
             ("rooms_min", &mut self.rooms.min),
@@ -96,6 +91,15 @@ impl ServerOnly {
                 )),
             }
         }
+        if let Some(value) = values.get(MAPS) {
+            match understand_maps(value) {
+                Some(maps) => self.maps = maps,
+                None => problems.push(format!(
+                    "{MAPS} must be a list of names, such as [\"arch\", \"shoal\"], not {value}. \
+                     Ignoring it"
+                )),
+            }
+        }
         problems
     }
 
@@ -109,9 +113,28 @@ impl ServerOnly {
             }
             text.push_str(&format!("{name} = {value}\n"));
         }
-        text
+        text.push_str(MAPS_HELP);
+        text + &format!("{MAPS} = {:?}\n", self.maps)
     }
 }
+
+/// The setting that isn't a number.
+pub const MAPS: &str = "maps";
+
+fn understand_maps(value: &toml::Value) -> Option<Vec<String>> {
+    let names = value.as_array()?.iter();
+    names.map(|it| maps::name(it.as_str()?)).collect()
+}
+
+const MAPS_HELP: &str = "
+# ---- Maps ----
+
+# Which maps people vote for, and their order: when nobody votes, the next one
+# comes. The first one is where a server starts. Empty means all: arch, slingshot,
+# leviathan, shoal, two_worlds and perigee, and then every file in settings/maps/.
+# For example: [\"slingshot\", \"my_map\"] with a file settings/maps/my_map.toml. How to
+# make one: https://github.com/ifkb99/orbital-frag/tree/main/maps
+";
 
 const ROOMS_HELP: &str = "
 # ---- Rooms ----
@@ -151,11 +174,11 @@ pub fn find_folder() {
 
 /// Before any other startup code, so everything sees the configured values.
 pub fn plugin(app: &mut App) {
-    app.init_resource::<LastRead>()
-        .add_systems(PreStartup, (load, load_map))
+    app.insert_resource(Files::new("", ServerOnly::load().maps))
+        .add_systems(PreStartup, (load, maps::follow_files))
         .add_systems(
             Update,
-            load_map
+            maps::follow_files
                 .run_if(on_real_timer(Duration::from_millis(500)))
                 // In someone else's match, their map counts.
                 .run_if(rules::decides)
@@ -187,62 +210,6 @@ fn load_from<'a>(tuning: &mut Tuning, files: impl IntoIterator<Item = &'a Path>)
             }
             Err(error) => warn!("Can't read {file}, ignoring it: {error}"),
         }
-    }
-}
-
-/// Which map file, and when it had last been changed, as of the last time we read it.
-#[derive(Resource, Default)]
-struct LastRead(Option<(&'static str, SystemTime)>);
-
-/// Only when the file has changed. Without one, the game uses its own.
-fn load_map(
-    mut map: ResMut<Map>,
-    mut atlas: ResMut<Atlas>,
-    mut trouble: ResMut<MapTrouble>,
-    mut last: ResMut<LastRead>,
-) {
-    let changed = |file| fs::metadata(file).and_then(|it| it.modified()).ok();
-    let Some((file, changed)) = [OWN_MAP_FILE, MAP_FILE]
-        .into_iter()
-        .find_map(|file| Some((file, changed(file)?)))
-    else {
-        return;
-    };
-    if last.0 == Some((file, changed)) {
-        return;
-    }
-    last.0 = Some((file, changed));
-    let read = fs::read_to_string(file).map_err(|error| error.to_string());
-    let problem = match read.and_then(|text| Map::read(&text)) {
-        Ok(new) => {
-            info!("Loaded {file}");
-            atlas.first_changed();
-            map.set_if_neq(new);
-            String::new()
-        }
-        // Half of a file, while an editor is still saving it, also ends up here.
-        Err(problem) => {
-            warn!("Can't use {file}, keeping the last map: {problem}");
-            problem
-        }
-    };
-    trouble.set_if_neq(MapTrouble(problem));
-}
-
-/// Reads the map file now, even if it seems unchanged, and says how that went.
-pub fn reload_map(world: &mut World) -> String {
-    world.resource_mut::<LastRead>().0 = None;
-    if let Err(error) = world.run_system_cached(load_map) {
-        return format!("Can't read the map: {error}");
-    }
-    let Some((file, _)) = world.resource::<LastRead>().0 else {
-        return format!("There's no {OWN_MAP_FILE} or {MAP_FILE}, so the game's own map counts.");
-    };
-    match &world.resource::<MapTrouble>().0 {
-        problem if problem.is_empty() => {
-            format!("Loaded {file}. It also reloads by itself whenever it's saved.")
-        }
-        problem => format!("Can't use {file}, keeping the last map: {problem}"),
     }
 }
 
@@ -296,7 +263,7 @@ pub fn read(tuning: &mut Tuning, text: &str) -> Vec<String> {
     problems.extend(
         values
             .keys()
-            .filter(|name| !known.contains(&name.as_str()))
+            .filter(|name| !known.contains(&name.as_str()) && *name != MAPS)
             .map(|name| format!("there is no setting called {name}")),
     );
     problems
@@ -327,11 +294,12 @@ mod tests {
         let only = |min, max, record_matches| ServerOnly {
             rooms: RoomLimits { min, max },
             record_matches,
+            maps: vec![],
         };
         assert_eq!(load(), only(1, 4, 0), "without files");
         // What the game saves keeps what was there.
         let written = only(2, 9, 1);
-        fs::write(&file, write(&Tuning::default(), written)).unwrap();
+        fs::write(&file, write(&Tuning::default(), written.clone())).unwrap();
         assert_eq!(load(), written);
         // As on the real server until its ports are open.
         fs::write(&own, "rooms_max = 1\nbots = 3").unwrap();
@@ -341,6 +309,19 @@ mod tests {
         let mut limits = ServerOnly::default();
         assert_eq!(limits.read("rooms_min = -1\nrooms_max = 2.5").len(), 2);
         assert_eq!(limits, ServerOnly::default());
+        assert_eq!(limits.read("maps = 3").len(), 1);
+        assert_eq!(limits.read("maps = [\"a/b\"]").len(), 1);
+        assert_eq!(limits, ServerOnly::default());
+        let maps = "maps = [\"Two Worlds\", \"my_map\"]";
+        assert_eq!(limits.read(maps), Vec::<String>::new());
+        assert_eq!(limits.maps, ["two_worlds", "my_map"]);
+        assert!(
+            limits
+                .clone()
+                .write()
+                .ends_with("\nmaps = [\"two_worlds\", \"my_map\"]\n")
+        );
+        assert_eq!(read(&mut Tuning::default(), maps), Vec::<String>::new());
         assert_eq!(limits.read("rooms_min = 0.0"), Vec::<String>::new());
         assert_eq!(limits.rooms.min, 0);
     }
@@ -350,6 +331,7 @@ mod tests {
     fn the_projects_own_settings_file_has_the_usual_rooms() {
         let text = include_str!("../../server.toml");
         let mut limits = ServerOnly {
+            maps: vec![],
             rooms: RoomLimits { min: 7, max: 7 },
             record_matches: 7,
         };

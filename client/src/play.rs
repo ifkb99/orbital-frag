@@ -15,6 +15,7 @@ use orbifrag_core::{
     controls::{Controls, PlayerInput},
     host::{self, Host, MOST_PLAYERS},
     map::Map,
+    maps::Atlas,
     net::{
         self, ConnectionStatus, Introduction, IntroductionChannel, SharedTuning, Ticket, Trouble,
     },
@@ -22,7 +23,6 @@ use orbifrag_core::{
     simulation::TickRate,
     trial::Trial,
     tuning::Tuning,
-    vote::Atlas,
     weapons::Announced,
 };
 

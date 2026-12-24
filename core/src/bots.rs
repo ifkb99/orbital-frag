@@ -6,9 +6,13 @@
 
 #[cfg(test)]
 mod course;
+#[cfg(test)]
+mod duels;
 pub mod fighter;
 pub mod foresight;
 pub mod planner;
+#[cfg(test)]
+mod points;
 #[cfg(test)]
 mod report;
 pub mod senses;

@@ -43,6 +43,7 @@ fn run_the_course(order: &[usize], seed: u64, longest: f32) -> Option<Run> {
         price: 0.0,
         spare: if tricks { 3.0 } else { f32::INFINITY },
         recoil: tricks,
+        drifting: 0.0,
     };
     let bot = (
         Bot::default(),
