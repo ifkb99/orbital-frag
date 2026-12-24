@@ -43,6 +43,10 @@ Things to pick up
   Green ring        a faster jump pak refill  /  every 2.5 minutes, under a beam of
                     light. You keep them until you die
 
+Winning
+  The most kills win, even if you run out of lives. If two have as many, it's whoever
+  has more lives left. A match is over after 10 minutes, or when only one is left.
+
 After a match
   Press 1 to 5 to vote for the next map. While the scores show, you can change
   your mind.

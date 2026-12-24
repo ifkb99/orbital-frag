@@ -995,7 +995,7 @@ fn show_comfort(ui: &mut Ui, settings: &mut LocalSettings) {
         egui::ComboBox::from_id_salt("upright")
             .selected_text(describe(settings.turn_upright))
             .show_ui(ui, |ui| {
-                for how in [Upright::Slowly, Upright::AtOnce, Upright::Quickly] {
+                for how in [Upright::Quickly, Upright::Slowly, Upright::AtOnce] {
                     ui.selectable_value(&mut settings.turn_upright, how, describe(how));
                 }
             })

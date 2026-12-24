@@ -8,6 +8,7 @@ serve = "run --features dev --bin orbifrag-server --"
 # seconds, and says how fast it ran. `cargo fps join 127.0.0.1` joins a server instead.
 # Built like the downloads, without their slow last step, so it measures what people get.
 # `ORBIFRAG_BENCH_SECONDS` and `ORBIFRAG_BENCH_BOTS` change how long and how many bots.
+# `ORBIFRAG_BENCH_CAP` is a frame rate cap, to see how even the frames are with one.
 fps = "run --profile profile --features bench --bin orbifrag -- bench"
 # Also logs what every system costs: as a table at the end of `cargo profile bench`, or every
 # 10 seconds while playing. Measuring makes it slower, so compare frame rates with `cargo fps`.

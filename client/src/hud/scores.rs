@@ -154,10 +154,11 @@ fn show(
                 .with_children(|labels| {
                     cell(labels, "", 15.0, DIM, px(PLACE), false);
                     cell(labels, "Player", 15.0, DIM, Val::Auto, true);
+                    // What decides who wins comes first.
+                    cell(labels, "Kills", 15.0, DIM, px(NUMBER), false);
                     if lives {
                         cell(labels, "Lives", 15.0, DIM, px(NUMBER), false);
                     }
-                    cell(labels, "Kills", 15.0, DIM, px(NUMBER), false);
                 });
             for (place, row) in shown.0.iter().enumerate() {
                 let out = lives && row.score.lives == 0 && matches!(**phase, Phase::Playing { .. });
@@ -190,6 +191,14 @@ fn show(
                             TextColor(RED.with_alpha(0.8)),
                         )],
                     ));
+                    cell(
+                        line,
+                        &row.score.kills.to_string(),
+                        20.0,
+                        color,
+                        px(NUMBER),
+                        false,
+                    );
                     if lives {
                         cell(
                             line,
@@ -200,14 +209,6 @@ fn show(
                             false,
                         );
                     }
-                    cell(
-                        line,
-                        &row.score.kills.to_string(),
-                        20.0,
-                        color,
-                        px(NUMBER),
-                        false,
-                    );
                 });
             }
             if let Some((ballot, mine)) = &shown.2 {

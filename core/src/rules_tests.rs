@@ -357,6 +357,18 @@ fn a_match_waits_counts_down_plays_and_starts_again() {
     assert_eq!((game.score(0), game.score(1)), ((2, 0), (2, 0)));
 }
 
+/// Kills decide, also for someone who's out. Lives only count when kills are equal.
+#[test]
+fn the_most_kills_win() {
+    let score = |kills, lives| Score { lives, kills };
+    let mut scores = [score(3, 20), score(9, 0), score(3, 2), score(0, 20)];
+    scores.sort_by_key(crate::rules::rank);
+    assert_eq!(
+        scores,
+        [score(9, 0), score(3, 20), score(3, 2), score(0, 20)]
+    );
+}
+
 /// An admin can start a new match whenever: scores go, and whoever was out plays again.
 #[test]
 fn a_restart_ends_the_match_without_results() {

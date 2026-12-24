@@ -255,7 +255,7 @@ And some of their own:
 
 ### Match
 
-- `lives`: how often you can die before you're out (next match). The last one standing wins. 0 means no matches,
+- `lives`: how often you can die before you're out (next match). Once only one is left, the most kills win. 0 means no matches,
   just fighting without end.
 - `bots`: how many bots play while anyone is on the server. They all go when nobody is left. 0 means none. Only
   on `orbifrag-server`: whoever hosts from the game's menu adds bots there.
@@ -270,7 +270,7 @@ And some of their own:
 - `bot_plans`: how many bots can plan their next moves in the same tick, at most. Planning is what costs a server
   most. Each bot has a turn of its own 8 times a second, so this only matters when many need a plan at once, as at the
   start of a match. 1 suits the smallest computers: then the last of eight bots starts moving an eighth of a second later.
-- `match_minutes`: the longest a match lasts (next match). Then most lives wins, then most kills. 0 is no limit.
+- `match_minutes`: the longest a match lasts (next match). Then most kills wins, then most lives. 0 is no limit.
 - `countdown`: seconds to warm up once there are two players.
 - `results_delay`: seconds the results stay up before the next match, which is also how long people can vote for a map.
 - `respawn_delay`: seconds between dying and coming back.

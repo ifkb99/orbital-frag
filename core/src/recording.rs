@@ -183,13 +183,13 @@ enum Line<'a> {
         t: f32,
         votes: BTreeMap<&'static str, u8>,
     },
-    /// With how it stood for them. `best` is how many lives the leader had.
+    /// With how it stood for them, and for the leader.
     Left {
         t: f32,
         who: u32,
         lives: u32,
         kills: u32,
-        best: u32,
+        leader_kills: u32,
     },
     /// The results: number, lives and kills.
     Results {
@@ -451,7 +451,8 @@ impl Recording {
                 someone.score = *score;
             }
         }
-        let best = (self.players.values().map(|it| it.score.lives).max()).unwrap_or_default();
+        let leader_kills =
+            (self.players.values().map(|it| it.score.kills).max()).unwrap_or_default();
         let to = &mut self.to;
         self.players.retain(|player, Someone { id, score }| {
             let stays = players.contains(*player);
@@ -462,7 +463,7 @@ impl Recording {
                     who: *id,
                     lives,
                     kills,
-                    best,
+                    leader_kills,
                 });
             }
             stays

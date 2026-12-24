@@ -584,9 +584,9 @@ fn fill_with_bots(
         let taken = bots.iter().map(|(.., habit)| *habit).collect();
         spawn_bot(&mut newcomers, taken, &tuning, *tick);
     } else if present > wanted {
-        // Whoever is furthest behind, so that the match changes as little as possible.
+        // Whoever is out or else furthest behind, so that the match changes as little as possible.
         let leaving = (bots.iter())
-            .min_by_key(|(bot, score, _)| (score.lives, score.kills, std::cmp::Reverse(*bot)))
+            .max_by_key(|(bot, score, _)| (score.lives == 0, rules::rank(score), *bot))
             .map(|(bot, ..)| bot);
         if let Some(bot) = leaving {
             info!("A bot leaves, to make room");

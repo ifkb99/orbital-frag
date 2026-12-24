@@ -41,7 +41,7 @@ fn number(name: &str, default: f32) -> f32 {
 /// The same picture for every run, whatever the settings say, as far as the window manager
 /// lets it: a tiling one decides the size itself. None of it is saved.
 pub fn adjust(settings: &mut LocalSettings) {
-    settings.max_fps = 0.0;
+    settings.max_fps = number("ORBIFRAG_BENCH_CAP", 0.0);
     settings.vsync = false;
     settings.comfort = false;
     settings.fullscreen = false;

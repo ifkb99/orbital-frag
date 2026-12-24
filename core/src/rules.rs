@@ -80,14 +80,15 @@ pub struct Absent;
 
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Score {
-    /// Only count during a match. Without any, you're out until the next one.
+    /// Only count during a match. Without any, you're out until the next one, but your kills
+    /// still count.
     pub lives: u32,
     pub kills: u32,
 }
 
-/// Who's ahead: the most lives, then the most kills.
+/// Who's ahead: the most kills, then the most lives. So hiding wins nothing.
 pub fn rank(score: &Score) -> impl Ord + use<> {
-    std::cmp::Reverse((score.lives, score.kills))
+    std::cmp::Reverse((score.kills, score.lives))
 }
 
 /// The lives of someone who joins a match that's already going: as many as whoever has the

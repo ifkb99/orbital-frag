@@ -337,7 +337,7 @@ fn update_lives(
         // Nobody is there.
         _ if trial.is_some() => String::new(),
         (Some(score), Some(Phase::Playing { .. })) => {
-            format!("Lives {}    Kills {}", score.lives, score.kills)
+            format!("Kills {}    Lives {}", score.kills, score.lives)
         }
         (Some(score), Some(Phase::Endless)) => format!("Kills {}", score.kills),
         _ => String::new(),
