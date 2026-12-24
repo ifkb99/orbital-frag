@@ -1,4 +1,4 @@
-//! What sits at the edges of the screen: health, lives and kills at the top, speed and the
+//! What sits at the edges of the screen: health, points and lives at the top, speed and the
 //! boots at the bottom left, and the weapon at the bottom right.
 
 use avian3d::prelude::*;
@@ -333,13 +333,20 @@ fn update_lives(
     mut text: Single<&mut Text, With<LivesText>>,
     trial: Option<Res<Trial>>,
 ) {
+    let streak = |score: &Score| match score.streak {
+        0 | 1 => String::new(),
+        streak => format!("    {streak} in a row"),
+    };
     let line = match (me, phase.as_deref()) {
         // Nobody is there.
         _ if trial.is_some() => String::new(),
         (Some(score), Some(Phase::Playing { .. })) => {
-            format!("Kills {}    Lives {}", score.kills, score.lives)
+            let streak = streak(&score);
+            format!("Points {}    Lives {}{streak}", score.points, score.lives)
         }
-        (Some(score), Some(Phase::Endless)) => format!("Kills {}", score.kills),
+        (Some(score), Some(Phase::Endless)) => {
+            format!("Points {}{}", score.points, streak(&score))
+        }
         _ => String::new(),
     };
     if text.0 != line {

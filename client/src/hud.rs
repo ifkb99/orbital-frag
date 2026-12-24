@@ -1,5 +1,6 @@
 //! On-screen text and marks.
 
+mod ballot;
 mod death;
 mod marks;
 mod panels;
@@ -15,7 +16,7 @@ use bevy::{
 };
 use orbifrag_core::{
     arena::AsteroidField,
-    combat::{Dead, Hurt},
+    combat::{Dead, Hurt, Reward},
     controls::Controls,
     grapple::{Anchors, Grapple},
     items::{Item, Items},
@@ -40,8 +41,9 @@ pub fn plugin(app: &mut App) {
         marks::plugin,
         panels::plugin,
         trial::plugin,
+        ballot::plugin,
     ))
-    .add_systems(Startup, (spawn_hud, crate::chat::spawn_draft))
+    .add_systems(Startup, spawn_hud)
     .add_systems(
         Update,
         (
@@ -145,6 +147,31 @@ fn spawn_hud(mut commands: Commands) {
                 Text::default(),
                 TextFont::from_font_size(16.0),
                 TextLayout::justify(Justify::Right),
+            ),
+        ],
+    ));
+    // At the bottom, the question which map comes next, and over it the line you type.
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: px(24),
+            left: percent(25),
+            width: percent(50),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(6),
+            ..default()
+        },
+        children![
+            crate::chat::draft(),
+            (
+                Node {
+                    // As high as usual, so that the line stays where it is.
+                    min_height: px(80),
+                    align_items: AlignItems::End,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                children![ballot::question()],
             ),
         ],
     ));
@@ -269,7 +296,11 @@ fn spawn_hud(mut commands: Commands) {
     ));
     commands.spawn((
         centered(28),
-        children![(Announcement::default(), Text::default())],
+        children![(
+            Announcement::default(),
+            Text::default(),
+            TextLayout::justify(Justify::Center),
+        )],
     ));
     commands.spawn((
         centered(18),
@@ -404,8 +435,12 @@ fn update_situation(
         Some(Phase::Results { ends_at }) => {
             let players = all_players(&players);
             let result = match standings(&players) {
-                (sorted, true) if sorted[0].2 => "You won!".into(),
-                (sorted, true) => format!("{} won", sorted[0].0),
+                (sorted, true) if sorted[0].2 => {
+                    format!("You won with {} points!", sorted[0].1.points)
+                }
+                (sorted, true) => {
+                    format!("{} won with {} points", sorted[0].0, sorted[0].1.points)
+                }
                 (_, false) => "A draw".into(),
             };
             let wait = seconds_until(*ends_at, *now);
@@ -603,8 +638,17 @@ fn react_to_hurt(
             _ => continue,
         };
         info!("{news}");
-        text.0 = news;
+        text.0 = news + &worth(event.reward);
         announcement.seconds_left = 2.0;
+    }
+}
+
+/// What a kill brought, under who it was.
+fn worth(reward: Option<Reward>) -> String {
+    match reward {
+        None => String::new(),
+        Some(Reward { points, streak: 1 }) => format!("\n+{points}"),
+        Some(Reward { points, streak }) => format!("\n+{points}, {streak} in a row"),
     }
 }
 
@@ -795,8 +839,13 @@ mod tests {
             damage: 30.0,
             killed,
             lost,
+            reward: None,
         };
         let line = |event: Hurt| kill_line(&event, name);
+        let reward = |points, streak| worth(Some(Reward { points, streak }));
+        assert_eq!(reward(100, 1), "\n+100");
+        assert_eq!(reward(125, 2), "\n+125, 2 in a row");
+        assert_eq!(worth(None), "", "while warming up");
         let shotgun = Some(Weapon::Shotgun);
         assert_eq!(line(hurt(Some(a), shotgun, false, false)), None);
         assert_eq!(

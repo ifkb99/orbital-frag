@@ -12,6 +12,7 @@ use crate::{
     host::MOST_PLAYERS,
     items::Item,
     player::RADIUS,
+    rules::FEWEST_PLAYERS,
     shapes::{Kind, Part},
     trial::MOST_CHECKPOINTS,
 };
@@ -122,6 +123,8 @@ pub const BUILT_IN: &str = include_str!("../../map.toml");
 pub struct About {
     pub title: Option<String>,
     pub author: Option<String>,
+    /// How many people it's made for, if it's fewer than usual, as for duels.
+    pub players: Option<usize>,
 }
 
 /// A map file, or what's wrong with it.
@@ -130,16 +133,20 @@ pub fn read(text: &str) -> Result<(About, Map), String> {
     struct Raw {
         title: Option<Spanned<String>>,
         author: Option<Spanned<String>>,
+        players: Option<Spanned<usize>>,
     }
 
     let raw: Raw = toml::from_str(text).map_err(|error| error.to_string())?;
     // Spaces instead of these lines, so that mistakes in others are still where it says.
     let mut rest = text.to_owned();
-    for value in [&raw.title, &raw.author].into_iter().flatten() {
-        let start = text[..value.span().start]
-            .rfind('\n')
-            .map_or(0, |it| it + 1);
-        let line = start..value.span().end;
+    let values = [
+        raw.title.as_ref().map(Spanned::span),
+        raw.author.as_ref().map(Spanned::span),
+        raw.players.as_ref().map(Spanned::span),
+    ];
+    for value in values.into_iter().flatten() {
+        let start = text[..value.start].rfind('\n').map_or(0, |it| it + 1);
+        let line = start..value.end;
         let blank = |c: char| {
             if c == '\n' {
                 "\n".into()
@@ -154,8 +161,17 @@ pub fn read(text: &str) -> Result<(About, Map), String> {
     let about = About {
         title: raw.title.map(Spanned::into_inner),
         author: raw.author.map(Spanned::into_inner),
+        players: raw.players.map(Spanned::into_inner),
     };
-    match map.problems() {
+    let mut problems = map.problems();
+    if let Some(players) = about.players
+        && !(FEWEST_PLAYERS..=MOST_PLAYERS).contains(&players)
+    {
+        problems.push(format!(
+            "players must be {FEWEST_PLAYERS} to {MOST_PLAYERS}, not {players}"
+        ));
+    }
+    match problems {
         problems if problems.is_empty() => Ok((about, map)),
         problems => Err(problems.join("\n")),
     }

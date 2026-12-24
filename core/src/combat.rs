@@ -82,6 +82,16 @@ pub struct Hurt {
     pub killed: bool,
     /// They drifted out of the arena. Then the attacker is whoever knocked them off.
     pub lost: bool,
+    /// For a kill that counts.
+    pub reward: Option<Reward>,
+}
+
+/// What a kill was worth to whoever did it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reward {
+    pub points: u32,
+    /// How many that makes since they last died, with this one.
+    pub streak: u32,
 }
 
 pub fn kill_lost_players(
@@ -164,19 +174,22 @@ pub fn apply_hits(
             health.0 -= wound;
         }
         let killed = health.0 <= 0.0;
+        let mut reward = None;
         if killed {
             velocity.0 = Vec3::ZERO;
             killers.extend(other);
             let playing = matches!(phase, Phase::Playing { .. });
-            if (playing || phase == Phase::Endless)
-                && let Some(mut score) = other.and_then(|it| scores.get_mut(it).ok())
-            {
-                score.kills += 1;
+            let counts = playing || phase == Phase::Endless;
+            if counts && let Some(mut score) = other.and_then(|it| scores.get_mut(it).ok()) {
+                reward = Some(Reward {
+                    points: score.count_kill(&tuning),
+                    streak: score.streak,
+                });
             }
             let mut out = false;
-            if playing && let Ok(mut score) = scores.get_mut(hit.victim) {
-                score.lives = score.lives.saturating_sub(1);
-                out = score.lives == 0;
+            if counts && let Ok(mut score) = scores.get_mut(hit.victim) {
+                score.count_death(playing, &tuning);
+                out = playing && score.lives == 0;
             }
             let until_tick = (!out).then(|| tick.after(tuning.respawn_delay));
             commands
@@ -191,6 +204,7 @@ pub fn apply_hits(
             damage: absorbed + wound,
             killed,
             lost,
+            reward,
         });
     }
     for killer in killers {

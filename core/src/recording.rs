@@ -60,7 +60,7 @@ const MOST_BYTES: u64 = 200_000_000;
 /// How much a crash can lose.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 
-/// Changes when what's in the files does.
+/// Changes when `tools/matches.html` can't read older files any more.
 const FORMAT: u32 = 1;
 
 pub struct Recorder {
@@ -192,11 +192,13 @@ enum Line<'a> {
         lives: u32,
         kills: u32,
         leader_kills: u32,
+        points: u32,
+        leader_points: u32,
     },
-    /// The results: number, lives and kills.
+    /// The results: number, lives, kills and points.
     Results {
         t: f32,
-        scores: Vec<(u32, u32, u32)>,
+        scores: Vec<(u32, u32, u32, u32)>,
     },
 }
 
@@ -453,19 +455,22 @@ impl Recording {
                 someone.score = *score;
             }
         }
-        let leader_kills =
-            (self.players.values().map(|it| it.score.kills).max()).unwrap_or_default();
+        let best = |of: fn(&Score) -> u32| {
+            (self.players.values().map(|it| of(&it.score)).max()).unwrap_or_default()
+        };
+        let (leader_kills, leader_points) = (best(|it| it.kills), best(|it| it.points));
         let to = &mut self.to;
         self.players.retain(|player, Someone { id, score }| {
             let stays = players.contains(*player);
             if !stays {
-                let Score { lives, kills } = *score;
                 to.write(&Line::Left {
                     t,
                     who: *id,
-                    lives,
-                    kills,
+                    lives: score.lives,
+                    kills: score.kills,
                     leader_kills,
+                    points: score.points,
+                    leader_points,
                 });
             }
             stays
@@ -538,7 +543,7 @@ impl Recording {
                 let mut scores: Vec<_> = (players.iter())
                     .filter_map(|(player, _, score, ..)| {
                         let id = self.players.get(&player)?.id;
-                        Some((id, score.lives, score.kills))
+                        Some((id, score.lives, score.kills, score.points))
                     })
                     .collect();
                 scores.sort_unstable();
@@ -837,7 +842,7 @@ mod tests {
                 let mut players = world.query_filtered::<(&Name, &Score), With<Player>>();
                 for (name, score) in players.iter(world) {
                     names.push(name.to_string());
-                    scores.push((score.lives, score.kills));
+                    scores.push([score.lives, score.kills, score.points]);
                 }
                 let mut players = world.query_filtered::<Entity, With<Player>>();
                 let voter = players.iter(world).next().unwrap();
@@ -869,12 +874,7 @@ mod tests {
 
         let results = of(lines, "results")[0]["scores"].as_array().unwrap();
         let mut recorded: Vec<_> = (results.iter())
-            .map(|it| {
-                (
-                    it[1].as_u64().unwrap() as u32,
-                    it[2].as_u64().unwrap() as u32,
-                )
-            })
+            .map(|it| [1, 2, 3].map(|column| it[column].as_u64().unwrap() as u32))
             .collect();
         recorded.sort();
         scores.sort();

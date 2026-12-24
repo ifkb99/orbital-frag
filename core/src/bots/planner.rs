@@ -87,6 +87,12 @@ pub struct Planner {
     age: u32,
     /// Where it was the last time it got anywhere, and the ticks since then.
     stayed: (Vec3, u32),
+    /// What it never does, for `bots::duels` to see what that is worth.
+    #[cfg(test)]
+    pub never: Never,
+    /// In place of [`Tricks::drifting`].
+    #[cfg(test)]
+    pub drifting: f32,
     random: Random,
 }
 
@@ -106,6 +112,10 @@ impl Planner {
             next: None,
             age: 0,
             stayed: (Vec3::ZERO, 0),
+            #[cfg(test)]
+            never: Never::default(),
+            #[cfg(test)]
+            drifting: 0.0,
             random: Random(seed),
         }
     }
@@ -116,7 +126,13 @@ impl Planner {
     }
 
     pub fn forget(&mut self) {
-        *self = Self::new(self.random.0);
+        *self = Self {
+            #[cfg(test)]
+            never: self.never,
+            #[cfg(test)]
+            drifting: self.drifting,
+            ..Self::new(self.random.0)
+        };
     }
 }
 
@@ -129,6 +145,9 @@ pub struct Tricks {
     pub spare: f32,
     /// Whether it uses the recoil of the shotgun.
     pub recoil: bool,
+    /// How bad it is to drift in a straight line while the other one can see it. Compare
+    /// [`Thought::trouble`].
+    pub drifting: f32,
 }
 
 impl Default for Tricks {
@@ -137,6 +156,7 @@ impl Default for Tricks {
             price: 0.04,
             spare: 45.0,
             recoil: true,
+            drifting: 0.0,
         }
     }
 }
@@ -257,6 +277,15 @@ impl Plan {
         }
     }
 
+    fn boots_at(&self, time: f32) -> bool {
+        let [first, second, last] = &self.0;
+        match time {
+            _ if time < first.seconds => first.boots,
+            _ if time < first.seconds + second.seconds => second.boots,
+            _ => last.boots,
+        }
+    }
+
     /// What it still wants to fire after this time, to get somewhere.
     fn fires(&self, time: f32) -> Option<Weapon> {
         let ends = [
@@ -285,6 +314,36 @@ impl Plan {
             time -= gone;
         }
         self
+    }
+}
+
+/// Ways of getting somewhere. Without all of them it still runs, jumps and uses the pak.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Never {
+    pub boots_off: bool,
+    pub grapple: bool,
+    /// Rocket jumps, and the recoil of the shotgun.
+    pub shooting: bool,
+}
+
+#[cfg(test)]
+impl Plan {
+    fn without(self, never: Never) -> Self {
+        Self(self.0.map(|part| {
+            let aim = match part.aim {
+                // These are only ways to look for a shot.
+                Aim::Blast(place, _) | Aim::Recoil(place) if never.shooting => Aim::At(place),
+                aim => aim,
+            };
+            Part {
+                aim,
+                boots: part.boots || never.boots_off,
+                grapple: part.grapple && !never.grapple,
+                fire: part.fire.filter(|_| !never.shooting),
+                ..part
+            }
+        }))
     }
 }
 
@@ -614,7 +673,15 @@ pub fn think(
             watched: planner.watched,
             fight: planner.fight,
             weapon: planner.weapon,
+            #[cfg(not(test))]
             tricks: planner.tricks,
+            #[cfg(test)]
+            tricks: Tricks {
+                drifting: planner.drifting.max(planner.tricks.drifting),
+                ..planner.tricks
+            },
+            #[cfg(test)]
+            never: planner.never,
             health: health.0 + armor.0,
             restless: planner.stayed.1 as f32 * dt,
             old: (planner.plan).map(|plan| plan.after((planner.age + begins - 1) as f32 * dt)),
@@ -638,6 +705,8 @@ struct Question {
     fight: Option<Fight>,
     weapon: Weapon,
     tricks: Tricks,
+    #[cfg(test)]
+    never: Never,
     /// With armor.
     health: f32,
     restless: f32,
@@ -667,6 +736,8 @@ impl Question {
             fight: self.fight,
             weapon: self.weapon,
             tricks: self.tricks,
+            #[cfg(test)]
+            never: self.never,
             // What it can lose from here on.
             health: self.health - body.hurt,
             now,
@@ -687,6 +758,8 @@ struct Thought<'a> {
     fight: Option<Fight>,
     weapon: Weapon,
     tricks: Tricks,
+    #[cfg(test)]
+    never: Never,
     health: f32,
     now: CurrentTick,
     /// Seconds since it got anywhere. The longer, the less it likes to stay, whatever it
@@ -729,7 +802,7 @@ impl Thought<'_> {
             if let Some(fight) = &self.fight
                 && tick % moment == moment - 1
             {
-                trouble += self.trouble(fight, &body, seconds);
+                trouble += self.trouble(fight, &body, seconds, !plan.boots_at(seconds));
                 moments += 1.0;
             }
             if tick == ticks * 2 / 5 {
@@ -790,7 +863,7 @@ impl Thought<'_> {
     }
 
     /// How bad a moment in a fight is, from about -1 to 3.
-    fn trouble(&self, fight: &Fight, body: &Body, seconds: f32) -> f32 {
+    fn trouble(&self, fight: &Fight, body: &Body, seconds: f32, drifting: bool) -> f32 {
         let them = fight.place + fight.velocity * seconds.min(1.0);
         let (way, distance) = (them - body.position).normalize_and_length();
         let too_close = (1.0 - distance / fight.near).max(0.0);
@@ -809,7 +882,13 @@ impl Thought<'_> {
         } else {
             crossing.min(20.0)
         };
-        too_close + too_far + cover - crossing * 0.04
+        // But whoever flies in a straight line isn't, however fast.
+        let easy = if drifting && visible {
+            self.tricks.drifting
+        } else {
+            0.0
+        };
+        too_close + too_far + cover + easy - crossing * 0.04
     }
 
     /// With nothing to pull or push it, everything that happens for a while is a straight
@@ -831,6 +910,8 @@ impl Thought<'_> {
         let mut tried: Vec<(f32, Plan)> = old.into_iter().collect();
         let mut best = old.map_or(f32::INFINITY, |it| it.0);
         let mut try_out = |plan: Plan, tried: &mut Vec<(f32, Plan)>| {
+            #[cfg(test)]
+            let plan = plan.without(self.never);
             let cost = self.cost(&plan, body, best);
             best = best.min(cost);
             tried.push((cost, plan));

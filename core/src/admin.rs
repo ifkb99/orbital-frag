@@ -22,7 +22,7 @@ use crate::{
     rules::{Absent, Phase, Practice, Restart, Score},
     simulation::CurrentTick,
     tuning::Tuning,
-    vote::Ballot,
+    vote::{Ballot, Voted, WantsVote},
 };
 
 pub const HELP: &str = "\
@@ -120,8 +120,8 @@ fn status(world: &mut World) -> String {
         let away = if absent { ", not heard from" } else { "" };
         let line = if scored {
             format!(
-                "{:>2} lives {:>3} kills  {how}{away}",
-                score.lives, score.kills
+                "{:>5} points {:>3} kills {:>2} lives  {how}{away}",
+                score.points, score.kills, score.lives
             )
         } else {
             format!("{how}{away}")
@@ -231,6 +231,9 @@ fn list_maps(world: &mut World) -> String {
         if let Some(author) = &map.author {
             line += &format!(", by {author}");
         }
+        if let Some(players) = map.players {
+            line += &format!(", for {players} players");
+        }
         if map.label.name == *on {
             line += " (on now)";
         }
@@ -260,6 +263,13 @@ fn go_to(world: &mut World, name: &str) -> String {
     let mut ballots = world.query::<&mut Ballot>();
     for mut ballot in ballots.iter_mut(world) {
         ballot.open = false;
+        ballot.closes_at = None;
+    }
+    // Nor would the next vote be over before it began.
+    let mut voters = world.query_filtered::<Entity, Or<(With<Voted>, With<WantsVote>)>>();
+    let voters: Vec<Entity> = voters.iter(world).collect();
+    for voter in voters {
+        world.entity_mut(voter).remove::<(Voted, WantsVote)>();
     }
     let restarted = restart(world);
     let title = &world.resource::<Atlas>().playing().label.title;
@@ -490,7 +500,7 @@ mod tests {
         ));
         let status = run(world, "status");
         assert!(status.contains("Match: playing, 9:"), "{status}");
-        assert_eq!(status.matches(" kills  bot").count(), 2, "{status}");
+        assert_eq!(status.matches(" lives  bot").count(), 2, "{status}");
         assert!(run(world, "restart").starts_with("Starting a new match"));
         app.update();
         let world = app.world_mut();

@@ -29,10 +29,13 @@ pub const CYAN: Color = Color::srgb(0.13, 0.78, 1.0);
 pub const PALE: Color = Color::srgb(0.8, 0.83, 0.88);
 pub const DIM: Color = Color::srgb(0.5, 0.53, 0.6);
 const RED: Color = Color::srgb(1.0, 0.18, 0.39);
+const GOLD: Color = Color::srgb(1.0, 0.75, 0.2);
 
-const WIDTH: f32 = 520.0;
+const WIDTH: f32 = 580.0;
 const PLACE: f32 = 44.0;
-const NUMBER: f32 = 80.0;
+const NUMBER: f32 = 66.0;
+/// From this many kills in a row on, it says so.
+const STREAK: u32 = 3;
 
 #[derive(Component)]
 struct Board;
@@ -155,6 +158,7 @@ fn show(
                     cell(labels, "", 15.0, DIM, px(PLACE), false);
                     cell(labels, "Player", 15.0, DIM, Val::Auto, true);
                     // What decides who wins comes first.
+                    cell(labels, "Points", 15.0, DIM, px(NUMBER), false);
                     cell(labels, "Kills", 15.0, DIM, px(NUMBER), false);
                     if lives {
                         cell(labels, "Lives", 15.0, DIM, px(NUMBER), false);
@@ -167,12 +171,14 @@ fn show(
                     _ if row.me => CYAN,
                     _ => Color::WHITE,
                 };
-                let mark = match () {
-                    _ if out => "  out",
+                let streak = row.score.streak;
+                let (mark, shade) = match () {
+                    _ if out => ("  out".into(), RED),
                     // Over, everyone waits for the next one.
-                    _ if over => "",
-                    _ if row.dead => "  dead",
-                    _ => "",
+                    _ if over => (String::new(), RED),
+                    _ if row.dead => ("  dead".into(), RED),
+                    _ if streak >= STREAK => (format!("  {streak} in a row"), GOLD),
+                    _ => (String::new(), RED),
                 };
                 let background = row.me.then_some(CYAN.with_alpha(0.12));
                 board.spawn(row_node(background)).with_children(|line| {
@@ -188,26 +194,13 @@ fn show(
                         children![(
                             TextSpan::new(mark),
                             TextFont::from_font_size(15.0),
-                            TextColor(RED.with_alpha(0.8)),
+                            TextColor(shade.with_alpha(0.8)),
                         )],
                     ));
-                    cell(
-                        line,
-                        &row.score.kills.to_string(),
-                        20.0,
-                        color,
-                        px(NUMBER),
-                        false,
-                    );
-                    if lives {
-                        cell(
-                            line,
-                            &row.score.lives.to_string(),
-                            20.0,
-                            color,
-                            px(NUMBER),
-                            false,
-                        );
+                    let lives = lives.then_some(row.score.lives);
+                    let numbers = [Some(row.score.points), Some(row.score.kills), lives];
+                    for number in numbers.into_iter().flatten() {
+                        cell(line, &number.to_string(), 20.0, color, px(NUMBER), false);
                     }
                 });
             }
@@ -228,19 +221,19 @@ fn show_vote(board: &mut ChildSpawnerCommands, ballot: &Ballot, mine: Option<usi
         .spawn((clear, line, BorderColor::all(DIM)))
         .with_children(|header| {
             cell(header, "NEXT MAP", 18.0, CYAN, Val::Auto, true);
-            cell(
-                header,
-                "Press a number to vote",
-                15.0,
-                PALE,
-                Val::Auto,
-                false,
-            );
+            let last = ballot.choices.len().min(MOST_CHOICES);
+            let how = match ballot.takes_keys() {
+                // They know how now.
+                _ if mine.is_some() => String::new(),
+                true => format!("Press a number, or type /1 to /{last}"),
+                false => format!("Type /1 to /{last}"),
+            };
+            cell(header, &how, 15.0, PALE, Val::Auto, false);
         });
     // Whoever hosts decides how many there are, and may be a stranger.
     let choices = || ballot.choices.iter().take(MOST_CHOICES).enumerate();
     let most = choices().map(|(_, it)| it.votes).max().unwrap_or_default();
-    let longest = choices().map(|(_, it)| it.title.chars().count()).max();
+    let longest = choices().map(|(_, it)| it.describe().chars().count()).max();
     let boxes = choices().count() <= 5 && longest <= Some(10);
     let short = longest <= Some(12);
     let (columns, size) = if short { (3.0, 14.0) } else { (2.0, 12.0) };
@@ -251,7 +244,8 @@ fn show_vote(board: &mut ChildSpawnerCommands, ballot: &Ballot, mine: Option<usi
         ..default()
     };
     board.spawn(row).with_children(|row| {
-        for (i, Choice { title, votes }) in choices() {
+        for (i, choice) in choices() {
+            let Choice { votes, .. } = choice;
             let picked = mine == Some(i);
             let mut node = Node {
                 flex_grow: 1.0,
@@ -293,7 +287,7 @@ fn show_vote(board: &mut ChildSpawnerCommands, ballot: &Ballot, mine: Option<usi
                 let number = if boxes { 20.0 } else { size };
                 let key = if picked { CYAN } else { PALE };
                 line((i + 1).to_string(), number, key, false);
-                line(title.to_string(), size, Color::WHITE, false);
+                line(choice.describe(), size, Color::WHITE, false);
                 let count = match votes {
                     0 => "-".into(),
                     _ if !boxes => votes.to_string(),

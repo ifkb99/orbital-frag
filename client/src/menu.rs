@@ -82,7 +82,10 @@ const KEY_LINES: [(&[Action], &str); 11] = [
         "roll, with the boots off",
     ),
     (&[Action::Scores], "scores"),
-    (&[Action::Chat], "chat; /mute NAME hides someone"),
+    (
+        &[Action::Chat],
+        "chat; /rtv asks for another map, /help lists more",
+    ),
 ];
 
 /// Before those, in the time trial.

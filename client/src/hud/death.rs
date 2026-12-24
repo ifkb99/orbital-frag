@@ -255,6 +255,7 @@ mod tests {
                 damage: 50.0,
                 killed: true,
                 lost,
+                reward: None,
             };
             describe(&event, me, name, health)
         };

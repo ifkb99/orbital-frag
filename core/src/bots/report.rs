@@ -21,6 +21,7 @@ use bevy::{platform::collections::HashMap, prelude::*, time::TimeUpdateStrategy}
 use super::{
     Bot,
     fighter::{Habit, Skill},
+    planner::{Never, Planner},
     senses::Senses,
 };
 use crate::{
@@ -52,19 +53,19 @@ const LULL: f32 = 10.0;
 
 /// Somebody hurt, as it happened.
 #[derive(Debug, Clone)]
-struct Wound {
-    tick: u32,
-    victim: Entity,
-    attacker: Option<Entity>,
-    weapon: Option<Weapon>,
-    killed: bool,
-    lost: bool,
-    victim_at: Vec3,
-    attacker_at: Option<Vec3>,
+pub struct Wound {
+    pub tick: u32,
+    pub victim: Entity,
+    pub attacker: Option<Entity>,
+    pub weapon: Option<Weapon>,
+    pub killed: bool,
+    pub lost: bool,
+    pub victim_at: Vec3,
+    pub attacker_at: Option<Vec3>,
 }
 
 impl Wound {
-    fn by_another(&self) -> bool {
+    pub fn by_another(&self) -> bool {
         self.attacker.is_some_and(|it| it != self.victim)
     }
 }
@@ -242,14 +243,14 @@ fn standing_still_for_long_is_being_stuck() {
 
 /// How bots got stuck, and where.
 #[derive(Debug, Clone)]
-struct Stuck {
-    place: String,
-    seconds: f32,
+pub struct Stuck {
+    pub place: String,
+    pub seconds: f32,
 }
 
 /// A bot of a mixed match, and what it did besides killing and dying.
 #[derive(Debug, Clone)]
-struct Cast {
+pub struct Cast {
     who: Entity,
     level: &'static str,
     habit: Habit,
@@ -261,33 +262,35 @@ struct Cast {
 
 /// Everything about one match.
 #[derive(Default)]
-struct Record {
+pub struct Record {
     /// Seconds of playing.
-    length: f32,
+    pub length: f32,
     /// Or else they ran out of time.
-    last_one_standing: bool,
-    never_ended: bool,
-    wounds: Vec<Wound>,
-    began_at: u32,
-    rate: f64,
-    alive: f32,
-    seeing: f32,
-    stretches: Vec<f32>,
-    first_sight: Vec<f32>,
-    stuck: Vec<Stuck>,
+    pub last_one_standing: bool,
+    pub never_ended: bool,
+    pub wounds: Vec<Wound>,
+    pub began_at: u32,
+    pub rate: f64,
+    pub alive: f32,
+    pub seeing: f32,
+    pub stretches: Vec<f32>,
+    pub first_sight: Vec<f32>,
+    pub stuck: Vec<Stuck>,
     /// Seconds alive, by region and by structure.
-    regions: HashMap<String, f32>,
-    pieces: Vec<f32>,
+    pub regions: HashMap<String, f32>,
+    pub pieces: Vec<f32>,
     /// Of every kind of item, at each of its places.
-    items_taken: [Vec<u32>; 4],
-    tallies: Vec<crate::tally::Tally>,
-    scores: Vec<(String, Score)>,
+    pub items_taken: [Vec<u32>; 4],
+    pub tallies: Vec<crate::tally::Tally>,
+    pub scores: Vec<(String, Score)>,
     /// When levels and habits are mixed.
-    cast: Vec<Cast>,
+    pub cast: Vec<Cast>,
+    /// In the order they joined.
+    pub players: Vec<Entity>,
 }
 
 impl Record {
-    fn seconds(&self, tick: u32) -> f32 {
+    pub fn seconds(&self, tick: u32) -> f32 {
         (f64::from(tick.saturating_sub(self.began_at)) / self.rate) as f32
     }
 }
@@ -300,11 +303,42 @@ fn cast(seed: u64, bot: usize) -> (Skill, Habit) {
     (level, Habit::ALL[slot % Habit::ALL.len()])
 }
 
-/// One match. With all bots of the middle level and without habits, unless `mixed`.
+/// One match on the first map. With all bots of the middle level and without habits, unless
+/// `mixed`.
 fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
     let mut tuning = tuning.clone();
     tuning.cover = cover.into();
-    let map = Map::default();
+    let minds: Vec<Mind> = (0..PLAYERS)
+        .map(|i| {
+            let (skill, habit) = match mixed {
+                true => cast(seed, i),
+                false => (Skill::MIDDLE, Habit::None),
+            };
+            Mind {
+                skill,
+                habit,
+                never: Never::default(),
+                drifting: 0.0,
+            }
+        })
+        .collect();
+    play_on(&Map::default(), seed, &tuning, &minds, mixed)
+}
+
+/// What one of the bots is like.
+#[derive(Debug, Clone, Copy)]
+pub struct Mind {
+    pub skill: Skill,
+    pub habit: Habit,
+    pub never: Never,
+    /// In place of [`Tricks::drifting`](super::planner::Tricks::drifting).
+    pub drifting: f32,
+}
+
+/// One match between these. `mixed` also notes who did what.
+pub fn play_on(map: &Map, seed: u64, tuning: &Tuning, minds: &[Mind], mixed: bool) -> Record {
+    let (map, tuning) = (map.clone(), tuning.clone());
+    let cover = tuning.cover.round() as u8;
     let rate = TickRate::closest_to(tuning.tick_rate);
     let dt = rate.tick_length().as_secs_f32();
     let mut app = App::new();
@@ -337,7 +371,7 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
         .insert(Phase::Waiting);
     app.update();
     let world = app.world_mut();
-    for _ in 0..PLAYERS {
+    for _ in minds {
         world.run_system_cached(host::add_bot).unwrap();
     }
     world.flush();
@@ -346,15 +380,12 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
         .iter(world)
         .collect();
     bots.sort();
-    for (i, bot) in bots.iter().enumerate() {
-        let (skill, habit) = cast(seed, i);
+    for (i, (bot, mind)) in bots.iter().zip(minds).enumerate() {
         let seed = seed * 101 + i as u64;
         let mut bot = world.entity_mut(*bot);
-        if mixed {
-            bot.insert(super::mind_of(seed, skill, habit));
-        } else {
-            bot.insert(super::mind(seed));
-        }
+        bot.insert(super::mind_of(seed, mind.skill, mind.habit));
+        let mut planner = bot.get_mut::<Planner>().unwrap();
+        (planner.never, planner.drifting) = (mind.never, mind.drifting);
     }
 
     let places = Places::new(&map, cover);
@@ -362,6 +393,7 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
         rate: rate.per_second(),
         pieces: vec![0.0; places.pieces.len()],
         items_taken: Item::ALL.map(|it| vec![0; map.places(it).len()]),
+        players: bots,
         ..default()
     };
     let mut people: HashMap<Entity, Someone> = HashMap::default();
@@ -508,7 +540,7 @@ fn play(seed: u64, cover: u8, tuning: &Tuning, mixed: bool) -> Record {
 }
 
 /// The value that this part of them is below, such as 0.5 for the median.
-fn part(values: &[f32], part: f32) -> f32 {
+pub fn part(values: &[f32], part: f32) -> f32 {
     if values.is_empty() {
         return f32::NAN;
     }
@@ -591,7 +623,7 @@ impl Version {
     }
 }
 
-fn number(name: &str, default: f32) -> f32 {
+pub fn number(name: &str, default: f32) -> f32 {
     std::env::var(name)
         .ok()
         .and_then(|it| it.parse().ok())
@@ -691,7 +723,7 @@ fn header(report: &mut String, first: &str, versions: &[Version]) {
     writeln!(report, "|---|{}", "---|".repeat(versions.len())).unwrap();
 }
 
-fn percent(part: f32, whole: f32) -> String {
+pub fn percent(part: f32, whole: f32) -> String {
     if whole <= 0.0 {
         "–".into()
     } else {

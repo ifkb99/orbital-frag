@@ -72,6 +72,8 @@ pub struct Tuning {
     pub armor_most: f32,
     pub armor_pack_delay: f32,
     pub lives: f32,
+    pub life_points: f32,
+    pub streak_points: f32,
     pub bots: f32,
     pub bot_mode: f32,
     pub bot_level: f32,
@@ -147,6 +149,8 @@ impl Default for Tuning {
             armor_most: 50.0,
             armor_pack_delay: 30.0,
             lives: 20.0,
+            life_points: 50.0,
+            streak_points: 25.0,
             bots: 4.0,
             bot_mode: 0.0,
             bot_level: 2.0,
@@ -359,8 +363,14 @@ impl Tuning {
                 "Seconds until an armor pack is back after someone took it."),
             setting(MATCH, "lives", 0.0..=50.0, &mut self.lives,
                 "How often you can die before you're out, from the next match on. Once only one is\n\
-                 left, it's over, and the most kills win. 0 means no matches, just fighting\n\
+                 left, it's over, and the most points win. 0 means no matches, just fighting\n\
                  without an end."),
+            setting(MATCH, "life_points", 0.0..=100.0, &mut self.life_points,
+                "Points for each life you have left. A kill is 100. The more, the more it pays to\n\
+                 be careful. 0 means that only kills count."),
+            setting(MATCH, "streak_points", 0.0..=100.0, &mut self.streak_points,
+                "What each kill since you last died adds to the next one. With 25, they're worth\n\
+                 100, 125, 150 and so on. 0 means that streaks don't count."),
             setting(MATCH, "bots", 0.0..=8.0, &mut self.bots,
                 "How many bots play on a server without a window, while anyone is there. They\n\
                  all go when nobody is left. 0 means none. Whoever hosts from the game's menu\n\
@@ -382,7 +392,7 @@ impl Tuning {
                  going sooner, and fewer that a slow computer keeps up. 1 suits the smallest ones."),
             setting(MATCH, "match_minutes", 0.0..=30.0, &mut self.match_minutes,
                 "How long a match lasts at most, from the next one on. Then whoever has the most\n\
-                 kills wins, and after that the most lives. 0 means no limit."),
+                 points wins. 0 means no limit."),
             setting(MATCH, "countdown", 0.0..=30.0, &mut self.countdown,
                 "Seconds to warm up once there are two players, before the match starts."),
             setting(MATCH, "results_delay", 0.0..=60.0, &mut self.results_delay,

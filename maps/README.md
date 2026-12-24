@@ -31,6 +31,8 @@ to start.
 - **Limits:** 1 to 20 asteroids with a radius of 3 to 200 m, at least 8 places to start, and 500 other things in all.
 - **Weak computers** have to be able to play it too. The game's own maps have 10 to 60 structures.
 - **Bots** need nothing from the map to find their way around.
+- **A map for duels** says `players = 2` under its title, and 3 to 8 work too. Bots then only fill it up to that many, and it's not in the vote
+  when more people are there. If someone else joins, they can still play.
 - **The time trial** is always on Arch as it comes with the game, or times couldn't be compared.
 - **A map with the name of one of the game's own** takes its place, such as `settings/maps/shoal.toml`. For Arch, `map.toml`
   and `settings/map.toml` work too, if there's no `settings/maps/arch.toml`.

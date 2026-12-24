@@ -2,8 +2,9 @@
 //! closes it. What everyone says shows in the top right, above the kill feed, for a few
 //! seconds. The host passes lines on under the name it knows the sender by.
 //!
-//! `/mute NAME` stops showing what someone says, on this machine, until `/unmute NAME`.
-//! Other lines that start with `/` are kept for commands to the server.
+//! Lines that start with `/` are commands ([`HELP`]). This machine does what it can by itself,
+//! such as `/mute NAME`, and sends the others to the host (`pass_on_chat` in `host.rs`), who
+//! answers in the chat.
 
 use bevy::{
     input::{
@@ -23,13 +24,20 @@ use crate::{
     input::is_captured,
     keys::{self, Action},
     settings::LocalSettings,
+    vote::{self, Pick},
 };
+
+/// Every command there is, for `/help`.
+const HELP: &str = "\
+/rtv  ask for a vote on the map, also during a match
+/1 to /9  vote for a map
+/mute NAME, /unmute NAME  hide what they say";
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Typing>()
         .init_resource::<Muted>()
         .add_message::<Typed>()
-        .add_systems(Update, (send_lines, show_chat).chain());
+        .add_systems(Update, (send_lines, vote::vote, show_chat).chain());
 }
 
 /// The line being typed, while there is one. Then the keys are for typing, not for playing.
@@ -81,22 +89,18 @@ pub fn log() -> impl Bundle {
     )
 }
 
-pub fn spawn_draft(mut commands: Commands) {
-    commands.spawn((
+pub fn draft() -> impl Bundle {
+    (
         Draft,
         Text::default(),
         TextFont::from_font_size(18.0),
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
         Node {
-            position_type: PositionType::Absolute,
-            bottom: px(110),
-            left: percent(25),
-            width: percent(50),
             padding: UiRect::axes(px(8), px(4)),
             ..default()
         },
         Visibility::Hidden,
-    ));
+    )
 }
 
 /// Before the keys are read for playing, so that they can be kept from it. Runs with the
@@ -159,11 +163,12 @@ pub fn type_line(
     }
 }
 
-/// To the host, or for this machine if it starts with `/`.
+/// To the host, unless it's a command that this machine can do by itself.
 fn send_lines(
     mut typed: MessageReader<Typed>,
     mut connections: Query<&mut MessageSender<Say>, With<Client>>,
     mut muted: ResMut<Muted>,
+    mut picks: MessageWriter<Pick>,
     mut chat: MessageWriter<Chat>,
 ) {
     let mut tell = |text: String| {
@@ -174,21 +179,35 @@ fn send_lines(
         if let Some(command) = line.strip_prefix('/') {
             let (word, rest) = command.split_once(' ').unwrap_or((command, ""));
             let name = rest.trim();
-            match (word, name) {
+            match (word.to_lowercase().as_str(), name) {
+                ("help" | "?" | "", _) => {
+                    tell(HELP.into());
+                    continue;
+                }
                 ("mute", name) if !name.is_empty() => {
                     let lower = name.to_lowercase();
                     if !muted.0.contains(&lower) {
                         muted.0.push(lower);
                     }
                     tell(format!("Muted {name}. /unmute {name} to see them again."));
+                    continue;
                 }
                 ("unmute", name) if !name.is_empty() => {
                     muted.0.retain(|it| *it != name.to_lowercase());
                     tell(format!("You see what {name} says again."));
+                    continue;
                 }
-                _ => tell("There's /mute NAME and /unmute NAME, for now.".into()),
+                ("mute" | "unmute", _) => {
+                    tell(format!("Whom? For example: /{word} Ana"));
+                    continue;
+                }
+                (number, "") if number.bytes().all(|it| it.is_ascii_digit()) => {
+                    picks.write(Pick(number.parse().unwrap_or(0)));
+                    continue;
+                }
+                // The host knows more.
+                _ => {}
             }
-            continue;
         }
         let mut sent = false;
         for mut sender in &mut connections {
@@ -288,7 +307,7 @@ mod tests {
             .init_resource::<LocalSettings>()
             .add_message::<KeyboardInput>()
             .add_message::<Chat>()
-            .add_plugins(plugin)
+            .add_plugins((plugin, vote::plugin))
             .add_systems(PreUpdate, type_line);
         let mut cursor = CursorOptions::default();
         crate::input::set_captured(&mut cursor, true);
@@ -365,6 +384,52 @@ mod tests {
              You see what Ana 2 says again.\n\
              Ana 2: back"
         );
+    }
+
+    #[test]
+    fn commands_are_answered_and_not_said() {
+        let mut app = typing_app();
+        app.world_mut().spawn(log());
+        let ballot = |open| orbifrag_core::vote::Ballot {
+            open,
+            closes_at: Some(500),
+            choices: ["Arch", "Shoal"]
+                .map(|it| orbifrag_core::vote::Choice {
+                    title: it.to_owned().into(),
+                    ..default()
+                })
+                .into(),
+            ..default()
+        };
+        let mut answer = |line: &str, open: bool| {
+            let world = app.world_mut();
+            let shared = world.query::<&mut orbifrag_core::vote::Ballot>();
+            match { shared }.iter_mut(world).next() {
+                Some(mut it) => *it = ballot(open),
+                None => {
+                    world.spawn(ballot(open));
+                }
+            }
+            app.world_mut().write_message(Typed(line.into()));
+            app.update();
+            let mine = app.world().resource::<vote::MyVote>().0;
+            let mut logs = app.world_mut().query::<&mut ChatLog>();
+            let mut log = logs.single_mut(app.world_mut()).unwrap();
+            let lines: Vec<String> = log.0.drain(..).map(|it| it.0).collect();
+            (lines.join("|"), mine)
+        };
+        assert_eq!(answer("/help", false).0, HELP);
+        assert_eq!(answer("/HELP", false).0, HELP);
+        assert_eq!(answer("/mute", false).0, "Whom? For example: /mute Ana");
+        let none = "There's no vote right now. /rtv asks for one.";
+        assert_eq!(answer("/2", false), (none.into(), None));
+        let voted = "You voted for Shoal.";
+        assert_eq!(answer("/2", true), (voted.into(), Some(1)));
+        for wrong in ["/0", "/3", "/99999999999999999999"] {
+            assert_eq!(answer(wrong, true), ("Type /1 to /2.".into(), Some(1)));
+        }
+        // Up to the host, who isn't there.
+        assert_eq!(answer("/rtv", true).0, "Nobody hears you here.");
     }
 
     #[test]

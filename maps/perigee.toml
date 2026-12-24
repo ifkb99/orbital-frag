@@ -1,0 +1,79 @@
+# Perigee. A duel: one planet with three small moons, so low that the grapple reaches them.
+#
+# From a moon you see the whole belt below it, and everyone on it sees you. The poles are out
+# of sight of all three, and that's where the health is. The armor is on the moons. So you go
+# up to arm and down to heal, and whoever is up has to aim, while whoever is down has the
+# horizon. The moons don't see each other either: the planet is in between.
+#
+# To change it while playing: mkdir -p settings/maps && cp maps/perigee.toml settings/maps/
+# Then edit it there. maps/README.md says more.
+
+title = "Perigee"
+# Bots only fill it up to this many, and nobody can vote for it when more people are there.
+players = 2
+middle = [0, 0, 0]
+
+asteroids = [
+    { name = "Planet", position = [0, 0, 0], radius = 16, color = [0.22, 0.4, 0.36] },
+    { name = "Red moon", position = [0, 0, 42], radius = 6, color = [0.62, 0.24, 0.16] },
+    { name = "Blue moon", position = [36.4, 0, -21], radius = 6, color = [0.2, 0.32, 0.62] },
+    { name = "White moon", position = [-36.4, 0, -21], radius = 6, color = [0.6, 0.6, 0.56] },
+]
+
+# One after the other is always on the far side of the planet, because two who start a match
+# get two in a row.
+starts = [
+    { on = "Planet", at = [35, 60] },
+    { on = "Planet", at = [-35, -120] },
+    { on = "Planet", at = [35, 180] },
+    { on = "Planet", at = [-35, 0] },
+    { on = "Planet", at = [35, -60] },
+    { on = "Planet", at = [-35, 120] },
+    { on = "Planet", at = [62, 0] },
+    { on = "Planet", at = [-62, 180] },
+]
+
+structures = [
+    # A ring around each pole.
+    { cover = 1, kind = "block", on = "Planet", at = [66, 60], turn = 0, size = [5, 3, 1.2] },
+    { cover = 1, kind = "block", on = "Planet", at = [66, 180], turn = 0, size = [5, 3, 1.2] },
+    { cover = 1, kind = "block", on = "Planet", at = [66, -60], turn = 0, size = [5, 3, 1.2] },
+    { cover = 1, kind = "block", on = "Planet", at = [-66, 0], turn = 0, size = [5, 3, 1.2] },
+    { cover = 1, kind = "block", on = "Planet", at = [-66, 120], turn = 0, size = [5, 3, 1.2] },
+    { cover = 1, kind = "block", on = "Planet", at = [-66, -120], turn = 0, size = [5, 3, 1.2] },
+    # Roofs on the belt, between the moons.
+    { cover = 1, kind = "arch", on = "Planet", at = [0, 60], turn = 90, size = [6, 4.5, 2.5] },
+    { cover = 1, kind = "arch", on = "Planet", at = [0, 180], turn = 90, size = [6, 4.5, 2.5] },
+    { cover = 1, kind = "arch", on = "Planet", at = [0, -60], turn = 90, size = [6, 4.5, 2.5] },
+    # Right below each moon, to climb and to hide behind.
+    { cover = 1, kind = "pillar", on = "Planet", at = [0, 0], size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "pillar", on = "Planet", at = [0, 120], size = [2.4, 6, 2.4] },
+    { cover = 1, kind = "pillar", on = "Planet", at = [0, -120], size = [2.4, 6, 2.4] },
+]
+
+# Out of sight of every moon, or on the far side of the one without armor.
+health = [
+    { on = "Planet", at = [90, 0] },
+    { on = "Planet", at = [-90, 0] },
+    { on = "White moon", at = [0, -120] },
+]
+
+# On top of the moons, where everyone sees whoever takes it.
+armor = [
+    { on = "Red moon", at = [60, 0] },
+    { on = "Blue moon", at = [-60, 120] },
+]
+
+pak_charge = [
+    { on = "White moon", at = [60, -120] },
+]
+
+pak_refill = [
+    { on = "Planet", at = [0, 60], height = 4.5 },
+]
+
+# For practising alone.
+dummies = [
+    { on = "Planet", at = [35, 30] },
+    { on = "Red moon", at = [80, 0] },
+]
