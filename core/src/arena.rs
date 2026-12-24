@@ -8,10 +8,10 @@ use crate::{
     grapple::Grapple,
     ground::Ground,
     map::{AsteroidSpec, Built, MOST_COVER, Map, MapTrouble},
+    maps::Atlas,
     player::{Footing, Player, RADIUS, SpawnPoint},
     rules, shapes,
     tuning::Tuning,
-    vote::Atlas,
 };
 
 pub fn plugin(app: &mut App) {

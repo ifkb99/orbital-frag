@@ -17,7 +17,6 @@ use orbifrag_core::{
     logging,
     recording::{self, Recorder},
     tokens::{self, Key, Tokens},
-    vote::MAPS,
 };
 
 use doorman::Doorman;
@@ -118,8 +117,6 @@ fn one_room(options: Options) -> Result<Run, String> {
         return Err("only the doorman can open a room".into());
     };
     let address = read_address(address)?;
-    let map = (MAPS.iter().position(|it| it.name == map))
-        .ok_or_else(|| format!("there's no map called {map}"))?;
     let server = DedicatedServer {
         port: options.port,
         browsers: Some(Browsers {
@@ -128,7 +125,7 @@ fn one_room(options: Options) -> Result<Run, String> {
         }),
         trouble: options.trouble,
         key: room::read_key()?,
-        map,
+        map: Some(map.into()),
     };
     Ok(Run::Room(name.into(), server))
 }
@@ -153,6 +150,7 @@ fn server(options: Options) -> Result<Run, String> {
             let ServerOnly {
                 rooms: limits,
                 record_matches,
+                maps,
             } = ServerOnly::load();
             let recorded = record_matches > 0;
             if limits.max > 1 {
@@ -162,6 +160,7 @@ fn server(options: Options) -> Result<Run, String> {
                     trouble,
                     limits,
                     recorded,
+                    maps,
                 }));
             }
             Some(Browsers {
@@ -194,6 +193,6 @@ fn server(options: Options) -> Result<Run, String> {
         browsers,
         trouble,
         key,
-        map: 0,
+        map: None,
     }))
 }

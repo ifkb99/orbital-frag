@@ -31,6 +31,7 @@ use orbifrag_core::{
     host::{self, DedicatedServer, MOST_PLAYERS, own_address},
     items::{Item, Items},
     map::{Built, FOR_TESTS, Map, Place},
+    maps,
     net::{
         Chat, ConnectionStatus, Introduction, IntroductionChannel, Say, SayChannel, Trouble,
         shots_differ,
@@ -43,7 +44,7 @@ use orbifrag_core::{
     simulation::{CurrentTick, STEPS, Simulation},
     tokens::Tokens,
     tuning::Tuning,
-    vote::{Ballot, MAPS},
+    vote::Ballot,
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
 };
@@ -180,7 +181,7 @@ fn server(port: u16, browsers: Option<Browsers>, trouble: Trouble) -> App {
         browsers,
         trouble,
         key: default(),
-        map: 0,
+        map: None,
     })
 }
 
@@ -2134,7 +2135,7 @@ fn only_those_with_a_ticket_get_in() {
         browsers: None,
         trouble: default(),
         key: tokens.key(),
-        map: 0,
+        map: None,
     });
     let with = |ticket| Mode::Join {
         host,
@@ -2208,7 +2209,7 @@ fn a_room_starts_on_its_map_and_says_goodbye() {
         browsers: None,
         trouble: default(),
         key: default(),
-        map: 2,
+        map: Some("leviathan".into()),
     });
     let host = (Ipv4Addr::LOCALHOST, port).into();
     let mut game = Match {
@@ -2224,9 +2225,9 @@ fn a_room_starts_on_its_map_and_says_goodbye() {
     game.run(0.5);
     for machine in &mut game.machines {
         let world = machine.world_mut();
-        assert_eq!(*world.resource::<Map>(), MAPS[2].read());
+        assert_eq!(*world.resource::<Map>(), maps::built_in()[2].map);
         let ballot = world.query::<&Ballot>().single(world).unwrap();
-        assert_eq!(ballot.title(), MAPS[2].title);
+        assert_eq!(&*ballot.title, "Leviathan");
     }
 
     let anyone = |game: &mut Match| {
@@ -2729,13 +2730,14 @@ fn a_whole_match_goes_the_same_for_everyone() {
     }
 }
 
-/// Everyone votes while the results show, on a bad connection, and one of them leaves.
+/// Everyone votes while the results show, on a bad connection, and one of them leaves. The map
+/// that wins is one that only the host has.
 #[test]
 fn everyone_votes_for_the_next_map() {
     use lightyear::prelude::{Client, MessageSender};
     use orbifrag_core::{
         net::{Vote, VoteChannel},
-        vote::{Ballot, MAPS},
+        vote::Ballot,
     };
 
     let mut game = Match::new(false, 3, BAD_WIFI);
@@ -2750,7 +2752,19 @@ fn everyone_votes_for_the_next_map() {
             sender.send::<VoteChannel>(Vote { map });
         }
     };
+    let votes = |ballot: &Ballot| -> Vec<u8> { ballot.choices.iter().map(|it| it.votes).collect() };
     let own = test_map();
+    let pit = maps::built_in().remove(1).map;
+    let folder = std::env::temp_dir().join(format!("orbifrag-vote-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join(maps::FOLDER)).unwrap();
+    let text = "title = \"The Pit\"\n".to_owned() + include_str!("../../maps/slingshot.toml");
+    let text = text.replacen("title = \"Slingshot\"\n", "", 1);
+    std::fs::write(folder.join(maps::FOLDER).join("pit.toml"), text).unwrap();
+    std::fs::write(folder.join("map.toml"), orbifrag_core::map::FOR_TESTS).unwrap();
+    let world = game.machines[0].world_mut();
+    world.insert_resource(maps::Files::new(&folder, vec![]));
+    world.run_system_cached(maps::follow_files).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
     game.machines[0].insert_resource(Tuning {
         lives: 1.0,
         countdown: 1.5,
@@ -2765,35 +2779,37 @@ fn everyone_votes_for_the_next_map() {
     });
     vote(&mut game, 1, 3);
     game.run(0.3);
-    assert_eq!(ballot(&mut game, 0), Ballot::default());
+    let early = ballot(&mut game, 0);
+    assert_eq!((&*early.title, early.choices), ("Arch", vec![]));
     for name in ["Player 1", "Player 2", "Player 3"] {
         game.place(name, Vec3::Y * 5000.0, Vec3::ZERO);
     }
     game.run_until("the vote everywhere", |game| {
         (0..4).all(|i| ballot(game, i).open)
     });
-    vote(&mut game, 0, 1);
+    let last = ballot(&mut game, 3).choices.pop().unwrap();
+    assert_eq!((&*last.title, last.votes), ("The Pit", 0));
+    vote(&mut game, 0, 5);
     vote(&mut game, 1, 2);
     vote(&mut game, 2, 2);
     vote(&mut game, 3, 200);
     game.run_until("the votes", |game| {
-        (0..4).all(|i| ballot(game, i).votes == [0, 1, 2, 0, 0])
+        (0..4).all(|i| votes(&ballot(game, i)) == [0, 0, 2, 0, 0, 1])
     });
     // Someone changes their mind, and someone leaves.
-    vote(&mut game, 1, 1);
+    vote(&mut game, 1, 5);
     let mut switch = game.machines[2].world_mut().resource_mut::<Switch>();
     switch.to(Mode::Menu);
     game.run_until("the change", |game| {
         [0, 1, 3]
             .iter()
-            .all(|i| ballot(game, *i).votes == [0, 2, 0, 0, 0])
+            .all(|i| votes(&ballot(game, *i)) == [0, 0, 0, 0, 0, 2])
     });
-    let slingshot = MAPS[1].read();
     game.run_until("the new map everywhere", |game| {
         [0, 1, 3].iter().all(|i| {
             let ballot = ballot(game, *i);
             let map = game.machines[*i].world().resource::<Map>();
-            !ballot.open && ballot.playing == 1 && *map == slingshot
+            !ballot.open && &*ballot.title == "The Pit" && *map == pit
         })
     });
     game.run_until("the next match", |game| {
@@ -2812,7 +2828,7 @@ fn everyone_votes_for_the_next_map() {
     for name in &names {
         for i in [0, 1, 3] {
             let at = game.get::<Position>(i, name).unwrap().0;
-            let near = (0..slingshot.starts.len()).map(|n| slingshot.start(n).distance(at));
+            let near = (0..pit.starts.len()).map(|n| pit.start(n).distance(at));
             let off = near.fold(f32::MAX, f32::min);
             assert!(off < 0.5, "{name} is {off} m from a start on {i}");
         }
@@ -2876,7 +2892,7 @@ fn everyone_who_joins_hears_once_that_matches_are_recorded() {
             browsers: None,
             trouble: default(),
             key: default(),
-            map: 0,
+            map: None,
         },
         Recorder {
             folder: folder.clone(),

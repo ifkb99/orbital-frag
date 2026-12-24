@@ -31,11 +31,11 @@ use crate::{
     rules::{self, Absent, Phase, Practice, Score},
     simulation::{CurrentTick, TickRate},
     tuning::Tuning,
-    vote::{self, Ballot},
+    vote::{self, Ballot, Offered},
     weapons::{Exploded, Shot},
 };
 #[cfg(not(target_family = "wasm"))]
-use crate::{browsers::Browsers, net::ConnectionStatus};
+use crate::{browsers::Browsers, maps::Atlas, net::ConnectionStatus};
 
 /// Every map has at least this many places to start from.
 pub const MOST_PLAYERS: usize = 8;
@@ -49,8 +49,8 @@ pub struct DedicatedServer {
     pub trouble: Trouble,
     /// For the tickets that `tokens.rs` hands out. All zeros lets anyone in.
     pub key: Key,
-    /// Which of [`vote::MAPS`] comes first.
-    pub map: usize,
+    /// The name of the map that comes first, if it isn't the first one (`maps.rs`).
+    pub map: Option<String>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -62,7 +62,7 @@ impl Plugin for DedicatedServer {
             trouble: self.trouble,
             key: self.key,
         };
-        let first = self.map;
+        let first = self.map.clone();
         app.insert_resource(Dedicated)
             .add_plugins((
                 crate::windowless::plugin,
@@ -71,10 +71,16 @@ impl Plugin for DedicatedServer {
                 crate::game,
             ))
             .add_systems(Startup, move |world: &mut World| {
-                // Only now, as the map file has been read, which is about the first one.
-                world.resource_scope(|world, mut atlas: Mut<vote::Atlas>| {
-                    atlas.switch(first, &mut world.resource_mut::<Map>());
-                });
+                // Only now, as the map files have been read.
+                if let Some(first) = &first {
+                    world.resource_scope(|world, mut atlas: Mut<Atlas>| {
+                        match atlas.position(first) {
+                            Some(first) => atlas.switch(first, &mut world.resource_mut::<Map>()),
+                            // Its file may be gone in the meantime. Any map is better than none.
+                            None => warn!("There's no map called {first}"),
+                        }
+                    });
+                }
                 open(world, host);
             });
         if let Some(browsers) = self.browsers.clone() {
@@ -169,7 +175,7 @@ pub fn open(world: &mut World, host: Host) -> Entity {
         SharedTuning(tuning),
         SharedMap(map),
         Phase::Waiting,
-        Ballot::default(),
+        (Ballot::default(), Offered::default()),
         Items::default(),
         Replicate::to_clients(NetworkTarget::All),
     ));

@@ -13,16 +13,16 @@ use lightyear::{
 use crate::{
     bots::Bot,
     combat::Referee,
-    config,
     host::{MOST_PLAYERS, clean_line},
     map::Map,
+    maps::{self, Atlas, Files},
     net::{Chat, ChatChannel, Farewell},
     pace::Pace,
     player::Player,
     rules::{Absent, Phase, Practice, Restart, Score},
     simulation::CurrentTick,
     tuning::Tuning,
-    vote::{Atlas, Ballot, MAPS},
+    vote::Ballot,
 };
 
 pub const HELP: &str = "\
@@ -32,7 +32,7 @@ Commands:
   restart       starts a new match, without results for this one
   map           which maps there are
   map NAME      a new match on that map, such as: map slingshot
-  map file      reads the map file again. It also does that whenever it's saved.
+  map file      reads the map files again. It also does that whenever they're saved.
   say TEXT      tells everyone, in the chat
   settings      every setting and its value
   NAME          a setting's value and what it does, such as: bots
@@ -68,8 +68,8 @@ fn answer(world: &mut World, line: &str) -> String {
         ("kick", "") => "Kick whom? status lists who's there.".into(),
         ("kick", name) => kick(world, name),
         ("restart", "") => restart(world),
-        ("map", "") => maps(world),
-        ("map", "file") => config::reload_map(world),
+        ("map", "") => list_maps(world),
+        ("map", "file") => maps::reload(world),
         ("map", name) => go_to(world, name),
         ("say", "") => "Say what?".into(),
         ("say", text) => say(world, text),
@@ -130,7 +130,7 @@ fn status(world: &mut World) -> String {
     }
     rows.sort();
     let width = rows.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
-    let map = MAPS[world.resource::<Atlas>().playing()].title;
+    let map = &world.resource::<Atlas>().playing().label.title;
     let mut text = format!(
         "Match: {phase}\nMap: {map}\nPlayers: {} of {MOST_PLAYERS}",
         rows.len()
@@ -222,20 +222,35 @@ fn restart(world: &mut World) -> String {
     }
 }
 
-fn maps(world: &mut World) -> String {
-    let playing = world.resource::<Atlas>().playing();
-    let names = MAPS.iter().enumerate().map(|(i, map)| {
-        let on = if i == playing { " (on now)" } else { "" };
-        format!("  {}{on}", map.name)
-    });
-    let names: Vec<String> = names.collect();
-    format!("Maps:\n{}\nmap NAME goes to one.", names.join("\n"))
+fn list_maps(world: &mut World) -> String {
+    let atlas = world.resource::<Atlas>();
+    let on = &atlas.playing().label.name;
+    let mut lines = vec!["Maps:".to_owned()];
+    for (map, in_vote) in atlas.maps() {
+        let mut line = format!("  {}", map.label.name);
+        if let Some(author) = &map.author {
+            line += &format!(", by {author}");
+        }
+        if map.label.name == *on {
+            line += " (on now)";
+        }
+        if !in_vote {
+            line += " (not in the vote)";
+        }
+        lines.push(line);
+    }
+    lines.push("map NAME goes to one.".into());
+    // Only in tests, there are no files.
+    if let Some(files) = world.get_resource::<Files>() {
+        lines.extend(files.problems());
+    }
+    lines.join("\n")
 }
 
 /// The match starts again there, without waiting for a vote.
 fn go_to(world: &mut World, name: &str) -> String {
-    let name = name.to_lowercase().replace([' ', '-'], "_");
-    let Some(to) = MAPS.iter().position(|it| it.name == name) else {
+    let place = maps::name(name).and_then(|it| world.resource::<Atlas>().position(&it));
+    let Some(to) = place else {
         return format!("There's no map called {name}. map lists them.");
     };
     world.resource_scope(|world, mut atlas: Mut<Atlas>| {
@@ -247,7 +262,8 @@ fn go_to(world: &mut World, name: &str) -> String {
         ballot.open = false;
     }
     let restarted = restart(world);
-    format!("On to {}. {restarted}", MAPS[to].title)
+    let title = &world.resource::<Atlas>().playing().label.title;
+    format!("On to {title}. {restarted}")
 }
 
 fn say(world: &mut World, text: &str) -> String {
@@ -499,7 +515,7 @@ mod tests {
         }
         let world = app.world_mut();
         let map = world.resource::<Map>().clone();
-        assert_eq!(map, MAPS[4].read());
+        assert_eq!(map, maps::built_in()[4].map);
         assert!(run(world, "status").contains("Map: Two Worlds"));
         // Everyone is there, and nobody where someone else is.
         let mut places: Vec<Vec3> = (world.query_filtered::<&Position, With<Player>>())

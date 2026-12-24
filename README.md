@@ -55,7 +55,7 @@ orbifrag-server                        # desktop players, on UDP 5888
 orbifrag-server browsers PUBLIC_IP     # browsers too, on UDP 5889
 ```
 
-The rules are in `server.toml`, and the map in `map.toml`. [SERVER.md](SERVER.md) explains every setting, how to
+The rules are in `server.toml`, and [maps are files](maps/README.md) that anyone can make. [SERVER.md](SERVER.md) explains every setting, how to
 change them with a file of your own, and how to run the server with Docker. [deploy/README.md](deploy/README.md)
 describes the public server: how it's set up, and how a push to `main` deploys it.
 

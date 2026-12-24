@@ -27,9 +27,9 @@ services:
       - "5888-5895:5888-5895/udp"
     volumes:
       - browsers:/home/player/browsers
-      # Your own server.toml and map.toml, next to this file (SERVER.md in the repository).
+      # Your own server.toml and maps, next to this file (SERVER.md in the repository).
       # Only what's in them counts, over the ones in the image. Restart the server after
-      # changing server.toml; the map changes by itself.
+      # changing server.toml; maps are noticed by themselves.
       - ./settings:/home/player/settings:ro
       # Matches, if record_matches is 1 in server.toml. They have to outlive the container.
       - recordings:/home/player/recordings

@@ -74,7 +74,7 @@ each kind, and saving the settings from the game must keep the lines it doesn't 
 ### Maps and the vote
 
 All five are on offer: **Arch** (a working title for `map.toml`), Slingshot, Leviathan, Shoal and Two Worlds. They're built into the program, so that hosting from
-the game has them too. As before, `settings/map.toml` replaces Arch. The name stays out of `Map`, which decides which ghosts count.
+the game has them too. As before, `settings/map.toml` replaces Arch, and since 23 December files in `settings/maps/` join the list ([how](maps/README.md)). The name stays out of `Map`, which decides which ghosts count.
 
 The vote is the one in `MAPS.md`: during the 12 s of results, everyone picks a map with a key. Most votes win, and a tie is drawn. Bots don't vote. If nobody does, the
 next map in the list comes. The new one loads before the countdown. The map just played can be picked again.

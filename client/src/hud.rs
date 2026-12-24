@@ -387,7 +387,7 @@ fn update_situation(
     now: Res<CurrentTick>,
     ballot: Option<Single<&Ballot>>,
 ) {
-    let map = ballot.map_or("", |it| it.title());
+    let map = ballot.as_ref().map_or("", |it| &*it.title);
     let situation = match phase.as_deref() {
         // The menu is in the way.
         _ if !is_captured(&cursor) => String::new(),

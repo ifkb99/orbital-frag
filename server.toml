@@ -300,3 +300,12 @@ rooms_max = 4
 # take. No names, addresses or chat, and everyone who joins is told. SERVER.md says
 # how to look at them. They go after 30 days, or sooner above 200 MB together.
 record_matches = 0
+
+# ---- Maps ----
+
+# Which maps people vote for, and their order: when nobody votes, the next one
+# comes. The first one is where a server starts. Empty means all: arch, slingshot,
+# leviathan, shoal and two_worlds, and then every file in settings/maps/. For
+# example: ["slingshot", "my_map"] with a file settings/maps/my_map.toml. How to
+# make one: https://github.com/ifkb99/orbital-frag/tree/main/maps
+maps = []

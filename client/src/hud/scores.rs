@@ -10,7 +10,7 @@ use orbifrag_core::{
     rules::{self, Phase, Score},
     simulation::CurrentTick,
     trial::Trial,
-    vote::{Ballot, MAPS},
+    vote::{Ballot, Choice, MOST_CHOICES},
 };
 
 use super::seconds_until;
@@ -217,7 +217,8 @@ fn show(
         });
 }
 
-/// A box for each map, with its key and its votes.
+/// Each map with its key and its votes: in a box, or with many maps, three in a row, or with
+/// long titles, two. It can't be much higher than the boxes, or it would cover who won.
 fn show_vote(board: &mut ChildSpawnerCommands, ballot: &Ballot, mine: Option<usize>) {
     let (clear, mut line) = row_node(None);
     line.margin = UiRect::top(px(8));
@@ -236,47 +237,71 @@ fn show_vote(board: &mut ChildSpawnerCommands, ballot: &Ballot, mine: Option<usi
                 false,
             );
         });
+    // Whoever hosts decides how many there are, and may be a stranger.
+    let choices = || ballot.choices.iter().take(MOST_CHOICES).enumerate();
+    let most = choices().map(|(_, it)| it.votes).max().unwrap_or_default();
+    let longest = choices().map(|(_, it)| it.title.chars().count()).max();
+    let boxes = choices().count() <= 5 && longest <= Some(10);
+    let short = longest <= Some(12);
+    let (columns, size) = if short { (3.0, 14.0) } else { (2.0, 12.0) };
     let row = Node {
         column_gap: px(6),
+        row_gap: px(if short { 2 } else { 1 }),
+        flex_wrap: FlexWrap::Wrap,
         ..default()
     };
-    let most = ballot.votes.iter().copied().max().unwrap_or_default();
     board.spawn(row).with_children(|row| {
-        for (i, map) in MAPS.iter().enumerate() {
-            let (votes, picked) = (ballot.votes[i], mine == Some(i));
-            let leads = votes > 0 && votes == most;
+        for (i, Choice { title, votes }) in choices() {
+            let picked = mine == Some(i);
+            let mut node = Node {
+                flex_grow: 1.0,
+                flex_basis: px(0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                padding: UiRect::axes(px(2), px(3)),
+                border: UiRect::all(px(1)),
+                ..default()
+            };
+            if !boxes {
+                node.flex_grow = 0.0;
+                node.flex_basis = px((WIDTH - 2.0 * 21.0 - (columns - 1.0) * 6.0) / columns);
+                node.flex_direction = FlexDirection::Row;
+                node.column_gap = px(8);
+                node.padding = UiRect::axes(px(6), px(0));
+            }
             row.spawn((
-                Node {
-                    flex_grow: 1.0,
-                    flex_basis: px(0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(px(2), px(3)),
-                    border: UiRect::all(px(1)),
-                    ..default()
-                },
+                node,
                 BorderColor::all(if picked { CYAN } else { DIM.with_alpha(0.5) }),
                 BackgroundColor(CYAN.with_alpha(if picked { 0.18 } else { 0.0 })),
             ))
             .with_children(|card| {
-                let mut line = |text: String, size: f32, color: Color| {
+                let mut line = |text: String, size: f32, color: Color, last: bool| {
                     card.spawn((
                         Text::new(text),
+                        TextLayout::no_wrap(),
                         TextFont::from_font_size(size),
                         TextColor(color),
+                        Node {
+                            margin: UiRect {
+                                left: if last && !boxes { auto() } else { px(0) },
+                                ..default()
+                            },
+                            ..default()
+                        },
                     ));
                 };
-                line((i + 1).to_string(), 20.0, if picked { CYAN } else { PALE });
-                line(map.title.into(), 14.0, Color::WHITE);
-                line(
-                    match votes {
-                        0 => "-".into(),
-                        1 => "1 vote".into(),
-                        _ => format!("{votes} votes"),
-                    },
-                    14.0,
-                    if leads { CYAN } else { DIM },
-                );
+                let number = if boxes { 20.0 } else { size };
+                let key = if picked { CYAN } else { PALE };
+                line((i + 1).to_string(), number, key, false);
+                line(title.to_string(), size, Color::WHITE, false);
+                let count = match votes {
+                    0 => "-".into(),
+                    _ if !boxes => votes.to_string(),
+                    1 => "1 vote".into(),
+                    _ => format!("{votes} votes"),
+                };
+                let leads = *votes > 0 && *votes == most;
+                line(count, size, if leads { CYAN } else { DIM }, true);
             });
         }
     });

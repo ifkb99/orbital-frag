@@ -758,6 +758,17 @@ Again on 23 December 2026, at a cap of 60, in a small window drawn by the proces
 - **Doubt:** it may be too easy to find people, and too hard to get away.
 - **Later:** brighter where someone gained speed, from a blast, the pak or a kick, so that you can learn from how others move.
 
+## Maps in files (built, needs a try)
+
+Anyone can add maps without a new version of the game ([maps/README.md](maps/README.md), `core/src/maps.rs`).
+
+- Every `.toml` file in `settings/maps/` is a map, with a title and an author if it says so. The game's own five are still built in, and a file with the same name takes the place of one.
+- Only the host needs the files. The vote says what the maps are called, so it works with any map, in browsers too. This changed `PROTOCOL` to `..001b`, and new maps don't change it any more.
+- `maps` in `server.toml` picks which ones are in the vote, and their order. With more than nine, each vote is about the next nine, as there are nine number keys.
+- A mistake leaves out only that map, and says which file and line.
+- **No compression.** Maps are 4 to 12 kB as text, and 1.5 to 3.8 kB when they're sent, once for each map. bz2 would make them 0.6 to 1.3 kB, and what zip uses 0.6 to 1.5 kB, but then nobody could just open one. If maps ever have textures or sounds of their own, zip is the way, like Quake 3's `.pk3`.
+- **Later, if wanted:** a button to save the map of the server you're on.
+
 ## After that
 
 Play with friends and the first strangers, using the playtest guide in Phase 5. `IDEAS.md` has everything else, with how difficult it is.

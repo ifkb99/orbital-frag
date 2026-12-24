@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orbifrag_core::{config::RoomLimits, host::MOST_PLAYERS, tokens::EXPIRES_SECONDS, vote::MAPS};
+use orbifrag_core::{config::RoomLimits, host::MOST_PLAYERS, maps::Label, tokens::EXPIRES_SECONDS};
 
 /// Asteroids. A room keeps its name when it changes its map. There can't be more rooms than
 /// names.
@@ -52,8 +52,8 @@ enum State {
 #[derive(Debug)]
 pub struct Room {
     state: State,
-    /// Which of [`MAPS`] is on. After a crash, it starts again with this one.
-    pub map: usize,
+    /// Which one is on. After a crash, it starts again with this one.
+    pub map: Label,
     pub people: usize,
     pub bots: usize,
     started: Instant,
@@ -106,20 +106,28 @@ pub struct Rooms {
     limits: RoomLimits,
     /// As many as there can be at most.
     slots: Vec<Option<Room>>,
-    /// The next one to open starts with this map, unless another room plays it.
+    /// Those that people vote for, in their order. Never empty.
+    maps: Vec<Label>,
+    /// The next room to open starts with this one of them, unless another room plays it.
     next_map: usize,
 }
 
 impl Rooms {
     /// At least one room can open, whatever the settings say.
-    pub fn new(limits: RoomLimits) -> Self {
+    pub fn new(limits: RoomLimits, maps: Vec<Label>) -> Self {
         let max = limits.max.clamp(1, NAMES.len());
         let min = limits.min.min(max);
         Self {
             limits: RoomLimits { min, max },
             slots: (0..max).map(|_| None).collect(),
+            maps,
             next_map: 0,
         }
+    }
+
+    /// For rooms that open from now on. The others look at the files by themselves.
+    pub fn set_maps(&mut self, maps: Vec<Label>) {
+        self.maps = maps;
     }
 
     pub fn limits(&self) -> RoomLimits {
@@ -191,15 +199,16 @@ impl Rooms {
 
     fn open_another(&mut self, now: Instant) -> Option<Slot> {
         let slot = self.slots.iter().position(Option::is_none)?;
-        let in_turn = (0..MAPS.len()).map(|it| (self.next_map + it) % MAPS.len());
+        let mut in_turn = (0..self.maps.len()).map(|it| (self.next_map + it) % self.maps.len());
+        let is_free = |map: &usize| self.all().all(|(_, room)| room.map != self.maps[*map]);
+        // There may be fewer maps than a moment ago.
         let map = in_turn
-            .clone()
-            .find(|map| self.all().all(|(_, room)| room.map != *map))
-            .unwrap_or(self.next_map);
-        self.next_map = (map + 1) % MAPS.len();
+            .find(is_free)
+            .unwrap_or(self.next_map % self.maps.len());
+        self.next_map = map + 1;
         self.slots[slot] = Some(Room {
             state: State::Down { until: now },
-            map,
+            map: self.maps[map].clone(),
             people: 0,
             bots: 0,
             started: now,
@@ -258,7 +267,7 @@ impl Rooms {
     }
 
     /// What a room says about itself. That it says anything means that people can go there.
-    pub fn heard(&mut self, slot: Slot, people: usize, bots: usize, map: usize, now: Instant) {
+    pub fn heard(&mut self, slot: Slot, people: usize, bots: usize, map: Label, now: Instant) {
         let Some(Some(room)) = self.slots.get_mut(slot) else {
             return;
         };
@@ -309,6 +318,12 @@ mod tests {
         Duration::from_secs(seconds)
     }
 
+    fn maps(count: usize) -> Vec<Label> {
+        (0..count)
+            .map(|it| Label::new(&format!("map_{it}"), None))
+            .collect()
+    }
+
     /// Rooms, and a clock that only moves when it's told to.
     struct Trial {
         rooms: Rooms,
@@ -318,7 +333,7 @@ mod tests {
     impl Trial {
         fn new(min: usize, max: usize) -> Self {
             let mut trial = Self {
-                rooms: Rooms::new(RoomLimits { min, max }),
+                rooms: Rooms::new(RoomLimits { min, max }, maps(5)),
                 now: Instant::now(),
             };
             trial.go_on();
@@ -343,7 +358,7 @@ mod tests {
         }
 
         fn people(&mut self, slot: Slot, people: usize) {
-            let map = self.rooms.get(slot).unwrap().map;
+            let map = self.rooms.get(slot).unwrap().map.clone();
             self.rooms.heard(slot, people, 0, map, self.now);
         }
 
@@ -381,8 +396,26 @@ mod tests {
         assert_eq!(trial.open(), [0, 1, 2], "never more than the most");
         trial.people(1, 7);
         assert_eq!(trial.join(), Ok(1));
-        let maps = [0, 1, 2].map(|slot| trial.rooms.get(slot).unwrap().map);
-        assert_eq!(maps, [0, 1, 2], "each opens on the next map");
+        let on = |trial: &Trial, slot| trial.rooms.get(slot).unwrap().map.name.clone();
+        let names = [0, 1, 2].map(|slot| on(&trial, slot));
+        assert_eq!(names, ["map_0", "map_1", "map_2"], "each on the next map");
+    }
+
+    #[test]
+    fn rooms_open_on_the_maps_there_are_by_then() {
+        let mut trial = Trial::new(2, 4);
+        trial.rooms.set_maps(maps(1));
+        for people in [8, 8] {
+            trial.people(0, people);
+            trial.people(1, people);
+        }
+        assert_eq!(trial.join(), Ok(2));
+        assert_eq!(
+            trial.rooms.get(2).unwrap().map.name,
+            "map_0",
+            "the only one"
+        );
+        assert_eq!(trial.rooms.get(1).unwrap().map.name, "map_1", "still on");
     }
 
     #[test]
@@ -491,12 +524,14 @@ mod tests {
     #[test]
     fn a_crashed_room_comes_back_on_its_map() {
         let mut trial = Trial::new(1, 2);
-        trial.rooms.heard(0, 3, 2, 4, trial.now);
+        let fifth = maps(5).remove(4);
+        trial.rooms.heard(0, 3, 2, fifth.clone(), trial.now);
         trial.now += RAN_WELL;
         assert_eq!(trial.rooms.ended(0, trial.now), Some(Duration::ZERO));
         assert_eq!(trial.go_on(), [Todo::Start(0)]);
         let room = trial.rooms.get(0).unwrap();
-        assert_eq!((room.people, room.map, room.is_open()), (0, 4, true));
+        assert_eq!((room.people, room.is_open()), (0, true));
+        assert_eq!(room.map, fifth);
 
         // One that can't start is tried less and less often, and others take its place.
         let mut pauses = Vec::new();
@@ -517,7 +552,7 @@ mod tests {
     #[test]
     fn strange_limits_still_make_sense() {
         let limits = |min, max| {
-            let RoomLimits { min, max } = Rooms::new(RoomLimits { min, max }).limits();
+            let RoomLimits { min, max } = Rooms::new(RoomLimits { min, max }, maps(1)).limits();
             (min, max)
         };
         assert_eq!(limits(9, 4), (4, 4));

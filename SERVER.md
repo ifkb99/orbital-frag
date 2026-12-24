@@ -47,11 +47,16 @@ The server reads its files from the folder it was started in:
   it, and everyone in the match gets the new map.
 - `settings/server.toml`: your own changes on top of `server.toml`. Only the settings you put in it count, so it can
   be just a few lines, such as `bots = 2.0`.
+- `settings/maps/`: maps of your own, one file each. [How to make one](https://github.com/ifkb99/orbital-frag/tree/main/maps).
 - `settings/map.toml`: a map of your own, used instead of `map.toml`.
 
-After each match the players vote for the next map, among Arch, Slingshot, Leviathan, Shoal and Two Worlds. Arch is the one
-in `map.toml`, or in `settings/map.toml` if there is one; the others are built in. If nobody votes, the next one in that order
-comes. Saving a map file goes to that map right away, whichever is on.
+After each match the players vote for the next map, among Arch, Slingshot, Leviathan, Shoal, Two Worlds, and then those in
+`settings/maps/`. Arch is the one in `map.toml`, or in `settings/map.toml` if there is one; the others are built in. If nobody
+votes, the next one in that order comes. `maps` in `settings/server.toml` picks which ones are in the vote, and their order, such as
+`maps = ["my_map", "slingshot"]`. With more than nine, each vote is about the next nine.
+
+A new file in `settings/maps/` is in the vote from then on, without a restart. Saving a map that the server already has goes to it right
+away, whichever is on. A file with a mistake is left out, and the log and the `map` command say what's wrong with it.
 
 - `logs/`: what happened, one file each time the server starts. Rooms have a folder each, such as `logs/vesta/`.
 - `recordings/`: matches, if you ask for them, as explained below.
@@ -161,9 +166,9 @@ Without Docker, run `orbifrag-server command status` from the folder the server 
 | `status` | the match, who is in it with their ping, and how long ticks take |
 | `kick NAME` | removes someone. Their game says so, and everyone else is told. They can join again: there's no ban yet |
 | `restart` | a new match, without results for this one |
-| `map` | which maps there are, and which one is on |
+| `map` | which maps there are, which one is on, and what's wrong with map files |
 | `map NAME` | a new match on that map, such as `map slingshot`, without waiting for a vote |
-| `map file` | reads the map file again. It also does that by itself whenever it's saved |
+| `map file` | reads the map files again, and says what's wrong with them. It also does that by itself whenever one is saved |
 | `say TEXT` | tells everyone, in the chat, as `[server] TEXT` |
 | `settings` | every setting and its value |
 | `NAME` | a setting's value and what it does, such as `bots` |
