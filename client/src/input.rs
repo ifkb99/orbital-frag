@@ -113,9 +113,14 @@ fn notice_browser_release(
     *was_locked = locked;
 }
 
-/// Level, and facing the middle of things.
+/// Level, and facing the middle of things, or anywhere if that's right below or above.
 fn towards_the_middle(place: Vec3, up: Vec3, middle: Vec3) -> Quat {
-    let ahead = (middle - place).reject_from(up);
+    let way = middle - place;
+    let mut ahead = way.reject_from(up);
+    // Rounding always leaves a little, and that could point at the ground.
+    if ahead.length() < 0.01 * way.length().max(1.0) {
+        ahead = up.any_orthonormal_vector();
+    }
     Transform::default().looking_to(ahead, up).rotation
 }
 
@@ -262,6 +267,21 @@ mod tests {
         }
         app.update();
         app.world().resource::<Controls>().fire
+    }
+
+    #[test]
+    fn everyone_starts_out_looking_ahead() {
+        // Also on a map that is a single ball around its middle.
+        for middle in [Vec3::ZERO, Vec3::new(50.0, 20.0, -10.0)] {
+            for (latitude, longitude) in [(35.0_f32, 60.0_f32), (-35.0, -120.0), (62.0, 180.0)] {
+                let up = Quat::from_rotation_y(longitude.to_radians())
+                    * Quat::from_rotation_x(latitude.to_radians())
+                    * Vec3::Z;
+                let look = towards_the_middle(up * 16.9, up, middle);
+                let tilt = (look * Vec3::NEG_Z).dot(up);
+                assert!(tilt.abs() < 0.01, "{tilt} at {latitude}, {longitude}");
+            }
+        }
     }
 
     #[test]

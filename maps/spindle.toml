@@ -1,0 +1,74 @@
+# Spindle. A duel: one long asteroid, with two ways to fight on the same ground.
+#
+# Along it, the ground hardly curves: a long lane, where the better aim wins. Around it, the
+# ground falls away after a few steps: roll over the side and you're gone, and at 16 m/s you
+# fly. So every fight starts with the choice which way to turn. The health is at
+# both ends of the lane, and the armor is on two rocks beside it, too far for a jump with the
+# boots on.
+#
+# To change it while playing: mkdir -p settings/maps && cp maps/spindle.toml settings/maps/
+# Then edit it there. maps/README.md says more.
+
+title = "Spindle"
+middle = [0, 0, 0]
+
+asteroids = [
+    { name = "Spindle", position = [0, 0, 0], radius = 11, stretch = [3, 1, 1], color = [0.5, 0.3, 0.2] },
+    { name = "North bead", position = [0, 0, -35], radius = 5, color = [0.22, 0.4, 0.55] },
+    { name = "South bead", position = [0, 0, 35], radius = 5, color = [0.52, 0.5, 0.2] },
+]
+
+# One after the other is always at the other end, because two who start a match get two in a
+# row.
+starts = [
+    { on = "Spindle", at = [35, 90] },
+    { on = "Spindle", at = [-35, -90] },
+    { on = "Spindle", at = [-35, 90] },
+    { on = "Spindle", at = [35, -90] },
+    { on = "Spindle", at = [0, 38] },
+    { on = "Spindle", at = [0, -142] },
+    { on = "Spindle", at = [0, 142] },
+    { on = "Spindle", at = [0, -38] },
+]
+
+structures = [
+    # On the lane above, and turned around on the one below. None of them closes it.
+    { cover = 1, kind = "arch", on = "Spindle", at = [90, 0], turn = 90, size = [7, 5, 3] },
+    { cover = 1, kind = "arch", on = "Spindle", at = [-90, 0], turn = 90, size = [7, 5, 3] },
+    { cover = 1, kind = "block", on = "Spindle", at = [66, 70], turn = 90, size = [5, 3, 1.2] },
+    { cover = 1, kind = "block", on = "Spindle", at = [66, -110], turn = 90, size = [5, 3, 1.2] },
+    { cover = 1, kind = "block", on = "Spindle", at = [-66, 110], turn = 90, size = [5, 3, 1.2] },
+    { cover = 1, kind = "block", on = "Spindle", at = [-66, -70], turn = 90, size = [5, 3, 1.2] },
+    # Along the sides.
+    { cover = 1, kind = "pillar", on = "Spindle", at = [0, 25], size = [2, 5, 2] },
+    { cover = 1, kind = "pillar", on = "Spindle", at = [0, -25], size = [2, 5, 2] },
+    { cover = 1, kind = "pillar", on = "Spindle", at = [0, 155], size = [2, 5, 2] },
+    { cover = 1, kind = "pillar", on = "Spindle", at = [0, -155], size = [2, 5, 2] },
+]
+
+# At both ends of the lane.
+health = [
+    { on = "Spindle", at = [0, 90] },
+    { on = "Spindle", at = [0, -90] },
+]
+
+# On the side of each rock that faces away.
+armor = [
+    { on = "North bead", at = [0, 180] },
+    { on = "South bead", at = [0, 0] },
+]
+
+# On top of the two arches.
+pak_charge = [
+    { on = "Spindle", at = [90, 0], height = 5 },
+]
+
+pak_refill = [
+    { on = "Spindle", at = [-90, 0], height = 5 },
+]
+
+# For practising alone.
+dummies = [
+    { on = "Spindle", at = [60, 90] },
+    { on = "Spindle", at = [0, 0] },
+]

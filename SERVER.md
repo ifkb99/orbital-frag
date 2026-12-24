@@ -50,7 +50,7 @@ The server reads its files from the folder it was started in:
 - `settings/maps/`: maps of your own, one file each. [How to make one](https://github.com/ifkb99/orbital-frag/tree/main/maps).
 - `settings/map.toml`: a map of your own, used instead of `map.toml`.
 
-After each match the players vote for the next map, among Arch, Slingshot, Leviathan, Shoal, Two Worlds, and then those in
+After each match the players vote for the next map, among Arch, Slingshot, Leviathan, Shoal, Two Worlds, Perigee, and then those in
 `settings/maps/`. Arch is the one in `map.toml`, or in `settings/map.toml` if there is one; the others are built in. If nobody
 votes, the next one in that order comes. `maps` in `settings/server.toml` picks which ones are in the vote, and their order, such as
 `maps = ["my_map", "slingshot"]`. With more than nine, each vote is about the next nine.

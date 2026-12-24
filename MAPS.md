@@ -231,8 +231,56 @@ moved towards the majority, and in December its developers said that voting left
 With three maps the same could happen here. The simplest cure is that the map you just played can't be picked again,
 but then two friends who love one map can't stay on it.
 
-**Built**, with all five maps, and as above. Votes show under the scores as they come in, and you can change yours until the end.
+**Built**, with all of the game's maps, and as above. Votes show under the scores as they come in, and you can change yours until the end.
 A vote leaves with whoever cast it. `map NAME` does the same for admins, right away.
+
+## Duels
+
+From 24 December 2026. Someone who tried the game asked for a map for one against one, where both gravity and aim matter.
+
+| | Idea | Aim | Gravity |
+|---|---|---|---|
+| **Hourglass** | Two asteroids, of 16 and 12 m, with 21 m in between. The armor is at the far end of one, all the health on the other | Whoever crosses is seen from both sides | You can't stay where you are: what you need next is always across |
+| **Perigee** | A planet of 16 m and three moons of 6 m, 20 m above it. Armor on two moons, health at the poles, where no moon can see you | From up there you see half of the planet, and it sees you | Up to arm, down to heal, and the horizon to hide behind |
+| **Spindle** | One long asteroid, 66 by 22 m, and two rocks 19 m beside it. Health at its ends, armor on the rocks | Along it there's a long lane | Around it, the ground drops away: a few steps and you're gone |
+
+What all three have in common: every prize that lasts is across a gap that's too wide for a jump and a burst with the boots
+on. Each start is far from the next one, because two who start a match get two in a row.
+
+**How the bots decided.** Two equal bots win half of their matches on any map. So four different ones played, everyone
+against everyone, 10 minutes a match: with good or bad aim, and letting go of the ground when it helps or never. *Aim* is
+the share of the kills that the better aim got with everything else the same, and *gravity* the same for whoever lets go.
+50% means that it doesn't matter. The smaller one is the map's score, since both should count. The maps were tried out and changed
+before, in about 170 other matches that don't count here.
+
+| | Hourglass | **Perigee** | Spindle | Arch | Two Worlds |
+|---|---|---|---|---|---|
+| Aim | 61% | 63% | 59% | 60% | 60% |
+| Gravity | 58% | 61% | 61% | 45% | 54% |
+| Good aim with boots on, against bad aim that flies | 50% | 50% | 50% | 62% | 55% |
+| Until you see the other after appearing (median) | 4.2 s | 3.0 s | 4.4 s | 1.8 s | 8.4 s |
+| Kills a minute | 3.1 | 3.3 | 3.1 | 2.8 | 2.2 |
+| Matches | 120 | 220 | 220 | 120 | 120 |
+
+Aim and gravity can be off by 2 to 4 points, by chance alone. So by that score **the three are about equal**, and all of them are
+better for a duel than Arch. Perigee was a little ahead, and it's in the game because you meet soonest there. That last part wasn't
+a rule from before. It played a second round with Spindle, when the two were closest.
+
+Hourglass and Spindle played all of their matches twice: after the first time, a test found a start inside a wall and some
+too close together. Only the second time counts here.
+
+What it taught:
+
+- **On Arch, flying loses duels.** The gaps are about 50 m, and whoever crosses one is an easy target. It pays to stay and wait.
+- **The gap makes gravity matter.** On Perigee with moons 13 m up, whoever let go of the ground got 42% of the kills. With
+  20 m it was about 60%. (The first from 3 matches.)
+- **Not too much ground.** With a planet of 22 m, it took them 9 s to see each other.
+
+**What it can't say:** whether it's fun. The bots aren't people: they don't time the armor, hardly use the grapple, and half of the kills were
+within 8 m, about half with the shotgun. And the ones who fly here were better at it than those in the game, who drift in plain
+sight.
+
+To play it again, also with a map of your own in `maps/`: `core/src/bots/duels.rs`.
 
 ## To decide
 

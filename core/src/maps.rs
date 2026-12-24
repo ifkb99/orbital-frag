@@ -26,12 +26,13 @@ pub const FOLDER: &str = "settings/maps";
 pub const FIRST_MAP_FILES: [&str; 2] = ["settings/map.toml", "map.toml"];
 
 /// By name, in the order they come when nobody votes.
-const BUILT_IN: [(&str, &str); 5] = [
+const BUILT_IN: [(&str, &str); 6] = [
     (FIRST, map::BUILT_IN),
     ("slingshot", include_str!("../../maps/slingshot.toml")),
     ("leviathan", include_str!("../../maps/leviathan.toml")),
     ("shoal", include_str!("../../maps/shoal.toml")),
     ("two_worlds", include_str!("../../maps/two_worlds.toml")),
+    ("perigee", include_str!("../../maps/perigee.toml")),
 ];
 const FIRST: &str = "arch";
 
@@ -549,7 +550,14 @@ mod tests {
         &app.world().resource::<MapTrouble>().0
     }
 
-    const COMES_WITH_IT: [&str; 5] = ["arch", "slingshot", "leviathan", "shoal", "two_worlds"];
+    const COMES_WITH_IT: [&str; 6] = [
+        "arch",
+        "slingshot",
+        "leviathan",
+        "shoal",
+        "two_worlds",
+        "perigee",
+    ];
 
     #[test]
     fn every_map_can_be_played_and_told_apart() {
@@ -564,7 +572,14 @@ mod tests {
             }
         }
         let titles: Vec<&str> = maps.iter().map(|it| &*it.label.title).collect();
-        let expected = ["Arch", "Slingshot", "Leviathan", "Shoal", "Two Worlds"];
+        let expected = [
+            "Arch",
+            "Slingshot",
+            "Leviathan",
+            "Shoal",
+            "Two Worlds",
+            "Perigee",
+        ];
         assert_eq!(titles, expected);
     }
 
@@ -607,8 +622,11 @@ mod tests {
             "arch",
             "the order stays, with new ones at the end"
         );
-        assert_eq!(vote(&app)[..5], COMES_WITH_IT);
-        assert_eq!(vote(&app)[5..], ["another_one", "deep_pit"]);
+        assert_eq!(vote(&app)[..COMES_WITH_IT.len()], COMES_WITH_IT);
+        assert_eq!(
+            vote(&app)[COMES_WITH_IT.len()..],
+            ["another_one", "deep_pit"]
+        );
         let atlas = app.world().resource::<Atlas>();
         let find = |name| &atlas.maps[atlas.position(name).unwrap()];
         assert_eq!(&*find("deep_pit").label.title, "The Pit");
@@ -654,11 +672,11 @@ mod tests {
         assert!(trouble(&app).contains("nowhere"), "{}", trouble(&app));
         // The others are still there for `map NAME`.
         let atlas = app.world().resource::<Atlas>();
-        assert_eq!(atlas.maps().count(), 6);
+        assert_eq!(atlas.maps().count(), COMES_WITH_IT.len() + 1);
         // When nothing in it exists, all of them count.
         let mut app = folder.app(&["nowhere"]);
         app.update();
-        assert_eq!(vote(&app).len(), 6);
+        assert_eq!(vote(&app).len(), COMES_WITH_IT.len() + 1);
     }
 
     #[test]
@@ -678,7 +696,7 @@ mod tests {
         folder.write("settings/maps/leviathan.toml", "nonsense");
         let mut app = folder.app(&[]);
         app.update();
-        assert_eq!(vote(&app)[5..], ["pit"]);
+        assert_eq!(vote(&app)[COMES_WITH_IT.len()..], ["pit"]);
         let text = trouble(&app);
         assert_eq!(
             text.matches("Can't use settings/maps/").count(),
@@ -788,7 +806,7 @@ mod tests {
         assert_eq!(names(&atlas, 9), COMES_WITH_IT);
         assert_eq!(names(&atlas, 3), ["slingshot", "leviathan", "shoal"]);
         atlas.switch(3, &mut map);
-        assert_eq!(names(&atlas, 3), ["arch", "slingshot", "two_worlds"]);
+        assert_eq!(names(&atlas, 3), ["arch", "two_worlds", "perigee"]);
         assert_eq!(atlas.next_in_turn(), 4);
         // From one that nobody votes for, it starts over.
         atlas.in_vote = 2;

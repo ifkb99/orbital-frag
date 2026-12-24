@@ -131,8 +131,8 @@ const MAPS_HELP: &str = "
 
 # Which maps people vote for, and their order: when nobody votes, the next one
 # comes. The first one is where a server starts. Empty means all: arch, slingshot,
-# leviathan, shoal and two_worlds, and then every file in settings/maps/. For
-# example: [\"slingshot\", \"my_map\"] with a file settings/maps/my_map.toml. How to
+# leviathan, shoal, two_worlds and perigee, and then every file in settings/maps/.
+# For example: [\"slingshot\", \"my_map\"] with a file settings/maps/my_map.toml. How to
 # make one: https://github.com/ifkb99/orbital-frag/tree/main/maps
 ";
 

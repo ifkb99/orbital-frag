@@ -2753,6 +2753,13 @@ fn everyone_votes_for_the_next_map() {
         }
     };
     let votes = |ballot: &Ballot| -> Vec<u8> { ballot.choices.iter().map(|it| it.votes).collect() };
+    // After all of the game's own.
+    let at_pit = maps::built_in().len();
+    let expected = |third: u8, pit: u8| {
+        let mut votes = vec![0; at_pit + 1];
+        (votes[2], votes[at_pit]) = (third, pit);
+        votes
+    };
     let own = test_map();
     let pit = maps::built_in().remove(1).map;
     let folder = std::env::temp_dir().join(format!("orbifrag-vote-{}", std::process::id()));
@@ -2789,21 +2796,21 @@ fn everyone_votes_for_the_next_map() {
     });
     let last = ballot(&mut game, 3).choices.pop().unwrap();
     assert_eq!((&*last.title, last.votes), ("The Pit", 0));
-    vote(&mut game, 0, 5);
+    vote(&mut game, 0, at_pit as u8);
     vote(&mut game, 1, 2);
     vote(&mut game, 2, 2);
     vote(&mut game, 3, 200);
     game.run_until("the votes", |game| {
-        (0..4).all(|i| votes(&ballot(game, i)) == [0, 0, 2, 0, 0, 1])
+        (0..4).all(|i| votes(&ballot(game, i)) == expected(2, 1))
     });
     // Someone changes their mind, and someone leaves.
-    vote(&mut game, 1, 5);
+    vote(&mut game, 1, at_pit as u8);
     let mut switch = game.machines[2].world_mut().resource_mut::<Switch>();
     switch.to(Mode::Menu);
     game.run_until("the change", |game| {
         [0, 1, 3]
             .iter()
-            .all(|i| votes(&ballot(game, *i)) == [0, 0, 0, 0, 0, 2])
+            .all(|i| votes(&ballot(game, *i)) == expected(0, 2))
     });
     game.run_until("the new map everywhere", |game| {
         [0, 1, 3].iter().all(|i| {
