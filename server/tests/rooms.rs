@@ -9,7 +9,10 @@ use std::{
     net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU16, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU16, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -23,6 +26,7 @@ struct Server {
 
 impl Server {
     fn start(settings: &str) -> Self {
+        let _alone = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
         let port = free_ports();
         let folder = std::env::temp_dir().join(format!("orbifrag-doorman-{port}"));
         let _ = fs::remove_dir_all(&folder);
@@ -118,16 +122,23 @@ fn is_running(id: u32) -> bool {
 }
 
 fn signal(id: u32, signal: &str) {
+    let _alone = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
     let sent = Command::new("sh")
         .args(["-c", &format!("kill -{signal} {id}")])
         .status();
     assert!(sent.unwrap().success());
 }
 
-/// Twenty in a row, for as many rooms as any test here has.
+/// Held while looking for free ports, and while starting a program. A new program has a copy of
+/// everything that's open here, until it really begins. So with a port that another test was
+/// just trying out, that test would talk to nobody instead of to its server.
+static STARTING: Mutex<()> = Mutex::new(());
+
+/// Twenty in a row, for as many rooms as any test here has. Below the ones that computers pick
+/// for connections by themselves.
 fn free_ports() -> u16 {
     static TAKEN: AtomicU16 = AtomicU16::new(0);
-    let first = 33_000 + (std::process::id() % 100) as u16 * 200;
+    let first = 12_000 + (std::process::id() % 100) as u16 * 200;
     loop {
         let port = first + TAKEN.fetch_add(20, Ordering::Relaxed);
         let is_free = |port| UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok();

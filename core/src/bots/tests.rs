@@ -640,8 +640,9 @@ struct Outcome {
     visible: f32,
     firing: f32,
     /// For each weapon.
-    shots: [f32; 3],
-    damage: [f32; 3],
+    /// By weapon. The hammer has no shots.
+    shots: [f32; Weapon::ALL.len()],
+    damage: [f32; Weapon::ALL.len()],
     switches: f32,
 }
 
@@ -733,7 +734,7 @@ fn how_good_bots_are() {
             });
             println!(
                 "{distance} m, {what:>17}: {:4.1} s ({:4.1} to {:4.1}), won {:2}/16, sees {:3.0}%, fires \
-                 {:3.0}% of that, switches every {:4.1} s, rockets {}, shotgun {}, revolver {}",
+                 {:3.0}% of that, switches every {:4.1} s, rockets {}, shotgun {}, revolver {}, hammer {:.0} damage",
                 times[8],
                 times[1],
                 times[14],
@@ -744,6 +745,7 @@ fn how_good_bots_are() {
                 weapons[0],
                 weapons[1],
                 weapons[2],
+                sum(&|it| it.damage[Weapon::Hammer as usize]),
             );
         }
     }

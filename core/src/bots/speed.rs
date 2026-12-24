@@ -4,7 +4,8 @@
 //!
 //! `cargo test --profile profile -p orbifrag-core bots_think_this_fast -- --ignored --nocapture`
 //! Optimized like the game, which a plain `cargo test` isn't. `ORBIFRAG_SECONDS` sets how
-//! much of the match (90).
+//! much of the match (90). With `ORBIFRAG_REAL_TIME` set, it waits for each tick like a server,
+//! which leaves other threads the time to make plans, but also lets the processor slow down.
 
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -78,12 +79,16 @@ fn bots_think_this_fast() {
     let mut keys = DefaultHasher::new();
     let mut query = app.world_mut().query::<(Entity, &Bot)>();
     let count = (seconds * rate.per_second()) as usize;
+    let real_time = std::env::var_os("ORBIFRAG_REAL_TIME").is_some();
     for _ in 0..count {
         let before = LOOKED_AHEAD.each_ref().map(|it| it.load(Relaxed));
         let started = Instant::now();
         app.update();
         let ms = started.elapsed().as_secs_f32() * 1000.0;
         let after = LOOKED_AHEAD.each_ref().map(|it| it.load(Relaxed));
+        if real_time {
+            std::thread::sleep(rate.tick_length().saturating_sub(started.elapsed()));
+        }
         ticks.push((ms, [0, 1, 2].map(|i| after[i] - before[i])));
         let world = app.world_mut();
         let mut pressed: Vec<_> = query.iter(world).collect();

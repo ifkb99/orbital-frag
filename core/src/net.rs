@@ -39,6 +39,7 @@ use crate::{
     map::Map,
     pak::Pak,
     player::{Player, SpawnPoint},
+    rounded,
     rules::{Phase, Score},
     simulation::{CurrentTick, Simulation, TickRate},
     tuning::Tuning,
@@ -50,7 +51,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_0019;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_001a;
 
 /// A way into a server that has a secret key, handed out by `tokens.rs` over HTTPS for each
 /// join: where to go, and a connect token with keys for this one connection. Without one, the
@@ -136,7 +137,7 @@ pub fn plugin(app: &mut App) {
         rollback_resources: true,
         ..default()
     };
-    app.add_plugins((protocol, physics))
+    app.add_plugins((protocol, physics, rounded::plugin))
         .init_resource::<ConnectionStatus>()
         .add_observer(adopt_tick_rate)
         // Messages go out together, once per step. The server looks for new ones more often

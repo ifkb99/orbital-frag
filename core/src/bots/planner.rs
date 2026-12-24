@@ -15,6 +15,7 @@ use crate::{
     combat::{Armor, Dead, Health},
     controls::{MOVEMENT_STEPS, PlayerInput},
     grapple::Grapple,
+    later::Later,
     map::Map,
     movement,
     pak::Pak,
@@ -28,6 +29,9 @@ use crate::{
 const THINKS_EVERY: u32 = 8;
 // Or else two would share a turn, and one of them would never get it.
 const _: () = assert!(crate::host::MOST_PLAYERS <= THINKS_EVERY as usize);
+/// Seconds that making a plan may take. Often a frame has to catch up on two ticks at once, and
+/// then a plan for the very next one would have to be waited for.
+const PLANNING: f32 = 0.03;
 /// How many seconds it looks ahead before it estimates the rest.
 const HORIZON: f32 = 2.5;
 /// Seconds that another plan has to be better by, or else it sticks to the one it has.
@@ -77,7 +81,9 @@ pub struct Planner {
     /// Whether it's about to fire at nobody, only to get somewhere.
     pub shooting: bool,
     plan: Option<Plan>,
-    /// Ticks since the plan was made.
+    /// The next one, and in how many ticks it begins.
+    next: Option<(u32, Later<(Plan, Random)>)>,
+    /// Ticks since the plan began.
     age: u32,
     /// Where it was the last time it got anywhere, and the ticks since then.
     stayed: (Vec3, u32),
@@ -97,6 +103,7 @@ impl Planner {
             tricks: Tricks::default(),
             shooting: false,
             plan: None,
+            next: None,
             age: 0,
             stayed: (Vec3::ZERO, 0),
             random: Random(seed),
@@ -489,6 +496,9 @@ fn whose_turn(
 }
 
 /// Decides what every bot presses [`AHEAD`](super::AHEAD) seconds from now.
+///
+/// Making a plan takes a while, a tenth of a tick on a fast computer and most of one on a small
+/// one. So it's made on another thread, and begins [`PLANNING`] seconds later.
 pub fn think(
     mut bots: Query<
         (
@@ -509,8 +519,20 @@ pub fn think(
     tick: Res<CurrentTick>,
 ) {
     let arena = (map.middle, tuning.arena_radius);
+    for (_, _, mut planner, ..) in &mut bots {
+        let planner = &mut *planner;
+        if let Some((left, _)) = &mut planner.next {
+            *left -= 1;
+        }
+        if let Some((_, next)) = planner.next.take_if(|(left, _)| *left == 0) {
+            let (plan, random) = next.take();
+            (planner.plan, planner.random) = (Some(plan), random);
+            planner.age = 0;
+        }
+    }
     let turns = whose_turn(
         (bots.iter())
+            .filter(|(_, _, planner, ..)| planner.next.is_none())
             .map(|(entity, _, planner, number, ..)| (entity, number.0, planner.plan.is_some())),
         *tick,
         (tuning.bot_plans.round() as usize).max(1),
@@ -543,56 +565,117 @@ pub fn think(
         if body.position.distance(planner.stayed.0) > SAME_PLACE {
             planner.stayed = (body.position, 0);
         }
-        if turns.contains(&entity) {
-            crate::measure!("new plan");
-            #[cfg(test)]
-            count(0, 1);
-            let seconds = planner.age as f32 / tick.1.per_second() as f32;
-            let reach = body.velocity.length() * HORIZON + 30.0;
-            let nearby = terrain.around(body.position, reach);
-            let foresight = Foresight {
-                terrain: &nearby,
-                tuning: &tuning,
-            };
-            let goal = planner.goal.unwrap_or(body.position);
-            let route = Route::new(&nearby, &tuning, goal, planner.there);
-            let old = planner.plan.map(|plan| plan.after(seconds));
-            let (mut body, now) = body.in_steps(now);
-            let thought = Thought {
-                foresight,
-                arena,
-                route,
-                watched: planner.watched,
-                fight: planner.fight,
-                weapon: planner.weapon,
-                tricks: planner.tricks,
-                // What it can lose from here on.
-                health: health.0 + armor.0 - body.hurt,
-                now,
-                restless: planner.stayed.1 as f32 / tick.1.per_second() as f32,
-            };
-            (body.hurt, body.shells) = (0.0, 0);
-            planner.plan = Some(thought.best(&body, old, &mut planner.random));
-            planner.age = 0;
-        }
-        let Some(plan) = planner.plan else {
-            continue;
-        };
-        let seconds = planner.age as f32 / tick.1.per_second() as f32;
         let dt = 1.0 / tick.1.per_second() as f32;
-        bot.keys = plan.keys(
-            seconds,
-            &body,
-            attraction.up,
-            planner.watched,
-            plan.fires(seconds).unwrap_or(planner.weapon),
-            &tuning,
-            dt,
-        );
-        planner.shooting = plan.fires(seconds).is_some();
-        // Whoever fights decides on that later.
-        bot.keys.reload = !planner.shooting;
-        planner.age += 1;
+        // What the plan says to press when it's this many ticks old.
+        let keys = |plan: &Plan, age: u32, body: &Body, up: Vec3| {
+            let seconds = age as f32 * dt;
+            let fires = plan.fires(seconds);
+            let weapon = fires.unwrap_or(planner.weapon);
+            let mut keys = plan.keys(seconds, body, up, planner.watched, weapon, &tuning, dt);
+            // Whoever fights decides on that later.
+            keys.reload = fires.is_none();
+            keys
+        };
+        if let Some(plan) = &planner.plan {
+            bot.keys = keys(plan, planner.age, &body, attraction.up);
+        }
+        let turn = turns.contains(&entity);
+        let begins = tick.count(PLANNING).max(1);
+        if turn {
+            // The next plan is about where the one it has gets it until then.
+            for later in 0..begins {
+                let Some((attraction, _)) = everything.ground(&mut body) else {
+                    break;
+                };
+                let pressed = match &planner.plan {
+                    Some(plan) => keys(plan, planner.age + later, &body, attraction.up),
+                    None => bot.keys.clone(),
+                };
+                body.look = pressed.look;
+                everything.step(&mut body, &pressed, now);
+                now.0 += 1;
+            }
+        }
+        if let Some(plan) = planner.plan {
+            planner.shooting = plan.fires(planner.age as f32 * dt).is_some();
+            planner.age += 1;
+        }
+        if !turn {
+            continue;
+        }
+
+        let reach = body.velocity.length() * HORIZON + 30.0;
+        let question = Question {
+            terrain: terrain.around(body.position, reach),
+            tuning: tuning.clone(),
+            arena,
+            goal: planner.goal.unwrap_or(body.position),
+            there: planner.there,
+            watched: planner.watched,
+            fight: planner.fight,
+            weapon: planner.weapon,
+            tricks: planner.tricks,
+            health: health.0 + armor.0,
+            restless: planner.stayed.1 as f32 * dt,
+            old: (planner.plan).map(|plan| plan.after((planner.age + begins - 1) as f32 * dt)),
+            body,
+            now,
+            random: planner.random.clone(),
+        };
+        planner.next = Some((begins, Later::new(move || question.answer())));
+    }
+}
+
+/// Everything it takes to make a plan, wherever that happens.
+struct Question {
+    /// What's nearby.
+    terrain: Terrain,
+    tuning: Tuning,
+    arena: (Vec3, f32),
+    goal: Vec3,
+    there: f32,
+    watched: Option<Vec3>,
+    fight: Option<Fight>,
+    weapon: Weapon,
+    tricks: Tricks,
+    /// With armor.
+    health: f32,
+    restless: f32,
+    /// What's left of the plan it has.
+    old: Option<Plan>,
+    /// When the plan begins.
+    body: Body,
+    now: CurrentTick,
+    random: Random,
+}
+
+impl Question {
+    fn answer(self) -> (Plan, Random) {
+        crate::measure!("new plan");
+        #[cfg(test)]
+        count(0, 1);
+        let foresight = Foresight {
+            terrain: &self.terrain,
+            tuning: &self.tuning,
+        };
+        let (mut body, now) = self.body.in_steps(self.now);
+        let thought = Thought {
+            foresight,
+            arena: self.arena,
+            route: Route::new(&self.terrain, &self.tuning, self.goal, self.there),
+            watched: self.watched,
+            fight: self.fight,
+            weapon: self.weapon,
+            tricks: self.tricks,
+            // What it can lose from here on.
+            health: self.health - body.hurt,
+            now,
+            restless: self.restless,
+        };
+        (body.hurt, body.shells) = (0.0, 0);
+        let mut random = self.random;
+        let plan = thought.best(&body, self.old, &mut random);
+        (plan, random)
     }
 }
 

@@ -139,8 +139,11 @@ fn stay_awake(
 
     let cores = *cores
         .get_or_insert_with(|| std::thread::available_parallelism().map_or(1, |it| it.into()));
-    let wanted = cores >= CORES && !playing.is_empty() && window.is_some_and(|it| it.focused);
-    awake.set_if_neq(Awake(wanted));
+    let focused = window.is_some_and(|it| it.focused);
+    // A bench measures what it's like to play, also in a window that nobody clicked on.
+    #[cfg(feature = "bench")]
+    let focused = focused || crate::bench::RUNNING.load(std::sync::atomic::Ordering::Relaxed);
+    awake.set_if_neq(Awake(cores >= CORES && !playing.is_empty() && focused));
 }
 
 fn rest(until: Instant, Awake(awake): Awake) {
