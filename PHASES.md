@@ -41,7 +41,7 @@ These keep networking an addition in Phase 3 instead of a rewrite.
 - The same scene compiles to WASM and opens in a browser
 - Logging: each desktop run writes a file in `logs/`, including crashes and a frame-timing report every 5 seconds. Browser runs log to the browser console.
 - Frames are paced by the game, with a frame rate cap, instead of plain vsync
-- With VSync on, the cap stays just below the screen's refresh rate, and the wait comes before the mouse is read, not after (`client/src/pacing.rs`). Otherwise finished frames queue up and the mouse lags.
+- With VSync on, the cap stays just below the screen's refresh rate, as otherwise finished frames queue up and the mouse lags. Every frame is handed over for drawing at an even pace, and begins only as early as the game's work needs, so that it sees the newest mouse movement (`client/src/pacing.rs`).
 
 **Done when:** the game runs without errors and you can look around the arena with a free camera.
 
@@ -236,7 +236,7 @@ The question it answers: do lives and a clock make each fight matter? Not in it:
 
 **Rules**
 
-- The last one standing wins. When time is up, it's whoever has the most lives, then the most kills. If those are equal too, it's a draw.
+- The match is over when only one is left, or when time is up. Whoever has the most kills wins, also if they're out by then. If two have as many, it's whoever has more lives left, and after that a draw. Until 23 December 2026 the last one standing won, and lives came first, which was boring: hiding won. How to score is still open.
 - Getting lost in space counts as a kill for the last player who hit you, unless you landed in between. It costs a life either way, and so does blowing yourself up.
 - You come back at the starting place furthest from everyone else.
 - Whoever joins during a match gets as many lives as the player with the fewest, so they can play right away without an advantage. Someone who is out could leave and join again to get back in; among friends that's fine.
@@ -667,7 +667,7 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 - Fullscreen in browsers: the game used to keep F11 from the browser. Now the browser's own fullscreen works, and the browser's settings have a switch for the page's fullscreen, where Chrome keeps Esc for the game's menu. On desktop, F11 switches fullscreen too.
 - Death screen: who got you and with what, the health they have left, when you're back and how many lives you have left.
 - Keys can be changed: Settings, then Keys (or "Change the keys" under the list in the pause menu). Two keys or mouse buttons for each action, kept by name with the other settings. A key can do several things; the keys screen shows those in orange and says what else they do. Esc, F11 and F3 stay where they are.
-- Comfort, against motion sickness: on at first, V or the settings switch it off (`client/src/comfort.rs`). Lines at the sides that never move, dark edges while rolling or spinning fast, and turning upright slowly or with one cut when the boots find ground. There was never any shaking, bobbing or blur. Nobody who gets sick has tried it yet.
+- Comfort, against motion sickness: on at first, V or the settings switch it off (`client/src/comfort.rs`). Lines at the sides that never move, dark edges while rolling or spinning fast, and turning upright slowly or with one cut when the boots find ground. At first the visor is on, the edges go 30% dark, and turning upright is quick, as without comfort. There was never any shaking, bobbing or blur. Nobody who gets sick has tried it yet.
 - The menu's list of rooms has a box of a fixed size, also before the list arrives. It used to push the buttons down just as you clicked them.
 - The scoreboard on Tab is a table: place, name, lives and kills, who is dead or out, your own line marked, and how the match stands.
 - Browser input checked in headless Chrome: four keys held at once, all three mouse buttons held together, and keys let go when the page loses focus all reach the game. Nothing found to fix there yet.
@@ -763,7 +763,7 @@ Each has a default, so none of them blocks Phase 0.
 | 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | Tabled |
 | 2 | Is ammo limited? | Decided: magazines with reloading now, a limited total once there's ammo to pick up | Phase 10 |
 | 3 | Does your own rocket hurt you? | Yes, at reduced damage, like Quake | Phase 2 |
-| 4 | How many lives, and who wins at 10 minutes? | Decided: 20 lives. Last one standing wins; on time, most lives left, then most kills. Both are settings. | Phase 4 |
+| 4 | How many lives, and who wins at 10 minutes? | 20 lives, and since 23 December 2026 the most kills win, then the most lives left. Lives and minutes are settings. Better scoring is still to be worked out. | Phase 4 |
 | 5 | How many players? | Decided: design for 1v1 and up to 4. Servers still let 8 in. | Phase 7 |
 | 6 | Does health come back during a life? | No, for now. Slow recovery and health for kills are both server settings to try in a playtest. Without either, every rocket jump costs you for good. | Phase 5 |
 | 7 | Jump pak, grapple, or both? | Decided: both | Phase 8 |

@@ -231,8 +231,9 @@ armor_pack_delay = 30.0
 
 # ---- Match ----
 
-# How often you can die before you're out, from the next match on. The last one
-# standing wins. 0 means no matches, just fighting without an end.
+# How often you can die before you're out, from the next match on. Once only one is
+# left, it's over, and the most kills win. 0 means no matches, just fighting
+# without an end.
 lives = 20.0
 
 # How many bots play on a server without a window, while anyone is there. They
@@ -259,7 +260,7 @@ bot_level = 2.0
 bot_plans = 2.0
 
 # How long a match lasts at most, from the next one on. Then whoever has the most
-# lives wins, and after that the most kills. 0 means no limit.
+# kills wins, and after that the most lives. 0 means no limit.
 match_minutes = 10.0
 
 # Seconds to warm up once there are two players, before the match starts.
