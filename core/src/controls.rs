@@ -91,6 +91,17 @@ pub(crate) fn pack_look(look: Quat, left_out: usize) -> u64 {
     })
 }
 
+/// Without the largest part. Something that was rounded before has to stay exactly the same,
+/// even if rounding made another part the largest.
+pub(crate) fn pack(look: Quat) -> u64 {
+    let parts = look.to_array().map(f32::abs);
+    let largest = (0..4).fold(0, |best, i| if parts[i] > parts[best] { i } else { best });
+    (0..4)
+        .map(|left_out| pack_look(look, left_out))
+        .find(|packed| unpack_look(*packed) == look)
+        .unwrap_or_else(|| pack_look(look, largest))
+}
+
 pub(crate) fn unpack_look(packed: u64) -> Quat {
     let left_out = (packed >> 45 & 3) as usize;
     let mut parts = [0.0; 4];
@@ -106,14 +117,7 @@ pub(crate) fn unpack_look(packed: u64) -> Quat {
 
 impl From<PlayerInput> for Packed {
     fn from(input: PlayerInput) -> Self {
-        let parts = input.look.to_array().map(f32::abs);
-        let largest = (0..4).fold(0, |best, i| if parts[i] > parts[best] { i } else { best });
-        // Something that was rounded before has to stay exactly the same, even if rounding
-        // made another part the largest.
-        let look = (0..4)
-            .map(|left_out| pack_look(input.look, left_out))
-            .find(|packed| unpack_look(*packed) == input.look)
-            .unwrap_or_else(|| pack_look(input.look, largest));
+        let look = pack(input.look);
         let [right, forward] = input
             .movement
             .to_array()

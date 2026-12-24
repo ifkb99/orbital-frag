@@ -84,7 +84,7 @@ next map in the list comes. The new one loads before the countdown. The map just
 Two UDP ports for each room, from 5888: the game's, and the next one for browsers. Four rooms are 5888 to 5895. The doorman uses TCP 5890, where tickets
 come from today, so nginx and older desktop games need nothing new: without a room, a ticket is for quick play.
 
-Votes and `bot_plans` go over the network, so `PROTOCOL` is `..0019` now, and desktop games have to update once. The menu already offers that.
+Votes and `bot_plans` go over the network, so `PROTOCOL` became `..0019`, and desktop games have to update once. The menu already offers that.
 
 ## Small computers
 

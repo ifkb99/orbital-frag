@@ -33,6 +33,7 @@ pub mod player;
 pub mod profiler;
 #[cfg(not(target_family = "wasm"))]
 pub mod recording;
+mod rounded;
 pub mod rules;
 #[cfg(test)]
 mod rules_tests;

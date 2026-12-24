@@ -1852,6 +1852,43 @@ fn four_people_shooting_do_not_flood_the_network() {
     }
 }
 
+/// What someone downloads in a full match: them and seven bots, who run, jump and shoot at each
+/// other all the time. Most of it is everyone's keys and where everyone is.
+#[test]
+fn a_full_match_fits_through_a_slow_connection() {
+    const SECONDS: f32 = 6.0;
+    let mut game = Match::new(true, 1, BAD_WIFI);
+    let world = game.machines[0].world_mut();
+    for _ in 1..host::MOST_PLAYERS {
+        world.run_system_cached(host::add_bot).unwrap();
+    }
+    game.run(3.0);
+    let traffic = |game: &Match| *game.machines[1].world().resource::<Traffic>();
+    let since = game.tick(0);
+    let (before, start, replays) = (traffic(&game), Instant::now(), game.replays(1));
+    game.run(SECONDS);
+    let seconds = start.elapsed().as_secs_f32();
+    let after = traffic(&game);
+    let (own, others) = game.mistakes(since);
+    let at = |off: &[f32], part: f32| off[((off.len() - 1) as f32 * part) as usize] * 1000.0;
+    println!(
+        "Off by, in mm, typical and 1 in 100: themselves {:.2} and {:.1}, others {:.2} and {:.1}",
+        at(&own, 0.5),
+        at(&own, 0.99),
+        at(&others, 0.5),
+        at(&others, 0.99),
+    );
+    let each = (after.bytes - before.bytes) as f32 / seconds / 1000.0;
+    // Everyone works with the same rounded numbers, so nothing is lost on the way.
+    assert!(at(&others, 0.5) < 0.1);
+    println!(
+        "{each:.1} kB/s in {:.0} packets a second. Replays and replayed ticks: {replays:?} to {:?}",
+        (after.packets - before.packets) as f32 / seconds,
+        game.replays(1),
+    );
+    assert!(each < 60.0, "{each} kB/s");
+}
+
 /// Bullets take a while to arrive, so whoever fires them has to aim ahead. What they see
 /// has to be good enough for that.
 #[test]

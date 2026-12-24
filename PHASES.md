@@ -542,7 +542,7 @@ What each of four players downloads and uploads while everyone runs, turns and s
 | 240 fps | 146 down, 45 up | 29 down, 6 up |
 | 60 fps, standing still | 33 down, 5 up | 9 down, 4 up |
 
-General compression (LZ4) saved only 1 or 2 more on top of packed inputs. Tried again on 20 December, with packets bundled and lightyear's own LZ4 on every connection: at most 1% less, also with 36 bullets in flight. Most packets are under the 128 bytes where it starts, and the rest are numbers that don't repeat. Quantizing positions would do more, but nothing needs it at 30 to 50 kB/s.
+General compression (LZ4) saved only 1 or 2 more on top of packed inputs. Tried again on 20 December, with packets bundled and lightyear's own LZ4 on every connection: at most 1% less, also with 36 bullets in flight. Most packets are under the 128 bytes where it starts, and the rest are numbers that don't repeat. Rounding positions would do more, and was done on 23 December (Phase 17).
 
 After that:
 
@@ -652,10 +652,28 @@ Measured on 21 December 2026 with `cargo fps`: a bot plays in your place, uncapp
 | Server with 7 bots and 1 person | 17% of a core | 12% |
 | Bots thinking, a tick of 8 bots without a window | 1.63 ms | 1.39 ms |
 
-- Almost all of the game's gain: Bevy gave 24 threads to the game's systems, and waking them in every frame took longer than the work. The game now uses 4, which only changes anything on computers with 10 or more threads. 3 or 4 was best, 1 and more than 6 slower.
+- Almost all of the game's gain: Bevy gave 24 threads to the game's systems, and waking them in every frame took longer than the work. The game used 4 from then on, which only changes anything on computers with 10 or more threads. 3 or 4 was best, 1 and more than 6 slower.
 - The server runs its systems one after the other, without the bookkeeping for running several at once that it never did anyway.
 - Bots do exactly what they did, as the fingerprint of their keys shows: asking which asteroid pulls normalizes only the nearest one's direction, and looking ahead checks the balls around structures before the structures.
-- Left: a bot that makes a plan takes about 1.5 ms, which is what remains of a host's slow frames. When all eight plan in the same tick it's 8 to 12 ms on the server. Less would mean fewer plans tried or a shorter look ahead, which changes how bots move.
+- A bot that makes a plan takes about 1.5 ms at full speed. That was what remained of a host's slow frames, until bots planned in the background (below).
+
+Again on 23 December 2026, at a cap of 60, in a small window drawn by the processor. `cargo fps` now keeps the processor awake like a game that's being played, also in a window without focus: at rest it's several times slower, and numbers from then say little about playing.
+
+| | Before | After |
+|---|---|---|
+| Hosting 7 bots, the game's part of a frame | 2.5 ms, p99 5.8 ms | 0.9 ms, p99 1.2 ms |
+| Joined to a server with 7 bots, the same | 1.3 ms, p99 1.8 ms | 1.3 ms, p99 1.8 ms |
+| Joined, all threads together | 120% of a core | 103% |
+| Joined, how often threads wake up | 43,000 times a second | 3,000 |
+| Joined, download | 42 kB/s | 29 kB/s |
+| Server, how long a tick with 8 bots keeps it, in real time | 7.0 ms, p99 12.5 ms | 0.8 ms, p99 1.4 ms |
+| Server with 7 bots and 1 person, all threads together | 12% of a core | 11% |
+
+- Bots make their plans on another thread (`core/src/later.rs`), and each plan begins two ticks after they start on it. Whoever needs a plan that isn't ready waits for it or makes it, so bots do the same on every computer, however busy it is. It's the same work, only not all at once, so it doesn't help a computer with a single core. They get around as fast as before, and won 977 of 1152 duels instead of 967.
+- The game runs its systems one after the other, like the server and browsers, and has 1 thread for sharing out big lists instead of 4 (`client/src/threads.rs`). Most systems take less than 0.01 ms, and Bevy woke up threads about 40,000 times a second to share them out. Drawing still has a thread of its own. Hosting 7 bots on a real screen, at 4K and 60 fps, the game's part of a frame went from 2.4 ms (p99 7.8) to 1.1 ms (p99 2.1), together with the bots' plans. Not tried yet: a real graphics card without a cap, where 1 thread was slower than 4 on 21 December, before the systems ran in order. `ORBIFRAG_AT_ONCE=1 ORBIFRAG_THREADS=4 cargo fps` is the old way.
+- Everyone hears of each key of a bot three times instead of five. There are no more replays than before, with 3% of messages lost at random; losing several in a row wasn't tried.
+- Places and speeds are rounded to 1/2048 m and m/s, and turns to less than a hundredth of a degree, on every machine at the end of every tick (`core/src/rounded.rs`). So they take 24 bytes instead of 40 for each player, and what arrives is still exactly what the host has. Rounding only what's sent was tried first: small differences grew to 9 mm, with twice as many replays. This changed `PROTOCOL` to `..001a`, so older desktop versions have to update.
+- Left: the arithmetic of looking ahead has no slow part that stands out.
 
 ## Phase 18: Polish before announcing it (built, needs a look)
 
