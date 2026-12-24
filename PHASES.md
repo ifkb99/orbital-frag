@@ -236,7 +236,7 @@ The question it answers: do lives and a clock make each fight matter? Not in it:
 
 **Rules**
 
-- The match is over when only one is left, or when time is up. Whoever has the most kills wins, also if they're out by then. If two have as many, it's whoever has more lives left, and after that a draw. Until 23 December 2026 the last one standing won, and lives came first, which was boring: hiding won. How to score is still open.
+- The match is over when only one is left, or when time is up. Whoever has the most points wins, also if they're out by then ([Points](#points-built-needs-a-playtest)). Until 23 December 2026 the last one standing won, and lives came first, which was boring: hiding won. For a day after that, it was the most kills.
 - Getting lost in space counts as a kill for the last player who hit you, unless you landed in between. It costs a life either way, and so does blowing yourself up.
 - You come back at the starting place furthest from everyone else.
 - Whoever joins during a match gets as many lives as the player with the fewest, so they can play right away without an advantage. Someone who is out could leave and join again to get back in; among friends that's fine.
@@ -629,7 +629,7 @@ The question it answers: does the music make a fight feel bigger without coverin
 - Enter or T opens a line at the bottom, Enter sends it, Esc closes it without leaving the game; in a browser, which always lets go of the mouse on Esc, it brings up the menu too. While it's open, the keys type instead of play.
 - Lines show in the top right, above the kill feed, for 10 seconds, at most 5. While you type, the last 10 stay.
 - The host passes each line on with the name it knows the sender by, never one from the message, and writes it to its log. Up to 120 characters, on one line, with only what the font has (plain ASCII). Four lines at once, then one every 2 seconds; whoever says more is told, once, and nobody else sees it.
-- `/mute NAME` hides someone's lines on your machine, `/unmute NAME` shows them again. Other lines starting with `/` stay on your machine, for the admin commands to come.
+- `/mute NAME` hides someone's lines on your machine, `/unmute NAME` shows them again. Since 24 December 2026 there's also `/rtv`, `/1` to `/9` for voting, and `/help`. What your machine doesn't know goes to the host, who answers only you.
 - Bots don't talk.
 
 ## Phase 16: Server commands (built, needs a try on the VPS)
@@ -724,11 +724,12 @@ Again on 23 December 2026, at a cap of 60, in a small window drawn by the proces
 
 **The question:** does a new map after each match keep people for another one?
 
-- While the results show (12 s), 1 to 5 vote for the next map. Most votes win, a tie is drawn, and without votes the next one in the list comes. Bots don't vote.
+- While the results show (12 s), the number keys vote for the next map. Most votes win, a tie is drawn, and without votes the next one in the list comes. Bots don't vote.
 - Weapons don't change in the meantime, as they're on the same keys.
 - The new map comes when the results end. Everyone moves to a starting place on it and warms up until the countdown is over, which also names the map.
 - On screen you're there at once. Mistakes of up to 10 m are still smoothed over; further than that, everyone would fly across the map for two seconds.
 - Bots play a minute on each map in a test: 6 to 11 kills, and nobody gets lost in space.
+- **During a match**, half of the people can ask for a vote with `/rtv`, and more than half have to want another map. A box at the bottom says how to vote, and goes once you have. More in [MAPS.md](MAPS.md#the-vote).
 
 ## Rooms (built, not on the real server yet)
 
@@ -775,8 +776,28 @@ Three were designed, and bots played 800 matches one against one, also on two ol
 game. Spindle and Hourglass were close behind, and are in `maps/` to try.
 
 - The tournament can be played again with any map: `core/src/bots/duels.rs`.
+- A map file can say for how many it is (`players = 2`). Bots make room until there are only that many, and a duel isn't in the vote when more than two people are there. This, the vote by chat and the points changed `PROTOCOL` to `..001c`.
 - **Found on the way:** bots drift in plain sight during fights, where they're easy to hit. With a price on that
   (`Tricks::drifting`), a bot gets 61% of the kills against today's (6 matches). It's 0 in the game for now.
+
+## Points (built, needs a playtest)
+
+**The question:** does everyone have a reason to fight, and one to stay alive?
+
+- A kill is 100 points. Each one since you last died adds 25 to the next: 100, 125, 150 and so on, without a limit. Any death ends that, also your own rocket and space.
+- Each life you have left is worth half a kill, 50 points. So everyone begins with 1000, and the number on screen is always how you really stand.
+- The most points win, then the most kills. Hiding for a whole match leaves you at those 1000. Two deaths for each kill come to the same, but then the kills decide.
+- On screen: points and lives at the top, what each kill brought, and who has three or more in a row on the scoreboard.
+- `life_points` and `streak_points` are settings.
+- **What bots say** (60 matches between equal bots, each counted again with other numbers): streaks make 14% of all points and lives 5%, and in 7% of the matches
+  someone else won than by kills alone. The first numbers, 10 for a streak and 25 for a life, did so in 2%. Ten kills in a row, which would bring 2125 points instead of 1000,
+  didn't happen once, and five or more in 1 of 67 lives. If someone much better than the rest runs away with it, a limit is worth another look. To count again: `core/src/bots/points.rs`.
+
+**Ideas for more**, not built:
+
+- **A price on the leader:** whoever ends a streak gets 25 for each kill in it. It would help whoever is behind, and make someone with a streak a target.
+- **Style:** a little more for a kill in flight, or for knocking someone into space. It would reward what only this game has, but bots and people would have to be told apart from luck.
+- **Assists:** half a kill for whoever did most of the damage, if someone else took the kill. Only matters with three or more.
 
 ## After that
 
@@ -801,7 +822,7 @@ Each has a default, so none of them blocks Phase 0.
 | 1 | How does look-directed pull work? | Start with nearest-only, then try picking one asteroid by looking at it | Tabled |
 | 2 | Is ammo limited? | Decided: magazines with reloading now, a limited total once there's ammo to pick up | Phase 10 |
 | 3 | Does your own rocket hurt you? | Yes, at reduced damage, like Quake | Phase 2 |
-| 4 | How many lives, and who wins at 10 minutes? | 20 lives, and since 23 December 2026 the most kills win, then the most lives left. Lives and minutes are settings. Better scoring is still to be worked out. | Phase 4 |
+| 4 | How many lives, and who wins at 10 minutes? | 20 lives, and since 24 December 2026 the most points win: kills, more for several in a row, and half a kill for each life left. All of it is settings. | Phase 4 |
 | 5 | How many players? | Decided: design for 1v1 and up to 4. Servers still let 8 in. | Phase 7 |
 | 6 | Does health come back during a life? | No, for now. Slow recovery and health for kills are both server settings to try in a playtest. Without either, every rocket jump costs you for good. | Phase 5 |
 | 7 | Jump pak, grapple, or both? | Decided: both | Phase 8 |

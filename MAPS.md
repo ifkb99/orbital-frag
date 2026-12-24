@@ -234,6 +234,13 @@ but then two friends who love one map can't stay on it.
 **Built**, with all of the game's maps, and as above. Votes show under the scores as they come in, and you can change yours until the end.
 A vote leaves with whoever cast it. `map NAME` does the same for admins, right away.
 
+**During a match**, since 24 December: `/rtv` in the chat, as people know it from Counter-Strike ("rock the vote"). Once half of the people
+have typed it, there's a vote of 20 s while everyone plays on, with `/1` and so on, because the number keys are for the
+weapons. The map that's on is one of the choices, and means to stay.
+Leaving takes more than half of everyone who's there, whichever other maps they voted for, so whoever doesn't vote is for
+staying. Then the one of those with the most votes comes, and a tie is drawn. In a 1v1, either can ask, but both have to want it. Nobody can ask
+again for a minute.
+
 ## Duels
 
 From 24 December 2026. Someone who tried the game asked for a map for one against one, where both gravity and aim matter.
@@ -281,6 +288,11 @@ within 8 m, about half with the shotgun. And the ones who fly here were better a
 sight.
 
 To play it again, also with a map of your own in `maps/`: `core/src/bots/duels.rs`.
+
+**Next to the other maps.** With the usual four players, most of them bots, a duel map is a crowd. So a map can say for how
+many it is (`players = 2`). Bots make room until there are only that many, and come back on the next map. When three or
+more people are there, it isn't in the vote. Bots that someone added in the menu stay, so there they count like people. Whoever joins
+during a duel plays along, and the next vote is without the duel maps.
 
 ## To decide
 

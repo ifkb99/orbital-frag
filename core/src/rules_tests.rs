@@ -357,16 +357,88 @@ fn a_match_waits_counts_down_plays_and_starts_again() {
     assert_eq!((game.score(0), game.score(1)), ((2, 0), (2, 0)));
 }
 
-/// Kills decide, also for someone who's out. Lives only count when kills are equal.
+/// How someone stands who began with 20 lives: a kill for each `x`, a death for each `.`.
+fn after(what: &str) -> Score {
+    let tuning = Tuning::default();
+    let mut score = Score::with_lives(20, &tuning);
+    for c in what.chars() {
+        match c {
+            'x' => {
+                score.count_kill(&tuning);
+            }
+            _ => score.count_death(true, &tuning),
+        }
+    }
+    score
+}
+
 #[test]
-fn the_most_kills_win() {
-    let score = |kills, lives| Score { lives, kills };
-    let mut scores = [score(3, 20), score(9, 0), score(3, 2), score(0, 20)];
-    scores.sort_by_key(crate::rules::rank);
+fn kills_streaks_and_lives_make_points() {
+    let points = |what: &str| after(what).points;
+    assert_eq!(points(""), 1000, "half a kill for each life");
+    assert_eq!(points("x"), 1100);
+    assert_eq!(points("."), 950);
+    assert_eq!(points("xxx"), 1000 + 100 + 125 + 150);
+    assert_eq!(points("xx.x"), 950 + 100 + 125 + 100, "a new streak");
+    let all: u32 = (0..10).map(|it| 100 + 25 * it).sum();
+    assert_eq!(points(&"x".repeat(10)), 1000 + all, "there's no limit");
+    assert_eq!((after("xx.x").streak, after("xx.x").kills), (1, 3));
     assert_eq!(
-        scores,
-        [score(9, 0), score(3, 20), score(3, 2), score(0, 20)]
+        points(&".".repeat(25)),
+        0,
+        "there are only 20 lives to lose"
     );
+}
+
+/// Someone who hides keeps every life and gets nothing else.
+#[test]
+fn hiding_loses_to_fighting() {
+    let order = [
+        &after("xxxxx.....xxxx....."),
+        // Three kills in a row, and then not.
+        &after("xxx"),
+        &after("x.x.x"),
+        // Two deaths for each kill make as many points as hiding, but the kills decide.
+        &after("x..x..x.."),
+        &after(""),
+        &after("x....."),
+        &after("....."),
+    ];
+    assert!(order.is_sorted_by_key(|it| crate::rules::rank(it)));
+    let points: Vec<u32> = order.iter().map(|it| it.points).collect();
+    assert_eq!(points, [1800, 1375, 1200, 1000, 1000, 850, 750]);
+}
+
+#[test]
+fn a_streak_ends_with_any_death() {
+    let streak = |game: &Match, player| game.get::<Score>(player).unwrap().streak;
+    let mut game = Match::begun(3, |tuning| tuning.lives = 9.0);
+    game.kill(0, 1);
+    game.kill(0, 2);
+    assert_eq!((streak(&game, 0), streak(&game, 1)), (2, 0));
+    let rewards: Vec<_> = (game.app.world_mut())
+        .resource_mut::<Messages<Hurt>>()
+        .drain()
+        .filter_map(|it| it.reward.map(|it| (it.points, it.streak)))
+        .collect();
+    assert_eq!(rewards, [(100, 1), (125, 2)]);
+    game.lose_in_space(0);
+    assert_eq!(streak(&game, 0), 0);
+    let score: Score = game.get(0).unwrap();
+    assert_eq!(
+        (score.points, score.kills, score.lives),
+        (8 * 50 + 225, 2, 8)
+    );
+    // Without matches, streaks count too, but there are no lives.
+    let mut game = Match::new(2, |tuning| tuning.lives = 0.0);
+    game.kill(0, 1);
+    game.run(0.3);
+    game.kill(0, 1);
+    assert_eq!(game.get::<Score>(0).unwrap().points, 225);
+    game.run(0.3);
+    game.kill(1, 0);
+    let score: Score = game.get(0).unwrap();
+    assert_eq!((score.points, score.streak), (225, 0));
 }
 
 /// An admin can start a new match whenever: scores go, and whoever was out plays again.

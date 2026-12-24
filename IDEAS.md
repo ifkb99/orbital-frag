@@ -102,7 +102,7 @@ These three and the boots are the core loop. Everything else is tuned around the
 
 ## Matches and opponents
 
-**14. Teams** and **15. match types.** The rules assume that everyone is alone and the most kills win. Teams touch the score, the starting places, friendly fire, the screen and the menu. After that, each new type is a 2. A type that uses the movement, such as a race or keeping hold of an asteroid, suits this game better than flags.
+**14. Teams** and **15. match types.** The rules assume that everyone is alone and the most points win. Teams touch the score, the starting places, friendly fire, the screen and the menu. After that, each new type is a 2. A type that uses the movement, such as a race or keeping hold of an asteroid, suits this game better than flags.
 
 **9. Simple computer opponents.** A bot only has to fill in the same inputs that a keyboard does, and my load tests already do that badly. One that aims, leads its shots and dodges is useful at once: for practice, empty servers, and testing everything else on this list. It's also the yardstick for 27.
 

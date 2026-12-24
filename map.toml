@@ -12,6 +12,9 @@
 # What it's called, up to 20 letters. There can also be an author = "...".
 title = "Arch"
 
+# For a map that's best with fewer than 8, such as one for duels: players = 2. Then bots only
+# fill it up to that many, and nobody can vote for it when more people are there.
+
 # What everyone faces when they appear, and where the edge of the arena is measured from.
 middle = [15, 25, -35]
 

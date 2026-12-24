@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    host::{clean_name, unique_name},
+    host::{MOST_PLAYERS, clean_name, unique_name},
     map::{self, Map, MapTrouble},
     rules::Practice,
 };
@@ -113,10 +113,18 @@ pub fn name(written: &str) -> Option<String> {
 pub struct Listed {
     pub label: Label,
     pub author: Option<Title>,
+    /// How many people it's made for, if it's fewer than usual, as for duels. Bots stay away
+    /// if it would be more with them, and people can't vote for it if there are more of them.
+    pub players: Option<usize>,
     pub map: Map,
 }
 
 impl Listed {
+    /// How many can play on it.
+    pub fn places(&self) -> usize {
+        self.players.unwrap_or(MOST_PLAYERS)
+    }
+
     /// Or what's wrong with it.
     fn read(name: &str, text: &str) -> Result<Self, String> {
         let (about, map) = map::read(text)?;
@@ -124,6 +132,7 @@ impl Listed {
         Ok(Self {
             label: Label::new(name, about.title.as_deref()),
             author: author.filter(|it| !it.is_empty()),
+            players: about.players,
             map,
         })
     }
@@ -448,28 +457,43 @@ impl Atlas {
         self.everyone_moves = true;
     }
 
-    /// The maps that come next when nobody votes, up to this many, and the one that's on last.
-    fn in_turn(&self) -> impl Iterator<Item = usize> {
+    /// The maps that come next when nobody votes, and the one that's on last. Only those that
+    /// aren't too small for this many, or all if there are none.
+    fn in_turn(&self, players: usize) -> Vec<usize> {
         let after = if self.playing < self.in_vote {
             self.playing + 1
         } else {
             0
         };
-        (0..self.in_vote).map(move |it| (after + it) % self.in_vote)
+        let all = (0..self.in_vote).map(|it| (after + it) % self.in_vote);
+        let fit: Vec<usize> = (all.clone())
+            .filter(|it| self.maps[*it].places() >= players)
+            .collect();
+        if fit.is_empty() { all.collect() } else { fit }
     }
 
-    pub fn next_in_turn(&self) -> usize {
-        self.in_turn().next().unwrap_or_default()
+    pub fn next_in_turn(&self, players: usize) -> usize {
+        (self.in_turn(players).first().copied()).unwrap_or_default()
     }
 
-    /// What people can pick from: all of them, or if that's more than `most`, those whose turn
-    /// comes next.
-    pub fn choices(&self, most: usize) -> Vec<Label> {
-        let mut which: Vec<usize> = self.in_turn().take(most).collect();
+    /// What this many can pick from: every map that isn't too small for them, or if that's more
+    /// than `most`, those whose turn comes next.
+    pub fn choices(&self, most: usize, players: usize) -> Vec<&Listed> {
+        let mut which = self.in_turn(players);
+        which.truncate(most);
         which.sort_unstable();
-        (which.into_iter())
-            .map(|it| self.maps[it].label.clone())
-            .collect()
+        which.into_iter().map(|it| &self.maps[it]).collect()
+    }
+
+    /// Like [`Self::choices`], but the map that's on is always one of them. For a vote during
+    /// a match, where it means to stay.
+    pub fn choices_to_leave(&self, most: usize, players: usize) -> Vec<&Listed> {
+        let mut which = self.in_turn(players);
+        which.retain(|it| *it != self.playing);
+        which.truncate(most.saturating_sub(1));
+        which.push(self.playing);
+        which.sort_unstable();
+        which.into_iter().map(|it| &self.maps[it]).collect()
     }
 
     /// The files are different now. The map that's on stays on, even if its file is gone.
@@ -799,18 +823,53 @@ mod tests {
         let mut atlas = Atlas::default();
         let mut map = Map::default();
         let names = |atlas: &Atlas, most| -> Vec<String> {
-            (atlas.choices(most).into_iter())
-                .map(|it| it.name)
+            (atlas.choices(most, 2).into_iter())
+                .map(|it| it.label.name.clone())
                 .collect()
         };
         assert_eq!(names(&atlas, 9), COMES_WITH_IT);
         assert_eq!(names(&atlas, 3), ["slingshot", "leviathan", "shoal"]);
         atlas.switch(3, &mut map);
         assert_eq!(names(&atlas, 3), ["arch", "two_worlds", "perigee"]);
-        assert_eq!(atlas.next_in_turn(), 4);
+        assert_eq!(atlas.next_in_turn(2), 4);
         // From one that nobody votes for, it starts over.
         atlas.in_vote = 2;
-        assert_eq!(atlas.next_in_turn(), 0);
+        assert_eq!(atlas.next_in_turn(2), 0);
         assert_eq!(names(&atlas, 9), ["arch", "slingshot"]);
+    }
+
+    #[test]
+    fn nobody_votes_for_a_map_that_is_too_small_for_them() {
+        let mut atlas = Atlas::default();
+        let mut map = Map::default();
+        let duel = atlas.position("perigee").unwrap();
+        assert_eq!(atlas.maps[duel].places(), 2);
+        let names = |maps: Vec<&Listed>| -> Vec<String> {
+            maps.into_iter().map(|it| it.label.name.clone()).collect()
+        };
+        let has_it = |maps: Vec<&Listed>| names(maps).contains(&"perigee".to_owned());
+        assert!(has_it(atlas.choices(9, 1)) && has_it(atlas.choices(9, 2)));
+        assert!(!has_it(atlas.choices(9, 3)));
+        atlas.switch(duel - 1, &mut map);
+        assert_eq!((atlas.next_in_turn(2), atlas.next_in_turn(3)), (duel, 0));
+        // During a match, the map that's on is always there, to stay, also when someone else
+        // came to a duel.
+        atlas.switch(duel, &mut map);
+        assert!(has_it(atlas.choices_to_leave(9, 3)));
+        assert_eq!(names(atlas.choices_to_leave(2, 2)), ["arch", "perigee"]);
+        // Better a map that's too small than none.
+        atlas.maps.iter_mut().for_each(|it| it.players = Some(2));
+        assert_eq!(atlas.choices(9, 5).len(), atlas.maps.len());
+    }
+
+    #[test]
+    fn a_map_can_say_for_how_many_it_is() {
+        let read = |line: &str| Listed::read("pit", &format!("{line}\n{}", own(1)));
+        assert_eq!(read("").unwrap().places(), MOST_PLAYERS);
+        assert_eq!(read("players = 2").unwrap().places(), 2);
+        for wrong in ["1", "9", "\"two\"", "-2"] {
+            let problem = read(&format!("players = {wrong}")).unwrap_err();
+            assert!(problem.contains("players"), "{problem}");
+        }
     }
 }

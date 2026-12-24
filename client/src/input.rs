@@ -147,14 +147,14 @@ pub fn read_keys(
     // The click that starts the game shouldn't also shoot, so wait for it to end.
     *may_fire |= !clicked;
     input.fire = *may_fire && clicked;
-    let voting = ballot.is_some_and(|it| it.open);
+    let voting = ballot.is_some_and(|it| it.takes_keys());
     for (action, weapon) in [
         (Action::RocketLauncher, Weapon::RocketLauncher),
         (Action::Shotgun, Weapon::Shotgun),
         (Action::Revolver, Weapon::Revolver),
         (Action::Hammer, Weapon::Hammer),
     ] {
-        // The numbers are for voting while a vote is on.
+        // The numbers are for voting after a match.
         if actions.just_pressed(action) && !voting {
             input.weapon = weapon;
         }

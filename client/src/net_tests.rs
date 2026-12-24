@@ -44,7 +44,7 @@ use orbifrag_core::{
     simulation::{CurrentTick, STEPS, Simulation},
     tokens::Tokens,
     tuning::Tuning,
-    vote::Ballot,
+    vote::{Ballot, WantsVote},
     weapons::{Exploded, Gun, InFlight, Shot, Volley, Weapon},
     windowless,
 };
@@ -2753,8 +2753,10 @@ fn everyone_votes_for_the_next_map() {
         }
     };
     let votes = |ballot: &Ballot| -> Vec<u8> { ballot.choices.iter().map(|it| it.votes).collect() };
-    // After all of the game's own.
-    let at_pit = maps::built_in().len();
+    // After all of the game's own that have room for four.
+    let at_pit = (maps::built_in().iter())
+        .filter(|it| it.places() >= 4)
+        .count();
     let expected = |third: u8, pit: u8| {
         let mut votes = vec![0; at_pit + 1];
         (votes[2], votes[at_pit]) = (third, pit);
@@ -2846,6 +2848,129 @@ fn everyone_votes_for_the_next_map() {
     game.run_until("their own map", |game| {
         *game.machines[0].world().resource::<Map>() == own
     });
+}
+
+fn ballot(game: &mut Match, machine: usize) -> Ballot {
+    let world = game.machines[machine].world_mut();
+    world.query::<&Ballot>().single(world).unwrap().clone()
+}
+
+/// Votes as someone does who types `/3`: by the title of the map.
+fn vote_for(game: &mut Match, machine: usize, title: &str) {
+    use lightyear::prelude::{Client, MessageSender};
+    use orbifrag_core::net::{Vote, VoteChannel};
+
+    let choices = ballot(game, machine).choices;
+    let map = choices.iter().position(|it| &*it.title == title).unwrap() as u8;
+    let world = game.machines[machine].world_mut();
+    let mut senders = world.query_filtered::<&mut MessageSender<Vote>, With<Client>>();
+    for mut sender in senders.iter_mut(world) {
+        sender.send::<VoteChannel>(Vote { map });
+    }
+}
+
+/// Two of three type `/rtv` during a match, on a bad connection, and everyone goes to the map
+/// that wins at once.
+#[test]
+fn half_of_the_players_can_leave_a_map_during_a_match() {
+    let mut game = Match::new(false, 2, BAD_WIFI);
+    game.machines[0].insert_resource(Tuning {
+        lives: 5.0,
+        countdown: 0.5,
+        ..endless()
+    });
+    let phase = |game: &mut Match, i: usize| {
+        let world = game.machines[i].world_mut();
+        *world.query::<&Phase>().single(world).unwrap()
+    };
+    game.run_until("the match to begin", |game| {
+        (0..3).all(|i| matches!(phase(game, i), Phase::Playing { .. }))
+    });
+    let first = phase(&mut game, 0);
+    let heard = |game: &Match, i: usize| -> Vec<String> {
+        let heard = &game.machines[i].world().resource::<Heard>().0;
+        heard.iter().map(|it| it.text.clone()).collect()
+    };
+    say(&mut game, 1, "/rtv");
+    let name = game.own_name(1);
+    let asks = format!("{name} wants another map: 1 of 2. Type /rtv if you do too.");
+    game.run_until("everyone to hear it", |game| {
+        (0..3).all(|i| heard(game, i) == [asks.as_str()])
+    });
+    // The same one again changes nothing, and only they hear so.
+    say(&mut game, 1, "/rtv");
+    game.run_until("the answer", |game| heard(game, 1).len() == 2);
+    assert_eq!(heard(&game, 1)[1], "You did already. It takes 1 more.");
+    assert!(!ballot(&mut game, 0).open);
+    say(&mut game, 0, "/RTV");
+    game.run_until("the vote everywhere", |game| {
+        (0..3).all(|i| ballot(game, i).open)
+    });
+    for i in 0..3 {
+        let ballot = ballot(&mut game, i);
+        assert!(!ballot.takes_keys(), "the numbers are for weapons");
+        assert!(ballot.choices.iter().any(|it| *it.title == *ballot.title));
+        assert!(ballot.choices.iter().all(|it| it.players.is_none()));
+    }
+    assert_eq!(phase(&mut game, 1), first, "the match goes on");
+    vote_for(&mut game, 0, "Shoal");
+    vote_for(&mut game, 1, "Arch");
+    vote_for(&mut game, 2, "Shoal");
+    let shoal = maps::built_in().remove(3).map;
+    game.run_until("a new match on the new map", |game| {
+        (0..3).all(|i| {
+            let on = *game.machines[i].world().resource::<Map>() == shoal;
+            let phase = phase(game, i);
+            on && phase != first && matches!(phase, Phase::Playing { .. })
+        })
+    });
+    say(&mut game, 2, "/rtv");
+    game.run_until("the answer", |game| {
+        (heard(game, 2).last()).is_some_and(|it| it.starts_with("There was a vote just now."))
+    });
+    let said = [&heard(&game, 0)[..], &heard(&game, 2)[..]].concat();
+    assert!(said.iter().all(|it| !it.starts_with('/')), "{said:?}");
+    say(&mut game, 2, "/dance");
+    game.run_until("the answer", |game| {
+        (heard(game, 2).last()).is_some_and(|it| it.starts_with("There's no /dance."))
+    });
+}
+
+/// The server keeps it at four. On a map for two, that's one bot for one person.
+#[test]
+fn bots_leave_a_duel_alone_and_come_back_after() {
+    let mut game = Match::new(true, 1, default());
+    game.machines[0].insert_resource(Tuning {
+        bots: 4.0,
+        ..endless()
+    });
+    game.run_until("the bots", |game| game.count::<With<Bot>>(0) == 3);
+    say(&mut game, 1, "/rtv");
+    game.run_until("the vote", |game| ballot(game, 1).open);
+    let duel = ballot(&mut game, 1).choices.pop().unwrap();
+    assert_eq!(duel.describe(), "Perigee 1v1");
+    vote_for(&mut game, 1, "Perigee");
+    game.run_until("a duel", |game| {
+        &*ballot(game, 1).title == "Perigee" && game.count::<With<Player>>(1) == 2
+    });
+    game.run(0.5);
+    assert_eq!(game.count::<With<Bot>>(0), 1);
+    // Someone decides over people's heads, and nothing is left of what they voted.
+    let mut players = game.machines[0].world_mut();
+    let everyone: Vec<Entity> = (players.query_filtered::<Entity, With<Player>>())
+        .iter(players)
+        .collect();
+    for player in &everyone {
+        players.entity_mut(*player).insert(WantsVote);
+    }
+    admin::run(game.machines[0].world_mut(), "map arch");
+    players = game.machines[0].world_mut();
+    assert!(
+        everyone
+            .iter()
+            .all(|it| players.get::<WantsVote>(*it).is_none())
+    );
+    game.run_until("the bots again", |game| game.count::<With<Bot>>(0) == 3);
 }
 
 /// Flying at someone with the hammer held out, once as the host, and once as someone who joined.

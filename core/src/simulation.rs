@@ -92,6 +92,7 @@ pub fn plugin(app: &mut App) {
             tally::plugin,
             trial::plugin,
         ))
+        .add_message::<crate::host::Tell>()
         // In a fixed order, so that the same inputs always give the same result. The
         // physics step follows in FixedPostUpdate.
         .add_systems(

@@ -9,6 +9,8 @@
 # Then edit it there. maps/README.md says more.
 
 title = "Perigee"
+# Bots only fill it up to this many, and nobody can vote for it when more people are there.
+players = 2
 middle = [0, 0, 0]
 
 asteroids = [
