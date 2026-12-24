@@ -42,13 +42,24 @@ use self::{
     planner::Planner,
     senses::Senses,
 };
-use crate::{combat::Referee, controls::PlayerInput, net, simulation::CurrentTick};
+use crate::{
+    combat::Referee,
+    controls::PlayerInput,
+    net,
+    simulation::{CurrentTick, STEPS},
+};
 
 /// How many seconds ahead bots decide, as a part of their reaction time. Their keys travel in
 /// the meantime, so most people know what a bot does before it does it, and never have to
 /// correct it. Measured with a ping of 60 ms: it takes 0.17, because clocks of people who
 /// joined run about 0.1 ahead of the host's anyway. Has to be longer than [`net::REPEATED`].
 pub const AHEAD: f32 = 0.2;
+
+/// How often everyone hears of each key, in case a message gets lost. Less than what people's
+/// own machines send ([`net::REPEATED`]), because bots' keys have more time to arrive. Telling
+/// about them only every other step would save as much, but then a lost message is made up for too
+/// late, and there were twice as many replays.
+const TOLD: u32 = 3;
 
 /// Only the host knows who is one.
 #[derive(Component, Debug, Default)]
@@ -156,12 +167,17 @@ fn tell_everyone(
     mut sender: ServerMultiMessageSender<With<client::Connected>>,
     timeline: Res<LocalTimeline>,
     tick: Res<CurrentTick>,
+    mut told: Local<Option<u32>>,
 ) {
+    let step = tick.1.step(tick.0);
+    // More than one when the host is slow.
+    let new = step.saturating_sub(told.replace(step).unwrap_or(step));
+    let steps = new.max(1) + TOLD - 1;
     let mut message = InputMessage::<NativeStateSequence<PlayerInput>>::new(
         timeline.tick() + Tick(tick.count(AHEAD)),
     );
     message.rebroadcast = true;
-    let repeated = tick.count(net::REPEATED) as usize;
+    let repeated = tick.count((steps as f32 / STEPS as f32).min(AHEAD)) as usize;
     message.inputs = (bots.iter())
         .filter_map(|(bot, pressed)| {
             Some(PerTargetData {
