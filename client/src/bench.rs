@@ -45,7 +45,11 @@ pub fn adjust(settings: &mut LocalSettings) {
     settings.vsync = false;
     settings.comfort = false;
     settings.fullscreen = false;
-    settings.resolution = Some((1920, 1080));
+    let size = |name, default| number(name, default) as u32;
+    settings.resolution = Some((
+        size("ORBIFRAG_BENCH_WIDTH", 1920.0),
+        size("ORBIFRAG_BENCH_HEIGHT", 1080.0),
+    ));
     // Heard, so that the sound still costs what it does, but quietly.
     settings.volume = settings.volume.min(0.05);
 }

@@ -892,7 +892,16 @@ mod tests {
         let counted =
             sum(&|it| it.rockets.shots + it.shotgun.shots + it.revolver.shots + it.hammer.shots);
         assert!(shots > 20, "{shots}");
-        assert!(shots.abs_diff(counted) <= 2, "{shots} and {counted}");
+        // Those in the very moment it began or ended may count for either side.
+        let edge = |it: &&&Value| {
+            let at = seconds(it);
+            (at - seconds(began)).abs() < 0.02 || (at - seconds(ended)).abs() < 0.02
+        };
+        let edges = during("shot").iter().filter(edge).count();
+        assert!(
+            shots.abs_diff(counted) <= edges,
+            "{shots} and {counted}, {edges} at the edges"
+        );
         let deaths = (during("hurt").iter())
             .filter(|it| it["killed"] == true)
             .count();

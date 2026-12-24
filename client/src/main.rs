@@ -48,6 +48,7 @@ mod sound_scenes;
 mod soundtrack;
 mod structures;
 mod synth;
+mod threads;
 mod trails;
 mod trial;
 mod update;
@@ -59,11 +60,7 @@ mod web_page;
 #[cfg(not(target_family = "wasm"))]
 mod website;
 
-use bevy::{
-    app::{PluginGroup, TaskPoolOptions, TaskPoolPlugin},
-    prelude::*,
-    window::WindowResolution,
-};
+use bevy::{app::PluginGroup, prelude::*, window::WindowResolution};
 use orbifrag_core::logging;
 
 use settings::LocalSettings;
@@ -118,6 +115,7 @@ fn main() -> AppExit {
         perf::plugin,
         play,
         presentation,
+        threads::InOrder,
     ))
     .insert_resource(settings);
     #[cfg(not(target_family = "wasm"))]
@@ -162,32 +160,7 @@ fn window(settings: &LocalSettings) -> impl PluginGroup {
             }),
             ..default()
         })
-        .set(threads())
-}
-
-/// Bevy gives most of the computer's threads to the game's systems: 24 of the 32 on the
-/// computer this was measured on. The game has too little to do for that. Waking that many
-/// threads in every frame took longer than the work itself: 490 frames a second against 990
-/// with 3 or 4, on 21 December 2026, while joined to a match of eight. More than 6 was
-/// slower again, and 1 was slower too.
-const GAME_THREADS: usize = 4;
-
-fn threads() -> TaskPoolPlugin {
-    let mut options = TaskPoolOptions::default();
-    #[cfg_attr(not(feature = "bench"), expect(unused_mut))]
-    let mut most = GAME_THREADS;
-    // To try other numbers.
-    #[cfg(feature = "bench")]
-    if let Some(threads) = std::env::var("ORBIFRAG_THREADS")
-        .ok()
-        .and_then(|it| it.parse().ok())
-    {
-        most = threads;
-    }
-    options.compute.max_threads = most;
-    TaskPoolPlugin {
-        task_pool_options: options,
-    }
+        .set(threads::pools())
 }
 
 /// Everything you see and touch.
