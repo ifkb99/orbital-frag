@@ -358,8 +358,9 @@ impl Tuning {
             setting(HEALTH, "armor_pack_delay", 1.0..=120.0, &mut self.armor_pack_delay,
                 "Seconds until an armor pack is back after someone took it."),
             setting(MATCH, "lives", 0.0..=50.0, &mut self.lives,
-                "How often you can die before you're out, from the next match on. The last one\n\
-                 standing wins. 0 means no matches, just fighting without an end."),
+                "How often you can die before you're out, from the next match on. Once only one is\n\
+                 left, it's over, and the most kills win. 0 means no matches, just fighting\n\
+                 without an end."),
             setting(MATCH, "bots", 0.0..=8.0, &mut self.bots,
                 "How many bots play on a server without a window, while anyone is there. They\n\
                  all go when nobody is left. 0 means none. Whoever hosts from the game's menu\n\
@@ -381,7 +382,7 @@ impl Tuning {
                  going sooner, and fewer that a slow computer keeps up. 1 suits the smallest ones."),
             setting(MATCH, "match_minutes", 0.0..=30.0, &mut self.match_minutes,
                 "How long a match lasts at most, from the next one on. Then whoever has the most\n\
-                 lives wins, and after that the most kills. 0 means no limit."),
+                 kills wins, and after that the most lives. 0 means no limit."),
             setting(MATCH, "countdown", 0.0..=30.0, &mut self.countdown,
                 "Seconds to warm up once there are two players, before the match starts."),
             setting(MATCH, "results_delay", 0.0..=60.0, &mut self.results_delay,
