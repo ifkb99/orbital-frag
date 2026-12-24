@@ -70,4 +70,6 @@ Files
   server.toml       the rules for matches you host, with an explanation for each
   map.toml          the first map for matches you host. Change it while you play: it updates
                     as soon as you save it
+  settings/maps     make this folder for maps of your own, one file each. How to make one:
+                    https://github.com/ifkb99/orbital-frag/tree/main/maps
   logs              if something goes wrong, the newest file in here says why

@@ -22,9 +22,9 @@ use orbifrag_core::{
     config::RoomLimits,
     host::MOST_PLAYERS,
     logging,
+    maps::Files,
     net::{PROTOCOL, Trouble},
     tokens::{self, BROKEN, MISSING, OK, Status, Tokens},
-    vote::MAPS,
 };
 
 use crate::{
@@ -44,6 +44,9 @@ const GOODBYE: Duration = Duration::from_secs(5);
 /// How often to look whether there's something to do when nothing happens.
 const PAUSE: Duration = Duration::from_millis(250);
 
+/// How often to look for new maps.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+
 /// How many can ask at once. Someone who waits for a room to open keeps one busy.
 const COUNTERS: usize = 8;
 
@@ -59,6 +62,8 @@ pub struct Doorman {
     pub limits: RoomLimits,
     /// Whether matches are recorded, which the rooms find out by themselves.
     pub recorded: bool,
+    /// The names of the maps that people vote for, as in the settings.
+    pub maps: Vec<String>,
 }
 
 type Answer = (Status, String);
@@ -110,6 +115,9 @@ struct Desk {
     settings: Doorman,
     program: PathBuf,
     rooms: Rooms,
+    /// For which map a new room starts with.
+    files: Files,
+    looked: Instant,
     doors: Vec<Option<Door>>,
     waiting: Vec<Waiting>,
     /// How many programs were started.
@@ -139,7 +147,12 @@ impl Doorman {
 
     /// Finds out whether it can work before opening any room.
     fn open(self) -> Result<(Desk, Receiver<Event>), String> {
-        let rooms = Rooms::new(self.limits);
+        let mut files = Files::new("", self.maps.clone());
+        files.look();
+        for problem in files.problems() {
+            warn!("{problem}");
+        }
+        let rooms = Rooms::new(self.limits, files.labels());
         let limits = rooms.limits();
         if limits != self.limits {
             warn!(
@@ -174,6 +187,8 @@ impl Doorman {
             doors: (0..limits.max).map(|_| None).collect(),
             settings: self,
             rooms,
+            files,
+            looked: Instant::now(),
             waiting: Vec::new(),
             runs: 0,
             events,
@@ -305,6 +320,12 @@ impl Desk {
 
     /// Opens and closes rooms, and gives tickets to those who waited for one.
     fn tend(&mut self) {
+        if self.looked.elapsed() > LOOK_EVERY {
+            self.looked = Instant::now();
+            if self.files.look().is_some() {
+                self.rooms.set_maps(self.files.labels());
+            }
+        }
         for todo in self.rooms.tend(Instant::now()) {
             match todo {
                 Todo::Start(slot) => {
@@ -342,7 +363,8 @@ impl Desk {
 
     fn start(&mut self, slot: Slot) -> Result<(), String> {
         let (name, port) = (NAMES[slot], self.port(slot));
-        let map = &MAPS[self.rooms.get(slot).map_or(0, |it| it.map)];
+        let map = self.rooms.get(slot).map(|it| it.map.clone());
+        let map = map.unwrap_or_default();
         let Doorman {
             address, trouble, ..
         } = self.settings;
@@ -357,7 +379,7 @@ impl Desk {
         info!("{name} opens on port {port}, with {}", map.title);
         let mut command = Command::new(&self.program);
         command
-            .args(["room", name, &address.to_string(), map.name])
+            .args(["room", name, &address.to_string(), &map.name])
             .args(["--port", &port.to_string()])
             .args(["--ping", &trouble.ping_ms.to_string()])
             .args(["--loss", &(trouble.loss * 100.0).to_string()])
@@ -400,10 +422,10 @@ impl Desk {
     /// For the page and the game.
     fn list(&self, now: Instant) -> String {
         let rooms = self.rooms.listed(now).map(|(slot, room)| {
-            // None of these has a character that JSON would mind.
+            // None of these has a character that JSON would mind. Titles were cleaned.
             format!(
                 "{{\"name\": \"{}\", \"map\": \"{}\", \"people\": {}, \"bots\": {}}}",
-                NAMES[slot], MAPS[room.map].title, room.people, room.bots
+                NAMES[slot], room.map.title, room.people, room.bots
             )
         });
         let rooms: Vec<_> = rooms.collect();

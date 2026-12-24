@@ -51,7 +51,7 @@ pub const DEFAULT_PORT: u16 = 5888;
 
 /// Machines with different numbers here can't connect to each other. Change it whenever
 /// anything in [`protocol`] changes.
-pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_001a;
+pub const PROTOCOL: u64 = 0x0b17_a1f2_a600_001b;
 
 /// A way into a server that has a secret key, handed out by `tokens.rs` over HTTPS for each
 /// join: where to go, and a connect token with keys for this one connection. Without one, the
@@ -204,7 +204,7 @@ pub struct Chat {
 
 pub struct ChatChannel;
 
-/// Which of [`MAPS`](crate::vote::MAPS) someone wants next, from their machine to the host.
+/// Which of the [`Ballot`]'s choices someone wants next, from their machine to the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Vote {
     pub map: u8,

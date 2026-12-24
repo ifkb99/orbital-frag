@@ -8,7 +8,7 @@ use bevy::{
 use lightyear::prelude::{Client, MessageSender};
 use orbifrag_core::{
     net::{Vote, VoteChannel},
-    vote::{Ballot, MAPS},
+    vote::{Ballot, MOST_CHOICES},
 };
 
 use crate::{chat::Typing, input::is_captured};
@@ -22,12 +22,16 @@ pub fn plugin(app: &mut App) {
 pub struct MyVote(pub Option<usize>);
 
 /// Always the numbers, whatever they're for in a match. No weapon changes in the meantime.
-const KEYS: [[KeyCode; 2]; MAPS.len()] = [
+const KEYS: [[KeyCode; 2]; MOST_CHOICES] = [
     [KeyCode::Digit1, KeyCode::Numpad1],
     [KeyCode::Digit2, KeyCode::Numpad2],
     [KeyCode::Digit3, KeyCode::Numpad3],
     [KeyCode::Digit4, KeyCode::Numpad4],
     [KeyCode::Digit5, KeyCode::Numpad5],
+    [KeyCode::Digit6, KeyCode::Numpad6],
+    [KeyCode::Digit7, KeyCode::Numpad7],
+    [KeyCode::Digit8, KeyCode::Numpad8],
+    [KeyCode::Digit9, KeyCode::Numpad9],
 ];
 
 fn vote(
@@ -38,14 +42,15 @@ fn vote(
     mut connections: Query<&mut MessageSender<Vote>, With<Client>>,
     mut mine: ResMut<MyVote>,
 ) {
-    if !ballot.is_some_and(|it| it.open) {
+    let Some(ballot) = ballot.filter(|it| it.open) else {
         mine.set_if_neq(MyVote(None));
         return;
-    }
+    };
     if !is_captured(&cursor) || typing.is_some_and(|it| it.is_open()) {
         return;
     }
-    let Some(picked) = KEYS.iter().position(|it| keys.any_just_pressed(*it)) else {
+    let mut choices = KEYS.iter().take(ballot.choices.len());
+    let Some(picked) = choices.position(|it| keys.any_just_pressed(*it)) else {
         return;
     };
     if mine.0 == Some(picked) {

@@ -8,10 +8,10 @@
 # The rocks go up and down in waves around the edge: over the Town, down past the Track, under
 # the Ruins and up again. They have health, and the best view.
 #
-# To try it, in the folder of the project, also while a match is running:
-#     mkdir -p settings && cp maps/leviathan.toml settings/map.toml
-# And back to the usual map: rm settings/map.toml
+# To change it while playing: mkdir -p settings/maps && cp maps/leviathan.toml settings/maps/
+# Then edit it there. maps/README.md says more.
 
+title = "Leviathan"
 middle = [0, 0, 0]
 
 asteroids = [

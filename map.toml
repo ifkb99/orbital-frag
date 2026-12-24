@@ -9,6 +9,9 @@
 # Distances are in metres. You're 1.8 tall, jump 1.3 high, and a burst of the jump pak takes
 # you about 3 high.
 
+# What it's called, up to 20 letters. There can also be an author = "...".
+title = "Arch"
+
 # What everyone faces when they appear, and where the edge of the arena is measured from.
 middle = [15, 25, -35]
 

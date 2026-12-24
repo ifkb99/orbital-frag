@@ -200,6 +200,7 @@ pub(crate) mod desktop {
 
     use orbifrag_core::{
         config::{self, ServerOnly},
+        maps::FIRST_MAP_FILES,
         tuning::Tuning,
     };
     use sha2::{Digest, Sha256};
@@ -375,8 +376,10 @@ pub(crate) mod desktop {
         if let Some(text) = files.get("HOW_TO_PLAY.txt") {
             fs::write(folder.join("HOW_TO_PLAY.txt"), text)?;
         }
-        if let Some(new) = text(files.get(config::MAP_FILE)) {
-            let path = folder.join(config::MAP_FILE);
+        // The other one is the player's own.
+        let [_, map] = FIRST_MAP_FILES;
+        if let Some(new) = text(files.get(map)) {
+            let path = folder.join(map);
             let own = fs::read_to_string(&path).ok();
             // Only if it's still the map that came with this version.
             if own.is_none_or(|own| same(&own, orbifrag_core::map::BUILT_IN)) {
@@ -438,11 +441,16 @@ pub(crate) mod desktop {
             .map(|line| {
                 let name = line.split('=').next().unwrap_or_default().trim();
                 let setting = line.contains('=') && !line.trim_start().starts_with('#');
+                let end = &line[line.trim_end_matches(['\r', '\n']).len()..];
+                // The only one that isn't a number.
+                if setting
+                    && name == config::MAPS
+                    && let Some(value) = own.get(name)
+                {
+                    return format!("{name} = {value}{end}");
+                }
                 match changed(name).filter(|_| setting) {
-                    Some(value) => {
-                        let end = &line[line.trim_end_matches(['\r', '\n']).len()..];
-                        format!("{name} = {value:?}{end}")
-                    }
+                    Some(value) => format!("{name} = {value:?}{end}"),
                     None => line.into(),
                 }
             })
@@ -520,7 +528,8 @@ sha256 = "ff00"
         let mut tuning = orbifrag_core::tuning::Tuning::default();
         let own = orbifrag_core::config::write(&tuning, default())
             .replace("lives = 20.0", "lives = 5")
-            .replace("rooms_max = 4", "rooms_max = 6");
+            .replace("rooms_max = 4", "rooms_max = 6")
+            .replace("maps = []", "maps = [\n  'pit',\n  'shoal',\n]");
         // A new version: another default, and a new setting.
         tuning.gravity += 1.0;
         let new = orbifrag_core::config::write(
@@ -528,6 +537,7 @@ sha256 = "ff00"
             ServerOnly {
                 rooms: RoomLimits { min: 2, max: 4 },
                 record_matches: 1,
+                maps: vec![],
             },
         )
         .replace("\nbots = ", "\n# A new one\nnew_setting = 3.0\n\nbots = ")
@@ -537,6 +547,7 @@ sha256 = "ff00"
         assert!(merged.contains(&format!("\r\ngravity = {:?}\r\n", tuning.gravity)));
         assert!(merged.contains("\r\nnew_setting = 3.0\r\n"));
         assert!(merged.contains("\r\nrooms_min = 2\r\nrooms_max = 6"));
+        assert!(merged.contains("\r\nmaps = [\"pit\", \"shoal\"]\r\n"));
         assert_eq!(merged.lines().count(), new.lines().count());
         assert!(!merged.replace("\r\n", "").contains('\n'), "line ends stay");
         // Nothing to go by.
